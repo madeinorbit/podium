@@ -1,4 +1,12 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asSessionId } from '@podium/model'
@@ -117,7 +125,12 @@ it.each([EARLIER_RELEASE, RELEASE])('exports Superagent chats before upgrading %
       text: '/uploads/session/overview.png\nExplain this',
       focus_json: '{"context":"private context"}',
     })
-    insert(db, 'session_drafts', { ...workspace, session_id: RETIRED, text: 'Unsent', updated_at: AT })
+    insert(db, 'session_drafts', {
+      ...workspace,
+      session_id: RETIRED,
+      text: 'Unsent',
+      updated_at: AT,
+    })
     db.prepare("INSERT OR REPLACE INTO meta(key,value) VALUES ('settings',?)").run(
       JSON.stringify({ notifications: { [bridge.secretLeaf]: 'private context' } }),
     )
@@ -126,14 +139,19 @@ it.each([EARLIER_RELEASE, RELEASE])('exports Superagent chats before upgrading %
       content, machine_id UNINDEXED, native_id UNINDEXED, item_uuid UNINDEXED, ts UNINDEXED);
       CREATE TABLE transcript_fts_keys (fts_rowid INTEGER PRIMARY KEY,
         ${release === RELEASE ? 'workspace_id TEXT NOT NULL,' : ''} machine_id TEXT NOT NULL, native_id TEXT NOT NULL)`)
-    for (const [id, machine, text] of [[1, 'local', 'Mirrored reply'], [2, 'other', 'private context']] as const) {
+    for (const [id, machine, text] of [
+      [1, 'local', 'Mirrored reply'],
+      [2, 'other', 'private context'],
+    ] as const) {
       const segment = { machine_id: machine, native_id: 'native-chat' }
       insert(db, 'transcript_fts', { ...segment, rowid: id, content: text, ts: AT })
       insert(db, 'transcript_fts_keys', { ...segment, ...workspace, fts_rowid: id })
     }
 
     runDrizzleMigrations(db, DRIZZLE_MIGRATIONS, { dbPath })
-    expect(db.prepare("SELECT name FROM sqlite_master WHERE name='superagent_messages'").get()).toBeUndefined()
+    expect(
+      db.prepare("SELECT name FROM sqlite_master WHERE name='superagent_messages'").get(),
+    ).toBeUndefined()
     expect(existsSync(archive)).toBe(true)
     const files = readdirSync(archive)
     expect(files).toHaveLength(2)
@@ -198,7 +216,9 @@ it('keeps the snapshot and upgrades when the Superagent archive cannot be writte
     expect(readFileSync(join(dir, 'removed-features'), 'utf8')).toBe('existing file')
     const backup = openDatabase(retainedSnapshotPaths(dbPath)[0], { readOnly: true })
     try {
-      expect(backup.prepare('SELECT content FROM superagent_messages').get()).toEqual({ content: 'Recover me' })
+      expect(backup.prepare('SELECT content FROM superagent_messages').get()).toEqual({
+        content: 'Recover me',
+      })
     } finally {
       backup.close()
     }
