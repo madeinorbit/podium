@@ -8,6 +8,7 @@ import {
   type AgentState,
   agentStateFromRuntime,
   type SessionId,
+  type WorkspaceId,
   savedOfAgentState,
 } from '@podium/model'
 import type { MachineReportBody } from '@podium/protocol/daemon'
@@ -103,4 +104,28 @@ export function fixtureNow(
   const runs = session.status === 'live' || session.status === 'starting'
   const stays = runs || saved.state === 'blocked' || saved.state === 'error'
   return { state: stays ? saved : { state: 'idle', since: saved.since }, activityAt }
+}
+
+/** Read back reports from a separate server process through the saved readings repository.
+ * The observer has no boot work, migrations or write access to the database under test. */
+export async function savedWorkingTimes(
+  location: string,
+  workspaceId: WorkspaceId,
+  ids: readonly SessionId[],
+) {
+  const { StoreDatabase } = await import('../store')
+  const database = await StoreDatabase.open(location, null, {
+    bootWorkspace: workspaceId,
+    readOnly: true,
+    migrateAtBoot: false,
+    createVaultKey: false,
+    poolSize: 1,
+  })
+  try {
+    const store = await database.workspace(workspaceId)
+    const rows = await store.savedReadings.sessionAgentStates(ids)
+    return new Map([...rows].map(([id, row]) => [id, row.value.workingMsTotal]))
+  } finally {
+    await database.close()
+  }
 }

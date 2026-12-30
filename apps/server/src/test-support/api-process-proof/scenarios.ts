@@ -66,7 +66,7 @@ import { scopedMutationId } from '../../modules/sync-write/legacy-receipt'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { StoreDatabase, storeWakeUpOptions } from '../../store'
 import { DEFAULT_WORKSPACE_HTTP_REQUESTS } from '../../workspace-limits'
-import { agentStateBody } from '../agent-state-body'
+import { agentStateBody, savedWorkingTimes } from '../agent-state-body'
 import { firstDifference, normalize } from '../api-alone'
 import {
   Cluster,
@@ -567,20 +567,6 @@ async function sessionRows(rig: Rig, workspaceId: string, ids: readonly string[]
   )
 }
 
-/** The working time each session's saved agent state holds. */
-async function workingTimes(rig: Rig, workspaceId: string, ids: readonly string[]) {
-  const rows = await rig.query<{ session_id: string; working_ms_total: number | string | null }>(
-    `SELECT session_id, working_ms_total FROM session_agent_state${rig.engine === 'pg' ? ' WHERE workspace_id = $1' : ''}`,
-    rig.engine === 'pg' ? [workspaceId] : [],
-  )
-  const wanted = new Set(ids)
-  return new Map(
-    rows
-      .filter((row) => wanted.has(row.session_id))
-      .map((row) => [row.session_id, Number(row.working_ms_total)]),
-  )
-}
-
 // ---- 1: the lost-update sequence -----------------------------------------------------------
 
 async function scenario1(rig: Rig): Promise<void> {
@@ -687,7 +673,7 @@ async function scenario1(rig: Rig): Promise<void> {
   await delay(2_000)
   const rows = await sessionRows(rig, driver.workspace.id, renamed)
   const finalLost = renamed.filter((id) => rows.get(id)?.name !== lastName.get(id))
-  const totals = await workingTimes(rig, driver.workspace.id, renamed)
+  const totals = await savedWorkingTimes(rig.location, driver.workspace.id, renamed)
   const stateLost = renamed.filter((id) => totals.get(id) !== (lastState.get(id) ?? 0) * 100)
   number('1_figures', {
     engine: rig.engine,

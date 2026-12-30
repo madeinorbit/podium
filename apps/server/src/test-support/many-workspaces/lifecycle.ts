@@ -49,7 +49,7 @@ import { TABLE_MANIFEST } from '../../store/workspace-manifest'
 import { PURGE_KEEP } from '../../store/workspace-purge'
 import { JOB_CHANNEL } from '../../store/workspace-wake-up-pg'
 import { LifecycleRefusal } from '../../workspace-lifecycle'
-import { agentStateBody } from '../agent-state-body'
+import { agentStateBody, savedWorkingTimes } from '../agent-state-body'
 import type { CloseRecord, WorkspaceDriver } from './driver'
 import { check, number, round, waitUntil, writeResult } from './figures'
 import { operatorFetch } from './operator-fetch'
@@ -393,17 +393,6 @@ function agentStateReport(driver: WorkspaceDriver, workingMsTotal: number) {
       },
     }),
   }
-}
-
-async function workingMsOf(query: Query, driver: WorkspaceDriver): Promise<number | undefined> {
-  const row = (
-    await query<Record<string, unknown>>(
-      'SELECT working_ms_total FROM session_agent_state WHERE workspace_id = $1 AND session_id = $2',
-      [driver.workspace.id, driver.workspace.sessionId],
-    )
-  )[0]
-  const total = row?.working_ms_total
-  return total === undefined || total === null ? undefined : Number(total)
 }
 
 async function savedThrough(query: Query, driver: WorkspaceDriver): Promise<number> {
@@ -862,8 +851,12 @@ async function run(life: LifeRig): Promise<void> {
     !Number.isNaN(jobRan),
     `A's due job ran ${timings.lift_to_job_ms} ms after the lift`,
   )
+  const workingMs = async () => {
+    const id = a.workspace.sessionId
+    return (await savedWorkingTimes(rig.database.url, A, [id])).get(id)
+  }
   const applied = await waitUntil(
-    async () => (await workingMsOf(query, a)) === 4_243_000,
+    async () => (await workingMs()) === 4_243_000,
     "A's saved reports applied",
     10_000,
     100,
@@ -873,7 +866,7 @@ async function run(life: LifeRig): Promise<void> {
     !Number.isNaN(applied) &&
       a.daemon.reportsWaiting === 0 &&
       (await savedThrough(query, a)) >= savedA.through,
-    `A's session working time ${await workingMsOf(query, a)} (the last saved report: 4243000); ` +
+    `A's session working time ${await workingMs()} (the last saved report: 4243000); ` +
       `saved through ${await savedThrough(query, a)} (the daemon saved through ${savedA.through})`,
   )
   const expired = await waitUntil(
