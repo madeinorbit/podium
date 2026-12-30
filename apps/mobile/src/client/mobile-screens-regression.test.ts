@@ -65,6 +65,7 @@ it.each([
     feeds = openFenceFeeds(ctx, 'pooled')
   const handle = createWorklistPool(feeds.rows.source, feeds.locals.source, {})
   fullDevice(handle.pool)
+  handle.pool.bindLive(ctx.engine.live)
   feeds.attachPool(handle.pool)
   await attachMobileScreens(handle.pool)
   try {
@@ -220,6 +221,7 @@ for (const scale of [1] as const) {
       feeds = openFenceFeeds(ctx, 'pooled')
       handle = createWorklistPool(feeds.rows.source, feeds.locals.source, {})
       fullDevice(handle.pool)
+      handle.pool.bindLive(ctx.engine.live)
       feeds.attachPool(handle.pool)
       await attachMobileScreens(handle.pool)
     }, 600_000)
