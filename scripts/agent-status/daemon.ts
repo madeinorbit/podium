@@ -32,7 +32,10 @@ import {
   type SessionId,
 } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
+import type { SessionAnswerInput } from '../../apps/server/src/modules/interactions/answer-effect'
 import { scenarios } from './scenarios'
+
+type CardAnswer = Extract<SessionAnswerInput, { via: 'interaction' }>['answer']
 
 const word = (state: {
   state: string
@@ -250,6 +253,7 @@ async function lab(root: string, args: string[]) {
     const seen: { at: number; word: string }[] = []
     let over = false
     let keys = 0
+    let messages = 0
     const reader = (async () => {
       while (!over) {
         const now = (await readings.sessionNow([id])).get(id)
@@ -285,14 +289,14 @@ async function lab(root: string, args: string[]) {
           input: { stream: id, seq: ++keys, clientId: 'lab' },
         }),
       /** A chat message, through the queue. Resolves with what became of it. */
-      async say(text: string) {
-        const row = `lab-${id}-${seen.length}`
+      async say(text: string, delivery: 'when-ready' | 'interrupt' = 'when-ready') {
+        const row = `lab-${id}-${++messages}`
         const queued = await sessions.queueText({
           writer: sessions.serverWriter,
           sessionId: id,
           text,
           mutationId: asMutationId(row),
-          delivery: 'when-ready',
+          delivery,
         })
         if (!queued.ok) throw new Error(`The message was refused: ${JSON.stringify(queued)}`)
         await until('the delivery', () => outcomes.has(row))
@@ -307,10 +311,14 @@ async function lab(root: string, args: string[]) {
         })
         if (!stopped.ok) throw new Error(`The stop was refused: ${stopped.reason}`)
       },
-      /** The answer on a permission card. */
-      async allow() {
+      cards: () => sessionStore.interactions.listForSession(id),
+      /** What the chat shows, oldest first. */
+      items: async () =>
+        (await sessionStore.chatItems.newest(id, 100)).items.map((row) => row.item),
+      /** The answer on a card. */
+      async allow(answer: CardAnswer = { kind: 'permission', decision: 'allow-once' }) {
         const [card] = await sessionStore.interactions.listOpen(id)
-        if (!card) throw new Error('No card for the permission')
+        if (!card) throw new Error('No card for the request')
         const settled = await answerThroughEffect(
           services,
           person,
@@ -318,7 +326,7 @@ async function lab(root: string, args: string[]) {
           {
             via: 'interaction',
             interactionId: card.id,
-            answer: { kind: 'permission', decision: 'allow-once' },
+            answer,
           },
         )
         if (settled.kind !== 'settled' || settled.row?.status !== 'succeeded')
@@ -540,6 +548,155 @@ async function lab(root: string, args: string[]) {
     await s.allow()
     await s.state('idle (done)')
   }
+
+  // RUNS CLAUDE STARTS ITSELF (POD-9465): its command ends, and it goes on with no message of ours.
+  const ownRun = (then: string, seconds = 4) =>
+    `Use Bash with run_in_background true to run sleep ${seconds}, then reply only: started, and end your turn without waiting. Later, when you are told that it finished, ${then}`
+  const touch = 'run exactly this with Bash: touch made.txt. Then reply only: finished.'
+  const red =
+    'use AskUserQuestion to ask me red or blue with exactly those two options. Then reply only: finished.'
+  const begin = async (s: Session, then: string, state: string, seconds?: number) => {
+    await s.say(ownRun(then, seconds))
+    await s.state('idle (done) +')
+    await s.stateAfter(s.seen.length, state)
+  }
+  const check = (what: string, ok: boolean, detail: unknown = '') => {
+    console.log(`    ${ok ? 'ok' : 'NOT ok'}: ${what} ${detail}`)
+    if (!ok) process.exitCode = 1
+  }
+  const oneCard = async (s: Session, status: string) => {
+    await Bun.sleep(300)
+    const cards = await s.cards()
+    const found = cards.map((card) => `${card.kind} ${card.status}`).join(', ')
+    check(`one card, ${status}`, cards.length === 1 && cards[0]?.status === status, `(${found})`)
+  }
+  /** Stop, and what the person sees of it. */
+  const stopOwn = async (s: Session) => {
+    const finished = (await s.now())?.state.turnFinishedAt
+    const start = Date.now()
+    let idle = 0
+    const idled = s.state('idle (interrupted)', 10_000).then(() => {
+      idle = Date.now() - start
+    })
+    await Promise.all([s.stop(), idled])
+    check(
+      'Idle within 2 s of Stop',
+      idle < 2_000,
+      `(${idle} ms, answered ${Date.now() - start} ms)`,
+    )
+    await Bun.sleep(1_500)
+    check('no unread dot', (await s.now())?.state.turnFinishedAt === finished)
+    const shown = await s.items()
+    const notes = shown.filter((item) => item.role === 'system').map((i) => i.text)
+    check(
+      'no refusal in the chat',
+      shown.length > 1 && !notes.some((n) => /refused/.test(n)),
+      JSON.stringify(notes),
+    )
+  }
+  /** The next message opens a turn as ever. */
+  const goesOn = async (s: Session) => {
+    const count = s.seen.length
+    const outcome = await s.say('Reply only: pong.')
+    await s.stateAfter(count, 'idle (done)')
+    check(
+      'the next message is answered',
+      outcome === 'delivered' || outcome === 'accepted',
+      outcome,
+    )
+  }
+  Object.assign(runs, {
+    async 'chat-own-stop'(s) {
+      await begin(s, 'use Bash in the foreground to run sleep 20.', 'working')
+      await Bun.sleep(2_500)
+      await stopOwn(s)
+      await goesOn(s)
+    },
+    async 'chat-own-permission'(s) {
+      await begin(s, touch, 'blocked')
+      await oneCard(s, 'asked')
+      await s.allow()
+      await s.stateAfter(s.seen.length - 1, 'idle (done)')
+      await oneCard(s, 'answered')
+    },
+    async 'chat-own-question'(s) {
+      await begin(s, red, 'blocked')
+      await oneCard(s, 'asked')
+      await s.allow({ kind: 'question', selections: [{ optionIndices: [1] }] })
+      await s.stateAfter(s.seen.length - 1, 'idle (done)')
+      await oneCard(s, 'answered')
+    },
+    async 'chat-own-stop-permission'(s) {
+      await begin(s, touch, 'blocked')
+      await oneCard(s, 'asked')
+      await stopOwn(s)
+      await oneCard(s, 'expired')
+      await goesOn(s)
+    },
+    async 'chat-own-restart-permission'(s) {
+      await begin(s, touch, 'blocked')
+      await Bun.sleep(1_000)
+      await restart(s)
+      await oneCard(s, 'asked')
+      await s.allow()
+      await s.stateAfter(s.seen.length - 1, 'idle (done)')
+      await oneCard(s, 'answered')
+    },
+    /** The same in a turn of ours. */
+    async 'chat-stop-permission'(s) {
+      await s.say(prompt('permission'))
+      await s.state('blocked')
+      await oneCard(s, 'asked')
+      await stopOwn(s)
+      await oneCard(s, 'expired')
+      await goesOn(s)
+    },
+    /** Claude asks while no daemon runs. */
+    async 'chat-own-gap-permission'(s) {
+      await s.say(ownRun(touch, 7))
+      await s.state('idle (done) +')
+      const count = s.seen.length
+      await daemon.crash()
+      await Bun.sleep(12_000)
+      await daemon.restart()
+      await s.stateAfter(count, 'blocked')
+      await until('the card', async () => (await s.cards()).length > 0, 10_000)
+      await oneCard(s, 'asked')
+      await s.allow()
+      await s.stateAfter(s.seen.length - 1, 'idle (done)')
+      await oneCard(s, 'answered')
+    },
+    async 'chat-own-message'(s) {
+      await begin(
+        s,
+        'use Bash in the foreground to run sleep 6. Then reply only: finished.',
+        'working',
+      )
+      await Bun.sleep(2_000)
+      await Promise.all([
+        s.say('Also reply: pong one.'),
+        Bun.sleep(300).then(() => s.say('And reply: pong two.')),
+      ])
+      await until('the end', async () => s.last().startsWith('idle (done)') && !/\+/.test(s.last()))
+      await Bun.sleep(4_000)
+      const said = (await s.items()).filter((item) => item.role === 'user').map((item) => item.text)
+      const own = said.filter((text) => /pong (one|two)/.test(text))
+      check(
+        'each message once, in order',
+        own.length === 2 && /one/.test(own[0] ?? ''),
+        JSON.stringify(own),
+      )
+    },
+    async 'chat-own-message-interrupt'(s) {
+      await begin(s, touch, 'blocked')
+      const count = s.seen.length
+      const outcome = await s.say('Do not touch it. Reply only: pong.', 'interrupt')
+      await s.stateAfter(count, 'idle (done)')
+      await oneCard(s, 'expired')
+      const said = (await s.items()).filter((i) => i.role === 'user' && /Do not touch/.test(i.text))
+      check('the message once', said.length === 1, outcome)
+    },
+  } satisfies typeof runs)
 
   const names = args.filter((arg, i) => !arg.startsWith('--') && args[i - 1] !== '--claude')
   for (const name of names)
