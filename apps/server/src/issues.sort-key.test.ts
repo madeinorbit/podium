@@ -226,7 +226,7 @@ describe('sortKey scope compaction (POD-1102)', () => {
         })
         ids.push(issue.id)
       }
-      const rows = (await op.issues.list({ repoPath: '/r' }))
+      const rows = (await op.issues.list({ repoPath: '/r', limit: ids.length }))
         .slice()
         .sort((a, b) => (a.sortKey ?? '').localeCompare(b.sortKey ?? ''))
       const keys = rows.map((r) => r.sortKey ?? '')
