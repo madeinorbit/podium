@@ -12,17 +12,11 @@
  * of Alice's that one of her sessions started and coordinates.
  */
 
-import {
-  type AgentRuntimeState,
-  type AgentState,
-  asIssueId,
-  asSessionId,
-  type IssueId,
-  pinRowId,
-} from '@podium/model'
+import { type AgentState, asIssueId, asSessionId, type IssueId, pinRowId } from '@podium/model'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { TASKS_VISIBLE_TO_ALL_MEMBERS } from './modules/issues/registry'
 import { reportToServer } from './test-support/machine-reports'
+import { sessionColumns } from './test-support/session-columns'
 import {
   changedIds,
   MEMBERS,
@@ -393,6 +387,16 @@ describe('MU-06: no path carries Alice’s execution-private task fields to Bob'
     expect(await summary(3, { state: 'blocked', since: at(3) })).toBe('idle')
     expect(await summary(4, { state: 'error', since: at(4) })).toBe('idle')
     expect(await summary(5, { state: 'unknown', since: at(5) })).toBe('idle')
+    const registry = f.handle.registry
+    const writer = registry.live.sessions.serverWriter
+    const columns = sessionColumns(registry)
+    await columns.setOffer(writer, { sessionId: f.sessions.alice, message: 'Review?', actions: [] })
+    try {
+      expect(await summary(6, { state: 'working', since: at(6) })).toBe('live')
+      expect(await summary(7, { state: 'idle', since: at(7) })).toBe('idle')
+    } finally {
+      await columns.clearOffer(writer, f.sessions.alice)
+    }
   })
 
   it('listings, search, tree, graph and counts: Bob sees the task without its pointers', async () => {

@@ -24,7 +24,6 @@ import {
   asIssueId,
   asUserId,
   authorize,
-  countsAsWorking,
   isDecisionIssue,
   isIssueClosed,
   isPersonCapability,
@@ -33,7 +32,7 @@ import {
   placeFields,
   SHARED_MACHINE_ACCOUNT_WARNING,
   sessionDoing,
-  sessionStanding,
+  worksNow,
 } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import type { z } from 'zod'
@@ -144,14 +143,12 @@ async function sessionSummaries(
   return all.map((session) => ({
     owner: now.get(session.sessionId)?.ownerUserId ?? null,
     title: session.name ?? session.title,
-    state: countsAsWorking(
-      sessionStanding({
-        ...session,
-        ...presentOf(session, now.get(session.sessionId)),
-        machineOnline: session.machineId ? connected?.has(session.machineId) : undefined,
-        messageWaiting: messageWaiting(session),
-      }),
-    )
+    state: worksNow({
+      ...session,
+      ...presentOf(session, now.get(session.sessionId)),
+      machineOnline: session.machineId ? connected?.has(session.machineId) : undefined,
+      messageWaiting: messageWaiting(session),
+    })
       ? 'live'
       : 'idle',
   }))

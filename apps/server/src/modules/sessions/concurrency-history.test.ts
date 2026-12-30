@@ -358,18 +358,25 @@ describe('readAgentConcurrencyHistory against the real event log', () => {
 })
 
 describe('workingAgentCount', () => {
-  it('counts a start for a waiting message and excludes offers, shells and idle agents', () => {
+  it('counts a start for a waiting message and excludes shells and idle agents', () => {
     expect(
       workingAgentCount(
         [
           { ...live('idle'), status: 'starting', queuedMessageCount: 1 },
-          { ...live('working'), offer: {} },
           { ...live('working'), agentKind: 'shell', busy: true },
           live('idle'),
         ],
         () => true,
       ),
     ).toBe(1)
+  })
+
+  it('counts execution behind an offer only while it is current', () => {
+    const working = { ...live('working'), offer: {} }
+    expect(workingAgentCount([working], () => true)).toBe(1)
+    expect(workingAgentCount([working], () => false)).toBe(0)
+    expect(workingAgentCount([{ ...working, agentStateLive: false }], () => true)).toBe(0)
+    expect(workingAgentCount([{ ...live('idle'), offer: {} }], () => true)).toBe(0)
   })
 
   it('counts only agents that are both alive and computing', () => {

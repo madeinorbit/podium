@@ -4,18 +4,13 @@
  * WHERE THE COUNT IS TAKEN (POD-8049, design "Records and realtime" 7.2): only in the machine
  * process, on its bus events `session.agentStateSaved` and `session.exited`, from the sessions it
  * holds in memory and what each agent does by its saved reading. One machine-role process holds a workspace's live machine traffic, so its
- * count is the workspace's. Work follows the current standing and the machine link.
+ * count is the workspace's. Work follows execution and the machine link, even when an offer is open.
  *
  * THE HISTORY READ (`sessions.concurrencyHistory`) NEVER TAKES A SAMPLE. It is served by an api
  * process, which holds no session and no machine link: a sample there would count zero and save
  * a wrong row. The read only reads the saved `fleet.agent_concurrency` events.
  */
-import {
-  countsAsWorking,
-  messageWaiting,
-  type SeatSessionFacts,
-  sessionStanding,
-} from '@podium/model'
+import { messageWaiting, type SeatSessionFacts, worksNow } from '@podium/model'
 import type { EventsRepository, PodiumEventRecord } from '../../store/events'
 import type { EventBus } from '../bus'
 import type { SavedReadings } from '../live-readings'
@@ -62,13 +57,12 @@ export async function countedSessions(
     status: session.status,
     archived: session.archived,
     agentKind: session.agentKind,
-    offer: session.offer,
     startsWithPrompt: session.startsWithPrompt,
     agentState: stateOfSession(session, now.get(session.sessionId)?.state),
   }))
 }
 
-/** Like the header, count only agents whose Working standing is current. */
+/** Count current work, even when an offer takes precedence in the displayed word. */
 export function workingAgentCount(
   sessions: Iterable<CountedSession>,
   machineConnected?: (machineId: Session['machineId']) => boolean,
@@ -76,18 +70,14 @@ export function workingAgentCount(
   let count = 0
   for (const session of sessions) {
     if (session.agentKind === 'shell') continue
-    const standing = sessionStanding({
-      status: session.status,
-      archived: session.archived,
-      agentKind: session.agentKind,
-      agentState: session.agentState,
-      offer: session.offer,
-      concertmasterAskedAt: session.concertmasterAskedAt,
-      startWait: session.startWait,
-      machineOnline: machineConnected?.(session.machineId),
-      messageWaiting: messageWaiting(session),
-    })
-    if (countsAsWorking(standing)) count++
+    if (
+      worksNow({
+        ...session,
+        machineOnline: machineConnected?.(session.machineId),
+        messageWaiting: messageWaiting(session),
+      })
+    )
+      count++
   }
   return count
 }
