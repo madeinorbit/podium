@@ -11,6 +11,7 @@
 import { expect, test } from 'bun:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { type AgentRuntimeState, type AgentState, asSessionId } from '@podium/model'
+import { CAP_TOPICS_V1, topicKey } from '@podium/protocol'
 import {
   CAP_MACHINE_COMMANDS_V1,
   CAP_MACHINE_REPORTS_V1,
@@ -21,7 +22,7 @@ import {
 } from '@podium/protocol/daemon'
 import type WebSocket from 'ws'
 import { startCoreSession } from './test-support/core-session-start'
-import { startCoreTestCluster } from './test-support/core-test-cluster'
+import { openFeedClient, startCoreTestCluster } from './test-support/core-test-cluster'
 import { fixtureInventory } from './test-support/daemon-inventory'
 import { daemonReportHistory, inventoryValueItems } from './test-support/machine-reports'
 
@@ -111,12 +112,14 @@ test.each([
   'sqlite',
   'pg',
 ] as const)('%s: the state value and the observer identity are applied once by whichever process holds the daemon', async (engine) => {
-  const cluster = await startCoreTestCluster(engine)
+  // Hosted routing sends the daemon and the viewer to one machine process even when
+  // a different process authenticated the viewer. The first holder serves only that role.
+  const cluster = await startCoreTestCluster(engine, { roles: { 1: 'machine' } })
   try {
     const holder = cluster.size - 1
     const daemon = await cluster.enrollDaemon(0)
     const reports = daemonReportHistory(`database-${daemon.machineId}`)
-    let socket = await cluster.connectDaemon(holder, daemon, CAPS)
+    let socket = await cluster.connectDaemon(holder, daemon, [...CAPS, CAP_TOPICS_V1])
     let link = daemonOn(socket)
     await reports.attach(link)
     // As a real daemon does right after its hello: what it can run.
@@ -168,6 +171,29 @@ test.each([
     expect((await read(0)).status).toBe('live')
     const generation = spawn.observationGeneration ?? (await read(0)).lease?.observationGeneration
     expect(generation).toEqual(expect.any(Number))
+
+    const route = cluster.route(holder)
+    const viewer = await openFeedClient(route.clientSocketUrl, route.clientHeaders, {
+      caps: [CAP_TOPICS_V1],
+    })
+    try {
+      await viewer.frame('welcome')
+      const key = topicKey('session.agentDetail', sessionId)
+      const watch = (on: boolean) =>
+        link.waitFor(
+          (frame): frame is Extract<ControlMessage, { type: 'topicWatch' }> =>
+            frame.type === 'topicWatch' && frame.key === key && frame.on === on,
+        )
+      viewer.socket.send(JSON.stringify({ type: 'topicSubscribe', key }))
+      await watch(true)
+      const payload = { line: 'Running checks', tasks: [] }
+      link.send({ type: 'topicPublish', key, payload })
+      expect(await viewer.frame('topicUpdate')).toMatchObject({ key, payload })
+      viewer.socket.send(JSON.stringify({ type: 'topicUnsubscribe', key }))
+      await watch(false)
+    } finally {
+      await viewer.close()
+    }
 
     // The process holding the socket dies; the daemon reconnects to another one.
     await cluster.kill(holder)
