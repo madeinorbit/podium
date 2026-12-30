@@ -734,6 +734,7 @@ decided by the design session POD-7368 on 2026-12-12:
 | Event | What happens | Shown |
 | --- | --- | --- |
 | Create or wake fails at the platform | the operation's end report sets `failed` with the code and sentence | Failed, with Retry and Delete; waiting commands keep their own expiry |
+| Up for 3 min, daemon never connected | reconcile marks `failed`, `no-connection`, and gives the runtime back | "The sandbox started but did not connect to Podium." `cloud.retry` makes a new runtime |
 | No enrollment 10 min after create | reconcile marks `failed`, `no-enrollment` | "The machine did not connect. Retry or delete it." `cloud.retry` re-runs create on the same runtime if it exists, else on a new one |
 | Awake per the control plane, daemon offline for 5 min | reconcile inserts one `cloud-machine-reboot` job (control-plane kind `reboot`: guest restart, no disk change; not `reset`) | Waking; if still offline 5 min after the reboot: Failed, "The machine stopped responding." and `power_desired = asleep` |
 | Platform lost the machine | the control plane reports `platform-lost` | "The machine's server is unavailable. Restore it from its last backup." with Restore (`cloud.restore`, job `cloud-machine-restore`), then Restoring |
@@ -817,6 +818,8 @@ Removed from today's surface: the per-session create route (4.12), `POST /v1/run
   `ed25519:` plus 43 characters.
 - **Answer 200:** `{ join: <encodeJoin payload> }`. The envelope carries `serverUrl`, `pairCode`,
   `workspaceId`, `podiumManaged: true`, `name` and the new `machineId`.
+  Where the server serves its own daemon release, also `daemon: { version, installerUrl }`: the
+  control plane brings the machine to that version before the join (cloud-sandboxes.md 3.5).
 - **Errors:** 404 `{}` for everything else: a wrong token, an unknown workspace, an unknown runtime
   or one of another workspace, a machine already enrolled or revoked, a key in the wrong form. 429
   when the owner's mint rate is reached (5 a minute; the machine retries).
