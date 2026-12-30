@@ -4,5 +4,7 @@
 <dict>
   <key>CFBundleDisplayName</key>
   <string>Podium ADE</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>Podium saves the files you download here.</string>
 </dict>
 </plist>

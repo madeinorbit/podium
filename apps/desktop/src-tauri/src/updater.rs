@@ -268,6 +268,18 @@ pub fn resolve_update_channel(
     argument.or(persisted).unwrap_or(build)
 }
 
+/// The feed a channel is read from, given the server this machine belongs to. Only a source
+/// server publishes a dev feed, and hosted Podium is none: a machine that moved there kept `dev`
+/// and the feed address of the server it left, so its app never found an update again.
+pub fn channel_for_server(channel: UpdateChannel, server_url: Option<&str>) -> UpdateChannel {
+    match channel {
+        UpdateChannel::Dev if server_url.is_some_and(crate::bootstrap::hosted_server) => {
+            UpdateChannel::Stable
+        }
+        channel => channel,
+    }
+}
+
 pub fn should_install_native_update(update_available: bool, confirmed: bool) -> bool {
     update_available && confirmed
 }
@@ -427,6 +439,7 @@ fn updater_for_channel(
     channel: UpdateChannel,
 ) -> Result<tauri_plugin_updater::Updater, UpdateError> {
     let config = read_config();
+    let channel = channel_for_server(channel, config.server_url.as_deref());
     let endpoints = if channel == UpdateChannel::Dev {
         vec![endpoint_for_channel(
             channel,
@@ -2039,6 +2052,24 @@ mod tests {
             ),
             UpdateChannel::Edge
         );
+    }
+
+    #[test]
+    fn a_machine_on_hosted_podium_never_reads_the_dev_feed_of_the_server_it_left() {
+        let hosted = crate::bootstrap::HOSTED_ORIGINS
+            .api
+            .replacen("https://", "wss://", 1);
+        assert_eq!(
+            channel_for_server(UpdateChannel::Dev, Some(&hosted)),
+            UpdateChannel::Stable
+        );
+        assert_eq!(
+            channel_for_server(UpdateChannel::Edge, Some(&hosted)),
+            UpdateChannel::Edge
+        );
+        for own in [Some("wss://podium.example:55555"), None] {
+            assert_eq!(channel_for_server(UpdateChannel::Dev, own), UpdateChannel::Dev);
+        }
     }
 
     #[test]

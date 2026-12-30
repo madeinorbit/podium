@@ -687,7 +687,9 @@ pub fn validate_desktop_navigation(url: &Url) -> Result<(), String> {
     let is_hostless_iframe_document = url.scheme() == "about"
         && url.host_str().is_none()
         && matches!(url.path(), "blank" | "srcdoc");
-    if is_bundled_document || is_hostless_iframe_document {
+    // A `blob:` document is content the page itself holds: an artifact shows a generated report or
+    // hands out a file it made this way. It names no server, so there is no transport to judge.
+    if is_bundled_document || is_hostless_iframe_document || url.scheme() == "blob" {
         return Ok(());
     }
     validate_server_transport(url.as_str()).map(|_| ())
@@ -2526,7 +2528,13 @@ mod tests {
 
     #[test]
     fn desktop_navigation_allows_hostless_iframe_documents() {
-        for raw in ["about:blank", "about:srcdoc", "about:srcdoc#preview"] {
+        for raw in [
+            "about:blank",
+            "about:srcdoc",
+            "about:srcdoc#preview",
+            "blob:null/3c1a6d0e",
+            "blob:https://app.podium.do/3c1a6d0e",
+        ] {
             let url = Url::parse(raw).expect(raw);
             assert_eq!(url.host_str(), None, "{raw}");
             assert!(validate_desktop_navigation(&url).is_ok(), "{raw}");
