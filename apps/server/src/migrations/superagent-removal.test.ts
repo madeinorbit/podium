@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asSessionId } from '@podium/model'
@@ -32,8 +32,8 @@ function insert(db: SqlDatabase, table: string, row: Record<string, unknown>): v
   ).run(...(Object.values(row) as never[]))
 }
 
-function releasedDatabase(path = ':memory:'): SqlDatabase {
-  const release = DRIZZLE_MIGRATIONS.findIndex((m) => m.name === RELEASE)
+function releasedDatabase(path = ':memory:', boundary = RELEASE): SqlDatabase {
+  const release = DRIZZLE_MIGRATIONS.findIndex((m) => m.name === boundary)
   if (release < 0) throw new Error('released migration boundary is missing')
   const db = openDatabase(path)
   runDrizzleMigrations(db, DRIZZLE_MIGRATIONS.slice(0, release + 1))
@@ -45,13 +45,13 @@ function session(
   id: string,
   headless: boolean,
   spawnedBy: string,
-  workspace = 'local',
+  workspace: string | null = 'local',
 ) {
   const user = (
     db.prepare("SELECT id FROM users WHERE role = 'admin' LIMIT 1").get() as { id: string }
   ).id
   insert(db, 'sessions', {
-    workspace_id: workspace,
+    ...(workspace ? { workspace_id: workspace } : {}),
     id,
     owner_user_id: user,
     agent_kind: 'codex',
@@ -71,6 +71,90 @@ function session(
 
 const rows = (db: SqlDatabase, table: string) =>
   db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()
+
+const EARLIER_RELEASE = '20261102142807_podium-events-kind-subject-id-index'
+
+it.each([EARLIER_RELEASE, RELEASE])('exports Superagent chats before upgrading %s', (release) => {
+  const dir = mkdtempSync(join(tmpdir(), 'podium-superagent-'))
+  const dbPath = join(dir, 'podium.db')
+  const archive = join(dir, 'removed-features', 'superagent')
+  const db = releasedDatabase(dbPath, release)
+  try {
+    const workspace = release === RELEASE ? { workspace_id: 'local' } : {}
+    const user = session(db, RETIRED, true, 'superagent:thread', workspace.workspace_id ?? null)
+    const common = { ...workspace, owner_user_id: user, created_at: AT }
+    const thread = { ...common, kind: 'global', updated_at: AT }
+    insert(db, 'superagent_threads', {
+      ...thread,
+      id: 'thread',
+      title: 'Release notes',
+      archived: 1,
+      agent_kind: 'codex',
+      podium_session_id: RETIRED,
+      harness_session_id: 'native-chat',
+    })
+    insert(db, 'superagent_threads', { ...thread, id: 'unused' })
+    insert(db, 'superagent_threads', { ...thread, id: '../other', title: 'Release notes' })
+    const turn = { ...common, thread_id: 'thread' }
+    insert(db, 'superagent_messages', { ...turn, role: 'user', content: 'First line\nSecond line' })
+    insert(db, 'superagent_messages', { ...turn, role: 'assistant', content: 'Reply' })
+    insert(db, 'superagent_pending_turns', {
+      ...turn,
+      turn_id: 'turn',
+      podium_session_id: RETIRED,
+      payload_json: JSON.stringify({ prompt: 'In flight', systemPrompt: 'private context' }),
+    })
+    insert(db, 'superagent_queued_inputs', {
+      ...common,
+      thread_id: '../other',
+      input_id: 'queued',
+      text: '/uploads/session/overview.png\nExplain this',
+      focus_json: '{"context":"private context"}',
+    })
+    insert(db, 'session_drafts', { ...workspace, session_id: RETIRED, text: 'Unsent', updated_at: AT })
+    // The optional search index contains prose from successful harness turns.
+    db.exec(`CREATE VIRTUAL TABLE transcript_fts USING fts5(
+      content, machine_id UNINDEXED, native_id UNINDEXED, item_uuid UNINDEXED, ts UNINDEXED);
+      CREATE TABLE transcript_fts_keys (fts_rowid INTEGER PRIMARY KEY,
+        ${release === RELEASE ? 'workspace_id TEXT NOT NULL,' : ''} machine_id TEXT NOT NULL, native_id TEXT NOT NULL)`)
+    for (const [id, machine, text] of [[1, 'local', 'Mirrored reply'], [2, 'other', 'private context']] as const) {
+      const segment = { machine_id: machine, native_id: 'native-chat' }
+      insert(db, 'transcript_fts', { ...segment, rowid: id, content: text, ts: AT })
+      insert(db, 'transcript_fts_keys', { ...segment, ...workspace, fts_rowid: id })
+    }
+
+    runDrizzleMigrations(db, DRIZZLE_MIGRATIONS, { dbPath })
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE name='superagent_messages'").get()).toBeUndefined()
+    expect(existsSync(archive)).toBe(true)
+    const files = readdirSync(archive)
+    expect(files).toHaveLength(2)
+    if (process.platform !== 'win32') {
+      expect(statSync(archive).mode & 0o777).toBe(0o700)
+      for (const file of files) expect(statSync(join(archive, file)).mode & 0o777).toBe(0o600)
+    }
+    const texts = files.map((name) => {
+      expect(name).toMatch(/\.md$/)
+      return readFileSync(join(archive, name), 'utf8')
+    })
+    const chat = texts.find((text) => text.includes('First line'))
+    expect(chat).toContain('# Release notes')
+    expect(chat).toContain(AT)
+    expect(chat).toMatch(/user.*\n+First line\nSecond line\n+.*assistant.*\n+Reply/i)
+    expect(chat).toContain('In flight')
+    expect(chat).toContain('Unsent')
+    expect(chat).toContain('native-chat')
+    expect(chat).toContain('Mirrored reply')
+    expect(chat).not.toContain('Explain this')
+    expect(texts.join('')).not.toContain('private context')
+    expect(texts.join('')).toContain('overview.png\nExplain this')
+    rmSync(join(archive, files[0]))
+    runDrizzleMigrations(db, DRIZZLE_MIGRATIONS, { dbPath })
+    expect(readdirSync(archive)).toHaveLength(1)
+  } finally {
+    db.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
 
 it('upgrades 0.4.0 without feature storage and preserves sessions, automations and concertmaster', () => {
   const db = releasedDatabase()
