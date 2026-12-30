@@ -1185,6 +1185,8 @@ it('starts, sleeps and wakes a sandbox, then moves Claude and Codex to Cloud and
       const away = await clean.toCloud('draft-cloud')
       writeFileSync(join(away.cwd, 'made.txt'), 'made in the cloud\n')
       git(away.cwd, 'add', 'made.txt')
+      git(away.cwd, 'config', 'user.name', 'Test')
+      git(away.cwd, 'config', 'user.email', 'person@example.com')
       git(away.cwd, 'commit', '-q', '-m', 'made in the cloud')
       writeFileSync(join(away.cwd, 'README.md'), 'not committed\n')
       const tip = git(away.cwd, 'rev-parse', 'HEAD')
