@@ -555,7 +555,9 @@ function perUser(
   schema: ModelSchemaName,
   arrivesOn: RowArrival,
   why: string,
-  fields: Readonly<Record<string, { type: FieldType; note: string; nullable?: true; optional?: true }>>,
+  fields: Readonly<
+    Record<string, { type: FieldType; note: string; nullable?: true; optional?: true }>
+  >,
 ) {
   return {
     key: 'id',
