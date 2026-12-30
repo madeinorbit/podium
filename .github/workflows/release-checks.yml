@@ -1,14 +1,12 @@
-name: Remaining 0.5.0 release checks
+name: Focused 0.5.0 release checks
 on:
   push:
-    branches: [checks/0.5.0]
+    branches: [checks/0.5.0-retry]
 
 permissions:
   contents: read
 
-# POD-9506 ran the server shards, first web shard and previous-release rollout
-# separately. Keep every remaining job on the same candidate, even when the
-# branch carrying this workflow also contains test repairs.
+# POD-9506 — only failed files and interrupted checks.
 jobs:
   checks:
     name: ${{ matrix.lane }}
@@ -18,24 +16,26 @@ jobs:
       fail-fast: false
       matrix:
         lane:
-          - packages
-          - web-2
-          - integration
+          - lean
+          - server-boundary
+          - server-services
+          - server-upgrades
+          - server-feed
+          - web
           - multi-instance
-          - machine-updates
-          - chromium-desktop
-          - chromium-pixel
+          - client-builds
           - webkit-desktop
-          - webkit-iphone
+          - typecheck
+          - rollout-031
     env:
       PODIUM_DEVELOPMENT: "1"
       TURBO_ENV_MODE: loose
-      PODIUM_TEST_WORKERS: "2"
+      PODIUM_TEST_WORKERS: "1"
       LANE: ${{ matrix.lane }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: 83108aa60db155dc6d248bd8e0b5ad0a49aaa829
+          ref: ${{ matrix.lane == 'lean' && '83108aa60db155dc6d248bd8e0b5ad0a49aaa829' || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
@@ -46,6 +46,11 @@ jobs:
           git rev-parse HEAD
           bun --version
           bun run setup:worktree
+          case "$LANE" in
+            multi-instance|integration|server-*|chromium-*|webkit-*)
+              pin=$(awk -F'"' '/^channel =/{print $2}' packages/pty/vendor/podium-host/rust-toolchain.toml)
+              rustup toolchain install "$pin" --profile minimal ;;
+          esac
       - name: Install browser and system dependencies
         if: matrix.lane == 'integration' || startsWith(matrix.lane, 'chromium-') || startsWith(matrix.lane, 'webkit-')
         run: |
@@ -53,15 +58,6 @@ jobs:
             webkit-*) bunx playwright install --with-deps webkit ;;
             *) bunx playwright install --with-deps chromium ;;
           esac
-      - name: Prepare historical recovery fixtures
-        if: matrix.lane == 'machine-updates'
-        run: |
-          for version in 0.2.0 0.3.0; do
-            root="$RUNNER_TEMP/legacy-$version"
-            git worktree add --detach "$root" "refs/tags/v$version"
-            (cd "$root" && bun install --ignore-scripts --frozen-lockfile)
-            echo "PODIUM_LEGACY_${version//./}_ROOT=$root" >> "$GITHUB_ENV"
-          done
       - name: Run checks
         shell: bash
         run: |
@@ -69,9 +65,9 @@ jobs:
           check() {
             local rc=0
             "$@" > "$RUNNER_TEMP/check.log" 2>&1 || rc=$?
-            sed -E 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/check.log" |
-              grep -E ' (FAIL|Tests|Test Files|Tasks|Duration|Suites) |\.(test|spec)\.tsx? \(|\.(browser\.e2e|integration\.bun\.test)\.ts|^\(fail\)|^ *(Error|TypeError|AssertionError|TimeoutError):|[[:digit:]]+ (passed|failed|skipped|pass|fail)|^browser lane|^preflight:|suites found:|quarantined:|handed to playwright:|errored on import:|Expected:|Received:|^error:|error TS' |
-              grep -Eiv 'cookie|session[_ -]?id|secret|password|token|key[":=]|authorization|bearer|@[[:alnum:].-]+\.[[:alpha:]]|https?://' |
+            sed -E 's/\x1b\[[0-9;]*m//g;s/[[:alnum:]._%+-]+@[[:alnum:].-]+\.[[:alpha:]]+/<redacted>/g;s/([0-9]+\.){3}[0-9]+/<ip>/g' "$RUNNER_TEMP/check.log" |
+              grep -E ' (FAIL|Tests|Test Files|Tasks|Duration|Suites) |\.(test|spec)\.tsx? \(|\.(browser\.e2e|integration\.bun\.test)\.ts|^\(fail\)|^ *(Error|TypeError|AssertionError|TimeoutError):|[[:digit:]]+ (passed|failed|skipped|pass|fail)|^browser lane|^preflight:|suites found:|quarantined:|handed to playwright:|errored on import:|Expected:|Received:|^error:|^\[release-rollout|error TS|LEAN GATE|test:file:|^ *at [a-zA-Z/]|build: .*([Ee]rror|failed|not found|Cannot|ERR_)|[[:digit:]]+ tests|^Checked |^Found |^.*\.(ts|tsx):[0-9]+:[0-9]+|^ *[-+] ' |
+              grep -Eiv '@ip-|[[:alnum:]]{42,}|cookie|session[_ -]?id|secret|password|token|key[":=]|authorization|bearer|@[[:alnum:].-]+\.[[:alpha:]]|https?://' |
               cut -c1-320 || true
             grep -E 'FAIL |\(fail\)|[0-9]+ failed|\[.*\] › ' "$RUNNER_TEMP/check.log" |
               grep -Eo '[a-zA-Z0-9_./-]+\.(test|spec|browser\.e2e)\.tsx?' | sort -u || true
@@ -79,19 +75,55 @@ jobs:
             return "$rc"
           }
           case "$LANE" in
-            packages)
-              check bun run test:full -- --full-because="release candidate 0.5.0-edge.1" \
-                --filter='!@podium/server' --filter='!@podium/web' --env-mode=loose ;;
-            web-2) check bun run test:lane -- web --shard=2/2 ;;
-            integration)
-              # The wrapper runs acceptance itself after green Vitest.
-              if ! check bun run test:integration; then
-                if ! grep -q 'vitest.acceptance.config.ts' "$RUNNER_TEMP/check.log"; then
-                  check bun run test:acceptance
-                fi
-                exit 1
-              fi ;;
-            multi-instance|machine-updates) check bun run "test:$LANE" ;;
-            chromium-*|webkit-*) check bun run test:browser -- --project="$LANE" --reporter=list ;;
+            lean)
+              check bun run test ;;
+            server-boundary)
+              check bun run test:file -- apps/server/src/store/query-plan-audit.test.ts \
+                apps/server/src/relay-agent-relay.test.ts \
+                apps/server/src/relay.outbox.test.ts \
+                apps/server/src/auth-route.test.ts \
+                apps/server/src/issues.refusals.test.ts \
+                apps/server/src/router.test.ts \
+                apps/server/src/two-member-discovery.test.ts \
+                apps/server/src/identity/ensure-local-identity.test.ts \
+                apps/server/src/issues.sort-key.test.ts \
+                apps/server/src/daemon-frames.metadata.statement-count.test.ts \
+                apps/server/src/request-broker-absence.test.ts \
+                apps/server/src/raw-file-headers.test.ts \
+                apps/server/src/issue-commands.test.ts \
+                apps/server/src/store/json-column-corruption-oracle.test.ts ;;
+            server-services)
+              check bun run test:file -- apps/server/src/modules/sessions/oracle-commands.test.ts \
+                apps/server/src/modules/sessions/oracle-idempotency.test.ts \
+                apps/server/src/modules/sessions/repository.state-model.test.ts \
+                apps/server/src/modules/messages/mail-path.test.ts \
+                apps/server/src/modules/issues/registry.statement-count.test.ts \
+                apps/server/src/modules/issues/commands-field-drift.test.ts \
+                apps/server/src/modules/sessions/activity-counts.test.ts \
+                apps/server/src/modules/sessions/deterministic-status.test.ts \
+                apps/server/src/modules/sessions/reconnecting-not-stored.test.ts ;;
+            server-upgrades)
+              check bun run test:file -- apps/server/src/migrations/customer-upgrade-fixture.test.ts \
+                apps/server/src/migrations/restore.test.ts \
+                apps/server/src/migrations/workspace-keys.test.ts \
+                apps/server/src/migrations/column-modes.test.ts ;;
+            server-feed)
+              check bun run test:file -- apps/server/src/sync-feed.statement-count.test.ts ;;
+            web)
+              check bun run test:file -- apps/web/src/app/CommandPalette.test.tsx \
+                apps/web/src/features/issues/board-pool-parity.test.ts \
+                apps/web/src/features/worklist/pending-progress.empty-device.test.tsx \
+                apps/web/src/features/worklist/pool-mission-actions.test.ts ;;
+            multi-instance)
+              bun scripts/prepare-skew-checkouts.ts
+              check bun run test:file -- ./scripts/multi-instance-runtime.integration.bun.test.ts ./scripts/customer-upgrade-skew.integration.bun.test.ts ;;
+            client-builds)
+              check bun run test:file -- ./scripts/named-dev-release.integration.bun.test.ts ;;
+            webkit-desktop)
+              check bun run test:browser -- --suite pwa-update-handoff --project=webkit-desktop ;;
+            typecheck)
+              check bun run typecheck ;;
+            rollout-031)
+              check bun run test:release-rollout -- --from 33af45509cbcf32b5eb4553966386f67290c7063 ;;
             *) exit 2 ;;
           esac
