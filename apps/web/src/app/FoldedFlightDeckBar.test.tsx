@@ -121,11 +121,11 @@ describe('folded Flight Deck', () => {
     expect(onExpand).toHaveBeenCalledTimes(2)
   })
 
-  it('reports a zero-agent review root as waiting', async () => {
+  it('reports a zero-agent review root as not working', async () => {
     await mount(vi.fn(), { stages: [], stage: 'review', crew: [] })
 
     const count = screen.getByTestId('flight-deck-gauge')
-    expect(count.getAttribute('aria-label')).toContain('1 waiting')
+    expect(count.getAttribute('aria-label')).toContain('1 not working')
     expect(count.getAttribute('aria-label')).not.toContain('underway')
   })
 
