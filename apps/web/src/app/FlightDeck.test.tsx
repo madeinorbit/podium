@@ -786,7 +786,7 @@ describe('Full mission header', () => {
     await waitFor(() =>
       expect(
         screen.getByTestId('mission-gauge-track').parentElement?.getAttribute('aria-label'),
-      ).toBe('1 of 2 tasks done, 0 working, 0 waiting, 1 to do'),
+      ).toBe('1 of 2 tasks done, 0 working, 0 not working, 1 to do'),
     )
     expect(screen.getByRole('button', { name: /^All 2$/ })).toBeTruthy()
     // Done work shows by default (POD-6245); the done line appears once it is hidden.
@@ -819,7 +819,7 @@ describe('Full mission header', () => {
     await deck()
     expect(
       screen.getByTestId('mission-gauge-track').parentElement?.getAttribute('aria-label'),
-    ).toBe('1 of 4 tasks done, 1 working, 0 waiting, 2 to do')
+    ).toBe('1 of 4 tasks done, 1 working, 0 not working, 2 to do')
     captureHeader('Four bands · shared live leaf totals')
   })
 
@@ -829,7 +829,7 @@ describe('Full mission header', () => {
     await deck()
     expect(
       screen.getByTestId('mission-gauge-track').parentElement?.getAttribute('aria-label'),
-    ).toBe('0 of 1 tasks done, 0 working, 0 waiting, 1 to do')
+    ).toBe('0 of 1 tasks done, 0 working, 0 not working, 1 to do')
   })
 
   it('keeps the cost floor and existing Add agent action without the crew chip', async () => {

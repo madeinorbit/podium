@@ -1735,11 +1735,21 @@ export class SessionModel extends EntityModel {
     return this.machineId ? this.host.live?.onlineOf(this.machineId) : undefined
   }
 
-  @lazy get machineLastSeenAt(): string | undefined {
-    const condition = this.machineId
+  /**
+   * When the machine was last heard from: the moment the server lost it. Without that (the server
+   * started later, or this app lost its own connection) the newest sign of it: its last connect, this
+   * session's last activity, or the start of the state it reported last.
+   */
+  @lazy get machineLastSeenAt(): string {
+    const reading = this.machineId
       ? this.host.live?.machineConditions.get(this.machineId)
       : undefined
-    return (condition && lastValue(condition)?.lastSeenAt) ?? this.activityAt
+    const condition = reading && lastValue(reading)
+    if (condition?.online === false && condition.since) return condition.since
+    return [condition?.lastSeenAt, this.agentSince].reduce<string>(
+      (newest, at) => (at && at > newest ? at : newest),
+      this.activityAt,
+    )
   }
 
   @lazy get messageWaiting(): boolean {
@@ -1784,7 +1794,9 @@ export class SessionModel extends EntityModel {
     return sessionActivityAtOf(
       status,
       this.storedField('activityAt') as string | undefined,
-      status === 'live' || status === 'starting' ? this.liveReadings?.sessionActivityOf(this.id) : undefined,
+      status === 'live' || status === 'starting'
+        ? this.liveReadings?.sessionActivityOf(this.id)
+        : undefined,
     )
   }
   @lazy get activityTimeMs(): number | null {
@@ -2157,7 +2169,10 @@ export class SessionModel extends EntityModel {
     if (this.readObservation.blocked) return true
     if (this.readObservation.viewing) return false
     const seen = this.readObservation.seenAt
-    return this.needsReadMark && (!seen || sessionUnread({ readAt: seen, turnFinishedAt: this.turnFinishedAt }))
+    return (
+      this.needsReadMark &&
+      (!seen || sessionUnread({ readAt: seen, turnFinishedAt: this.turnFinishedAt }))
+    )
   }
 
   @lazy({ equals: compareStructural })

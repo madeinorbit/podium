@@ -219,7 +219,7 @@ export function tallyMissionBuckets<T>(
 }
 
 export function missionProgressLabel(progress: MissionProgress): string {
-  return `${progress.done} of ${progress.total} tasks done, ${progress.working} working, ${progress.waiting} waiting, ${progress.todo} to do`
+  return `${progress.done} of ${progress.total} tasks done, ${progress.working} working, ${progress.waiting} not working, ${progress.todo} to do`
 }
 
 /**
@@ -724,7 +724,9 @@ function preferredSpinOffTip(
   const pool = staffed.length > 0 ? staffed : candidates.filter((issue) => !issueClosed(issue))
   const pick = (pool.length > 0 ? pool : candidates).slice()
   pick.sort((a, b) =>
-    issueActivityAt(b, sessions, sessionIndex).localeCompare(issueActivityAt(a, sessions, sessionIndex)),
+    issueActivityAt(b, sessions, sessionIndex).localeCompare(
+      issueActivityAt(a, sessions, sessionIndex),
+    ),
   )
   return pick[0] ?? null
 }

@@ -151,6 +151,8 @@ export class MobileChatViewModel {
     const activity = this.activity
     if (activity?.transient === 'waking') return this.service.sends.wakeSince
     if (activity?.transient === 'just-sent' || this.tailLabel === 'interrupted') return undefined
+    // "was working, 3 min ago" has its age already.
+    if (this.session?.standing.stale) return undefined
     return this.session?.agentSince
   }
   @lazy({ equals: compareStructural }) get composer() {

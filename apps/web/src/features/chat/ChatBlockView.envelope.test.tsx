@@ -391,6 +391,20 @@ describe('operator events', () => {
     expect(card?.textContent).toContain('Plan ready · needs you')
     expect(card?.textContent).toContain('Review the proposed rollout plan')
   })
+
+  it('asks nobody any more once the plan was answered', () => {
+    mount({
+      id: 'plan-1',
+      role: 'tool',
+      text: '',
+      toolName: 'ExitPlanMode',
+      toolTitle: 'Review the proposed rollout plan',
+      toolUseId: 'plan-use',
+      toolResult: 'The user rejected it',
+    } as TranscriptItem)
+    const label = host.querySelector('[data-testid="asked-you"] .asked-you-label')
+    expect(label?.textContent).toBe('PlanExitPlanMode')
+  })
 })
 
 describe('inbox pointer notes (POD-2143)', () => {

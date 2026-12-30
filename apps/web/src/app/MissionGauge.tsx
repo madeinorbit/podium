@@ -20,7 +20,8 @@ export const MissionGauge = observer(function MissionGauge({
   const bands = [
     ['done', 'done', done],
     ['working', 'working', counts.working],
-    ['waiting', 'waiting', counts.waiting],
+    // Not the word Waiting: these tasks may be idle, asking or failed as well.
+    ['waiting', 'not working', counts.waiting],
     ['todo', 'to do', counts.todo],
   ] as const
   const reading = `${done} of ${total} tasks done, ${bands
@@ -30,14 +31,16 @@ export const MissionGauge = observer(function MissionGauge({
   return (
     <div className="mission-gauge" data-testid="mission-gauge" data-working={computing}>
       <div className="mission-gauge-counts" data-testid="mission-gauge-counts">
-        {bands.filter(([, , count]) => count > 0).map(([state, word, count]) => (
-          <span key={state} className="mission-gauge-key">
-            <i className="mission-gauge-swatch" data-s={state} aria-hidden="true" />
-            <span>
-              <b>{count}</b> {word}
+        {bands
+          .filter(([, , count]) => count > 0)
+          .map(([state, word, count]) => (
+            <span key={state} className="mission-gauge-key">
+              <i className="mission-gauge-swatch" data-s={state} aria-hidden="true" />
+              <span>
+                <b>{count}</b> {word}
+              </span>
             </span>
-          </span>
-        ))}
+          ))}
       </div>
       <div className="mission-gauge-bar" role="img" aria-label={reading} title={reading}>
         <span className="mission-gauge-track" data-testid="mission-gauge-track" aria-hidden="true">

@@ -381,6 +381,9 @@ it('marks work on a machine without a link as stale, and only work', async () =>
   seat('busy', task.id, { agentState: agentState('working') })
   seat('quiet', task.id, { agentState: agentState('idle') })
   seat('mute', task.id)
+  // Its state began after its last activity: that is the last sign of it.
+  const later = '2026-10-15T00:05:00.000Z'
+  seat('new-turn', task.id, { agentState: { state: 'working', since: later } })
   seat('starts', queued.id, { status: 'starting', queuedMessageCount: 1 })
   const read = async () => {
     const deck = await svc.reports.deck(root.id)
@@ -399,6 +402,7 @@ it('marks work on a machine without a link as stale, and only work', async () =>
       busy: ['working', undefined, undefined],
       quiet: ['idle', undefined, undefined],
       mute: ['unknown', undefined, undefined],
+      'new-turn': ['working', undefined, undefined],
       starts: ['working', undefined, undefined],
     },
     tasks: {
@@ -416,6 +420,7 @@ it('marks work on a machine without a link as stale, and only work', async () =>
       busy: ['working', true, heard],
       quiet: ['idle', undefined, undefined],
       mute: ['unknown', undefined, undefined],
+      'new-turn': ['working', true, later],
       starts: ['working', true, heard],
     },
     tasks: {

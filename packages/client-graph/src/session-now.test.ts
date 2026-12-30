@@ -8,7 +8,7 @@ import '@podium/client-graph/synced-models'
 import { feedAgent } from '@podium/client-core/demo'
 import type { ActivityFeedFrame, CachedLiveReading } from '@podium/client-core/live'
 import type { AgentState } from '@podium/model'
-import type { ActivityFeedEntry } from '@podium/protocol'
+import type { ActivityFeedEntry, MachineConditionPayload } from '@podium/protocol'
 import { autorun, computed, runInAction } from 'mobx'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fullDevice } from './full-device-fixture'
@@ -94,7 +94,9 @@ function world(options: { session?: object | null; kept?: CachedLiveReading[]; o
   const feed = (...frames: ActivityFeedFrame[]) =>
     runInAction(() => fixture.live.applyActivityFeed(frames))
   const session = () => pool.sessionObject('S') as SessionModel
-  return { pool, put, feed, session, live: fixture.live }
+  const condition = (value: Partial<MachineConditionPayload>) =>
+    fixture.condition('M', value as MachineConditionPayload)
+  return { pool, put, feed, session, condition, live: fixture.live }
 }
 const snapshot = (...entries: ActivityFeedEntry[]): ActivityFeedFrame => ({
   kind: 'snapshot',
@@ -175,6 +177,17 @@ describe('an app opened again without a connection', () => {
     expect(label(idle)).toBe('Idle')
     expect(label(blocked)).toBe('Needs you')
     expect(label(failed)).toBe('Error')
+  })
+
+  it('the age counts from the moment the machine was lost, not from the last sign of the session', () => {
+    vi.useFakeTimers({ now: NOW })
+    const { session, condition } = world({ kept: kept(working) })
+    // Connected at 5, last sign of this session at 48, gone at 57.
+    condition({ online: false, since: iso(57), lastSeenAt: iso(5) })
+    expect(session().standingLabel).toBe('was working, 3 min ago')
+    // A server that started after the loss knows only when the machine had connected.
+    condition({ online: false, since: null, lastSeenAt: iso(5) })
+    expect(session().standingLabel).toBe('was working, 12 min ago')
   })
 
   it('a start is not judged by the run before it', () => {

@@ -43,6 +43,15 @@ function byPathSeq(a: IssueRow, b: IssueRow): number {
   return text(a.repoPath, b.repoPath) || a.seq - b.seq || text(a.id, b.id)
 }
 
+/** The newest sign of a session on a machine that is gone: activity, or the state it reported last. */
+function lastHeard(session: {
+  readonly activityAt: string
+  readonly agentState?: { readonly since: string } | undefined
+}): string {
+  const since = session.agentState?.since
+  return since && since > session.activityAt ? since : session.activityAt
+}
+
 /** The full, unfolded deck, independent of a device's fold/filter preferences.
  * Visibility is applied before topology, roll-up, counts and dependency joins. */
 export async function readDeck(
@@ -367,7 +376,7 @@ export async function readDecks(
             ? 'phase-lead'
             : 'worker',
       word: standings.own.word,
-      ...(standings.own.stale ? { stale: true, heardAt: s.activityAt } : {}),
+      ...(standings.own.stale ? { stale: true, heardAt: lastHeard(s) } : {}),
     }
     const list = seats.get(row.id) ?? []
     list.push(session)

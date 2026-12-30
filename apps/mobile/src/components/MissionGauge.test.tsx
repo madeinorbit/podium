@@ -166,7 +166,7 @@ it('uses the same bucket reading for the mobile work-row meter', () => {
     <RowProgressMeter progress={{ total: 4, done: 1, working: 1, waiting: 1, todo: 1 }} working />,
   )
   expect(screen.getByRole('progressbar').getAttribute('aria-label')).toBe(
-    '1 of 4 tasks done, 1 working, 1 waiting, 1 to do',
+    '1 of 4 tasks done, 1 working, 1 not working, 1 to do',
   )
 })
 

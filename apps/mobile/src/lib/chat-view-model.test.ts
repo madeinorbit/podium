@@ -22,7 +22,8 @@ it('keeps each phone reader independent while sharing its session draft and stre
   })
   const pool = new MobxPool({ selectedIssueId: null })
   pool.bindSessionDrafts(drafts)
-  reportAgents(pool).online('host', true)
+  const agents = reportAgents(pool)
+  agents.online('host', true)
   const row = {
     sessionId: sid,
     status: 'live',
@@ -125,7 +126,8 @@ function phoneReader() {
   })
   const pool = new MobxPool({ selectedIssueId: null })
   pool.bindSessionDrafts(drafts)
-  reportAgents(pool).online('host', true)
+  const agents = reportAgents(pool)
+  agents.online('host', true)
   const row = {
     sessionId: sid,
     status: 'live',
@@ -150,7 +152,7 @@ function phoneReader() {
   })
   const replyApi = { show: vi.fn(async () => ({})), reply: vi.fn(async () => ({})) }
   const view = new MobileChatViewModel(service, pool, replyApi)
-  return { sid, drafts, pool, service, view, row }
+  return { sid, drafts, pool, service, view, row, agents }
 }
 
 it('writes a reply to the asker into its own draft and leaves the prompt draft alone (POD-2380)', async () => {
@@ -169,6 +171,25 @@ it('writes a reply to the asker into its own draft and leaves the prompt draft a
     close()
     // Leaving the chat closes the reply, so the next visit writes a prompt.
     expect(view.reply.active).toBe(false)
+  } finally {
+    service.dispose()
+    pool.dispose()
+    drafts.dispose()
+  }
+})
+
+it('gives work on a lost machine one age, the one in its words', () => {
+  const { sid, drafts, pool, service, view, row, agents } = phoneReader()
+  try {
+    const agentState = { state: 'working', since: '2026-10-10T10:00:00Z' }
+    pool.apply({
+      type: 'update',
+      rows: [{ kind: 'session', id: sid, value: { ...row, agentState } as never }],
+    })
+    expect(view.tailSince).toBe('2026-10-10T10:00:00Z')
+    agents.online('host', false)
+    expect(here(pool.model('session', sid))?.standingLabel).toMatch(/^was working/)
+    expect(view.tailSince).toBeUndefined()
   } finally {
     service.dispose()
     pool.dispose()

@@ -499,6 +499,13 @@ it('renders Codex/MCP asks as asks and compaction as a summary disclosure', () =
         toolResult: 'Target chosen.',
       },
       {
+        id: 'open-ask',
+        role: 'tool',
+        text: '',
+        toolName: 'mcp__codex__request_user_input',
+        toolTitle: 'Choose a color',
+      },
+      {
         id: 'compact',
         role: 'system',
         systemKind: 'compaction',
@@ -506,7 +513,9 @@ it('renders Codex/MCP asks as asks and compaction as a summary disclosure', () =
       },
     ]),
   )
-  const ask = screen.getByLabelText(/^Needs your input/)
+  expect(screen.getByLabelText(/^Needs your input · Choose a color/)).toBeTruthy()
+  // Answered: it asks nobody any more.
+  const ask = screen.getByLabelText(/^Asked you · Choose a target/)
   expect(screen.queryByText('Target chosen.')).toBeNull()
   fireEvent.click(ask)
   expect(screen.getByText('Target chosen.')).toBeTruthy()
