@@ -12,6 +12,7 @@ import {
 import type { DurableAttachment } from '@podium/process/screen'
 import type { DaemonMessage } from '@podium/protocol/daemon'
 import { expect, it } from 'vitest'
+import type { ScheduledPicture } from '../output-scheduler'
 import { daemonRuntimeHost } from '../runtime/host'
 import { terminalProfileFor } from '../runtime/registry'
 import { driverSlotsOver } from '../session/driver-slots.js'
@@ -58,6 +59,7 @@ it('rebuilds the screen from a durable survivor, and a link-B reattach never sig
     await expect.poll(() => output).toContain('RECOVERY SCREEN')
     born.dispose() // daemon-side connection dies; the exact durable process survives
     const sent: DaemonMessage[] = []
+    let resetPicture = ''
     let redrawFrames = 0
     ctx = {
       backend: 'host',
@@ -68,6 +70,11 @@ it('rebuilds the screen from a durable survivor, and a link-B reattach never sig
       outputScheduler: {
         enqueue: () => {
           redrawFrames += 1
+        },
+        enqueuePicture: (id: string, picture: ScheduledPicture) => {
+          if (id === sessionId && picture.reason === 'reset') {
+            resetPicture = Buffer.from(picture.bytes).toString()
+          }
         },
         remove: () => {},
         priorityOf: () => 1,
@@ -135,6 +142,9 @@ it('rebuilds the screen from a durable survivor, and a link-B reattach never sig
       .poll(() => snapshotLines(ctx!, sessionId)?.lines.join('\n') ?? '', { timeout: 5000 })
       .toContain(painted)
     const bridge = ctx.sessions.get(sessionId)?.terminal
+    // A status reporter on a screen host asks for a seed even without a viewer.
+    // The host answers with the saved screen, without asking the program to repaint.
+    if (bridge?.keepsScreen) await expect.poll(() => resetPicture).toContain('RECOVERY SCREEN')
     const before = redrawFrames
     await adopt({ ...msg, observationGeneration: 3, observationBindingVersion: 3 })
     expect(ctx.sessions.get(sessionId)?.terminal).toBe(bridge)
