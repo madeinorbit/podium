@@ -186,6 +186,71 @@ describe('ensureWorkFolder, every decision', () => {
     expect(branchExists('issue/7-x')).toBe(false)
   })
 
+  describe('d: a repository without a commit (a clone of an empty GitHub repository)', () => {
+    let empty: string
+    const start = (startPoint?: string, repoPath = empty): WorkFolderPlan =>
+      plan({
+        repoPath,
+        path: join(repoPath, '.worktrees', 'issue-7-x'),
+        create: startPoint ? { startPoint } : {},
+      })
+
+    beforeEach(() => {
+      empty = join(root, 'empty')
+      git(root, 'init', '-q', '-b', 'main', empty)
+    })
+
+    it('gets a first commit on the parent branch, and the worktree from it', async () => {
+      const outcome = await ensureWorkFolder(start('refs/heads/main'))
+      expect(outcome).toMatchObject({ ok: true, created: true, branch: 'issue/7-x' })
+      expect(git(empty, 'rev-list', '--count', 'main')).toBe('1')
+      expect(git(empty, 'merge-base', 'main', 'issue/7-x')).toBe(git(empty, 'rev-parse', 'main'))
+      // The next issue starts from the same commit; nothing is made twice.
+      expect(
+        await ensureWorkFolder({
+          ...start('refs/heads/main'),
+          path: join(empty, '.worktrees', 'issue-8-y'),
+          branch: 'issue/8-y',
+        }),
+      ).toMatchObject({ ok: true, created: true })
+      expect(git(empty, 'rev-list', '--count', '--all')).toBe('1')
+    })
+
+    it('leaves the files and the index of the checkout alone', async () => {
+      writeFileSync(join(empty, 'staged.txt'), 'staged\n')
+      writeFileSync(join(empty, 'loose.txt'), 'loose\n')
+      git(empty, 'add', 'staged.txt')
+      expect(await ensureWorkFolder(start('refs/heads/main'))).toMatchObject({ ok: true })
+      expect(git(empty, 'ls-tree', '--name-only', 'main')).toBe('')
+      expect(git(empty, 'status', '--porcelain', '--', 'staged.txt', 'loose.txt')).toBe(
+        'A  staged.txt\n?? loose.txt',
+      )
+    })
+
+    it('makes the same commit in every clone, so their histories stay related', async () => {
+      const second = join(root, 'second')
+      git(root, 'init', '-q', '-b', 'main', second)
+      await ensureWorkFolder(start('refs/heads/main'))
+      await ensureWorkFolder(start('refs/remotes/origin/main', second))
+      expect(git(second, 'rev-parse', 'main')).toBe(git(empty, 'rev-parse', 'main'))
+    })
+
+    it('starts from HEAD, and from a parent that is not the checked-out branch', async () => {
+      expect(await ensureWorkFolder(start())).toMatchObject({ ok: true, created: true })
+      const other = join(root, 'other-parent')
+      git(root, 'init', '-q', '-b', 'main', other)
+      expect(await ensureWorkFolder(start('refs/heads/dev', other))).toMatchObject({ ok: true })
+      expect(git(other, 'rev-parse', 'dev')).toBe(git(other, 'rev-parse', 'main'))
+    })
+
+    it('is not touched for a start point that is no branch', async () => {
+      expect(await ensureWorkFolder(start('0123456789012345678901234567890123456789'))).toMatchObject(
+        { ok: false, reason: 'missing-parent-branch' },
+      )
+      expect(git(empty, 'for-each-ref')).toBe('')
+    })
+  })
+
   it('e: an existing branch is attached; with create too (a branch left by an earlier attempt)', async () => {
     git(repo, 'branch', 'issue/7-x')
     expect(await ensureWorkFolder(plan())).toMatchObject({ ok: true, created: true })
