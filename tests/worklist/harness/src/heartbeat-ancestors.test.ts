@@ -1,6 +1,7 @@
 /**
- * POD-5423 (review finding 9): one session heartbeat re-derives its own row's
- * retained seats and moves the activity number up the nest; it never re-runs an
+ * POD-5423 (review finding 9). The old time fed both recency and unread.
+ * A finished turn still re-derives its own row's retained seats. A heartbeat
+ * alone moves only the activity number up the nest. Neither re-runs an
  * ancestor's attention roll-up or copies an ancestor's subtree seats. Counted
  * with the work meter on a nest chain root ← mid ← leaf, the root's subtree
  * also holding K sibling rows with a live seat each (K = 4 and 16): the work
@@ -59,7 +60,7 @@ function corpus(siblings: number) {
   return { issues, sessions }
 }
 
-async function run(siblings: number) {
+async function run(siblings: number, finished: boolean) {
   const { issues, sessions } = corpus(siblings)
   const pool = new MobxPool({ selectedIssueId: null, coarseNow: NOW })
   runInAction(() => reportAgents(pool).online('host', true))
@@ -99,6 +100,7 @@ async function run(siblings: number) {
   try {
     const before = runInAction(() => CHAIN.map((id) => pool.worklistRow(id)?.nestParent))
     const leaf = sessions.find((row) => row['sessionId'] === 'nest-leaf-seat')!
+    const at = '2026-10-03T11:59:00Z'
     const { work } = await measureWork(
       async () =>
         pool.apply({
@@ -107,7 +109,9 @@ async function run(siblings: number) {
             {
               kind: 'session',
               id: 'nest-leaf-seat',
-              value: { ...leaf, activityAt: '2026-10-03T11:59:00Z' } as never,
+              // A report can already describe the next turn while advancing
+              // the last completed turn. Only that finish changes the seat summary.
+              value: { ...leaf, activityAt: at, ...(finished && { turnFinishedAt: at }) } as never,
             },
           ],
         }),
@@ -124,6 +128,7 @@ async function run(siblings: number) {
     const rows = CHAIN.map((id) => drawn.get(id))
     return runInAction(() => ({
       nest: before,
+      turnFinishedAt: pool.sessionObject('nest-leaf-seat').turnFinishedAt,
       attention: CHAIN.map(attention),
       retained: CHAIN.map((id) => ran(id, 'retainedSeatIds')),
       activity: CHAIN.map((id) => ran(id, 'visibleSessionActivity')),
@@ -142,12 +147,28 @@ async function run(siblings: number) {
 }
 
 describe('a heartbeat under a nest', () => {
-  it('re-derives its own row and the activity chain, never the ancestors’ roll-ups', async () => {
-    const small = await run(4)
-    const large = await run(16)
+  it('keeps retention and attention untouched when only the heartbeat advances', async () => {
+    const beats = [await run(4, false), await run(16, false)] as const
+    for (const beat of beats) {
+      expect(beat.nest).toEqual([null, 'nest-root', 'nest-mid'])
+      expect(beat.turnFinishedAt).toBeNull()
+      expect(beat.retained).toEqual([0, 0, 0])
+      expect(beat.walked.retained).toBe(0)
+      expect(beat.attention).toEqual([0, 0, 0])
+      expect(beat.activity).toEqual([1, 1, 1])
+      expect(beat.activityAt).toEqual(CHAIN.map(() => Date.parse('2026-10-03T11:59:00Z')))
+    }
+    expect(beats[1].walked.activity - beats[0].walked.activity).toBeLessThanOrEqual(3 * (16 - 4))
+  }, 120_000)
+
+  it('a turn finish re-derives its own row and the activity chain, never the ancestors’ roll-ups', async () => {
+    const small = await run(4, true)
+    const large = await run(16, true)
+    expect(small.turnFinishedAt).toBe('2026-10-03T11:59:00.000Z')
+    expect(large.turnFinishedAt).toBe(small.turnFinishedAt)
     console.info('[heartbeat ancestors] K=4', JSON.stringify(small), 'K=16', JSON.stringify(large))
     expect(small.nest).toEqual([null, 'nest-root', 'nest-mid'])
-    // A heartbeat changes retention and activity, not attention scalars.
+    // The last result moves both the seat summary and the activity time.
     expect(small.retained).toEqual([0, 0, 1])
     expect(small.attention).toEqual([0, 0, 0])
     // The activity number moves up the chain, one composition per level.
