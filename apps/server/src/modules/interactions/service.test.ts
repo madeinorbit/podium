@@ -1671,6 +1671,46 @@ describe('InteractionService — a contract session answers through its driver (
       },
     })
 
+  // As recorded with Claude Code: a plan arrives as the agent's own word and as a permission
+  // request for its tool, which the terminal driver raises too. Older ones say only the second.
+  it.each<[string, NonNullable<AgentState['need']>]>([
+    ['the agent says it itself', { kind: 'plan', summary: '1. Add a.txt' }],
+    [
+      'only its permission request does',
+      { kind: 'permission', ask: { toolName: 'ExitPlanMode', detail: '1. Add a.txt' } },
+    ],
+  ])('a plan is one plan card, whichever channel is first, when %s', async (_what, need) => {
+    const next: AgentState = { state: 'blocked', since: '2026-09-15T00:00:00.000Z', need }
+    const driverAsks = {
+      sessionId: S,
+      ev: {
+        ev: 'asked' as const,
+        interaction: {
+          id: 'ask:plan',
+          sessionId: S,
+          kind: 'permission' as const,
+          payload: { v: 1 as const, toolName: 'ExitPlanMode', canAlwaysAllow: false },
+          askedAt: '2026-09-15T00:00:00.000Z',
+          source: 'hook' as const,
+          answerable: 'keystroke-emulated' as const,
+        },
+      },
+    }
+    for (const driverFirst of [true, false]) {
+      const { svc } = harness({ structured: true, contractRouted: true })
+      if (driverFirst) await svc.onInteractionResolved(driverAsks)
+      await svc.onStateChanged({ sessionId: S, next })
+      if (!driverFirst) await svc.onInteractionResolved(driverAsks)
+      // Reported again: still the one card.
+      await svc.onStateChanged({ sessionId: S, next })
+      expect(await svc.listOpen(S)).toMatchObject([
+        { kind: 'plan-approval', payload: { plan: '1. Add a.txt' } },
+      ])
+      await svc.onStateChanged({ sessionId: S, next: state({ phase: 'working' }) })
+      expect(await svc.listOpen(S)).toEqual([])
+    }
+  })
+
   it('sends a keystroke-emulated menu answer to the driver, not the server script', async () => {
     const { svc, delivered, typedAtMenu, answeredThroughContract } = harness({
       structured: true,

@@ -78,6 +78,22 @@ export function transcriptAsks(
   )
 }
 
+/** The tool Claude asks to use when its plan is ready. */
+const PLAN_TOOL = 'ExitPlanMode'
+
+/**
+ * A plan that waits for approval. It arrives on two channels: as the agent's own word for it, and as
+ * a permission request of {@link PLAN_TOOL}. Either way it is one plan card, raised from the state;
+ * {@link isPlanPermission} is the driver's copy of the same request.
+ */
+export function asksForPlan(need: AgentState['need']): boolean {
+  return need?.kind === 'plan' || (need?.kind === 'permission' && need.ask?.toolName === PLAN_TOOL)
+}
+
+export function isPlanPermission(ask: InteractionAskSpec): boolean {
+  return ask.kind === 'permission' && ask.payload.toolName === PLAN_TOOL
+}
+
 /**
  * Terminal-family asks are ALWAYS keystroke-emulated, whatever their source.
  *
@@ -234,6 +250,19 @@ function specFor(
         payload: { v: 1, questions: normalizeQuestions(undefined, UNREADABLE_PROMPT) },
       }
     }
+    if (asksForPlan(state.need)) {
+      return {
+        kind: 'plan-approval',
+        payload: {
+          v: 1,
+          plan: state.need.ask?.detail ?? state.need.summary ?? '',
+          // The plan menu's auto-accept row exists on Claude, but nothing in the
+          // observed state proves it was drawn. Claiming it was would invite an
+          // answer the digit path cannot deliver.
+          autoAcceptOffered: false,
+        },
+      }
+    }
     if (state.need.kind === 'permission') {
       return {
         kind: 'permission',
@@ -276,19 +305,6 @@ function specFor(
               : state.need.interview?.questions,
             state.need.summary,
           ),
-        },
-      }
-    }
-    if (state.need.kind === 'plan') {
-      return {
-        kind: 'plan-approval',
-        payload: {
-          v: 1,
-          plan: state.need.summary ?? '',
-          // The plan menu's auto-accept row exists on Claude, but nothing in the
-          // observed state proves it was drawn. Claiming it was would invite an
-          // answer the digit path cannot deliver.
-          autoAcceptOffered: false,
         },
       }
     }

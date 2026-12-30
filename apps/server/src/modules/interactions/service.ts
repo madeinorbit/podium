@@ -66,9 +66,11 @@ import { defaultAnswerFor, resolveAnswerText } from './answers'
 import { sessionScopedInteractionId } from './identity'
 import { materializeFailure } from './materialize'
 import {
+  asksForPlan,
   hasReliableIdentity,
   type InteractionAskSpec,
   interactionFingerprint,
+  isPlanPermission,
   type QuestionPromptInput,
   synthesizeAsk,
 } from './synthesis'
@@ -583,9 +585,8 @@ export class InteractionService {
       const driverOwned = await delivery?.contractRouted?.(input.sessionId)
       // The driver raises its session's questions and permission requests itself, also one it
       // cannot read. A plan and a sign-in come from the state alone.
-      const need = input.next.need?.kind
-      if (driverOwned && input.next.state === 'blocked' && need !== 'plan' && need !== 'auth')
-        return
+      const { state, need } = input.next
+      if (driverOwned && state === 'blocked' && !asksForPlan(need) && need?.kind !== 'auth') return
       const questionOptions =
         input.next.state === 'blocked' && input.next.need?.kind === 'question'
           ? await this.readQuestionOptions(input.sessionId)
@@ -853,6 +854,8 @@ export class InteractionService {
     const interaction = input.ev.interaction
     if (interaction.sessionId !== input.sessionId)
       throw new TRPCError({ code: 'BAD_REQUEST', message: 'interaction session mismatch' })
+    // A plan on a terminal is one card, and the session's state raises it ({@link asksForPlan}).
+    if (interaction.answerable === 'keystroke-emulated' && isPlanPermission(interaction)) return
     // ANOTHER SESSION'S ID IS NOT A CONFLICT (POD-7763): this session's ask
     // takes its session-scoped id, a distinct interaction. Refusing it
     // stalled the board projection on 2026-11-30.
