@@ -1509,6 +1509,27 @@ describe('shell rows held past the typing loop', () => {
     })
   })
 
+  it('keeps the message that asked for the interrupt when its marker arrives (POD-9465)', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(0)
+    const h = harness({ agentKind: 'claude-code', transcriptAvailable: true, state: 'idle' })
+    h.rows.push({
+      delivery: 'interrupt',
+      id: 'instead',
+      sessionId: SID,
+      queuedAt: 1,
+      text: 'do this instead',
+      attempts: 1,
+      deliveryOwner: null,
+      inputOrigin: 'controller',
+      principal: agentPrincipal(),
+      sourceMessageId: 'message-instead',
+    })
+    await h.inbox.onTranscriptDelta(SID, [{ event: 'interrupt', ts: new Date(5).toISOString() }])
+    expect(h.rows).toHaveLength(1)
+    expect(h.interrupted).not.toHaveBeenCalled()
+  })
+
   it('leaves a queued delivery to an interrupt marker older than it, or one without a time (POD-9055)', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(0)

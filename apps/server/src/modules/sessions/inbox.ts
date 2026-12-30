@@ -770,6 +770,8 @@ export class SessionInbox {
       return false
     }
     if (markedAt !== undefined && markedAt < head.queuedAt) return false
+    // The marker of the interrupt this very message asked for (POD-9465).
+    if (markedAt !== undefined && head.delivery === 'interrupt') return false
     // The same withdrawal as a message's cancel (`retractTurnOnRows`), so a stop pulls back a
     // queued send only on the daemon's word, or while no daemon has it (POD-4776).
     return (await this.retractRow(session, head)) === 'cancelled'
