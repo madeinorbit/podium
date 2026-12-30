@@ -3643,6 +3643,13 @@ function decodeCredentialMismatch(raw: string | null): {
   return parsed.success ? { credentialMismatch: parsed.data } : {}
 }
 
+/** Whose login it was started with. One this build does not know reads as none: a row that throws
+ *  here fails every list of sessions, and with it the workspace's start (POD-9535). */
+function storedLoginHarness(raw: string | null): Pick<SessionRow, 'loginHarness'> {
+  const parsed = AgentKind.exclude(['shell']).safeParse(raw)
+  return parsed.success ? { loginHarness: parsed.data } : {}
+}
+
 function decodeDriverCapabilities(raw: string | null): SessionDriverCapabilities | null {
   if (raw === null) return null
   try {
@@ -3681,9 +3688,7 @@ function mapSession(r: SessionSelect): SessionRow {
     // claim about which login a session ran on.
     ...decodeEffectiveAuth(r.effectiveAuth),
     ...decodeCredentialMismatch(r.credentialMismatch),
-    ...(r.loginHarness != null
-      ? { loginHarness: AgentKind.exclude(['shell']).parse(r.loginHarness) }
-      : {}),
+    ...storedLoginHarness(r.loginHarness),
     cwd: r.cwd,
     title: r.title,
     name: r.name ?? null,

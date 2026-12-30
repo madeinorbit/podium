@@ -20,3 +20,20 @@ paths = [
 regexes = [
   '''^sekrit-abc123$''',
 ]
+
+[[rules]]
+id = "generic-api-key"
+
+# check-interaction-scans.ts stores semanticTokens(), a SHA-256 digest of
+# syntax, under "tokens". Keep scanning every other field and file.
+[[rules.allowlists]]
+description = "Interaction census syntax digests"
+condition = "AND"
+paths = ['''^scripts/interaction-scan-census\.json$''']
+regexTarget = "match"
+regexes = ['''^tokens": "[0-9a-f]{64}"$''']
+
+# The steward_state row name appears in both SQLite and Postgres migrations.
+[[rules.allowlists]]
+description = "Housekeeping ownership row name"
+regexes = ['''^janitor-ownership-v1$''']

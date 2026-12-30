@@ -146,10 +146,10 @@ describe.skipIf(process.platform !== 'linux')('temp store: memory for traffic, f
     }
   }
 
-  it('a migration connection keeps temp files on disk, so a large savepoint journal spills', () => {
+  it('a migration connection keeps temp files on disk, so a large savepoint journal spills', async () => {
     const db = openDatabase(scratchPath())
     try {
-      migrateStoreConnection(db, ':memory:')
+      await migrateStoreConnection(db, ':memory:')
       expect(tempStore(db)).toBe(0)
       expect(tempFilesDuringSavepointWrite(db)).toHaveLength(1)
     } finally {

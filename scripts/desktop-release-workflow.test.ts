@@ -789,24 +789,18 @@ describe('desktop release workflow', () => {
    *
    * What is worth pinning is the part a mistake could silently undo: that one
    * job really does produce ALL FOUR platforms, that its gates stand in front of
-   * publish, that each bundle is asserted (embedded abduco attach client included)
+   * publish, that each bundle is asserted (including the Rust process host)
    * and that the runnable one is run.
    */
   it('cross-builds every headless platform, gated, before one atomic publish', () => {
     const parsed = Bun.YAML.parse(headlessWorkflow) as {
       jobs?: { headless?: { strategy?: unknown }; publish?: { needs?: string[] } }
     }
-    // Publish waits on `headless`, whose steps are the gates: every bundle's shape,
-    // Rust host, embedded abduco attach client and signatures asserted, and the
-    // linux-x64 one RUN. The temporary
-    // cross-vs-native A/B that also gated publish was retired after the first release
-    // it passed (POD-4789).
-    expect(parsed.jobs?.publish?.needs).toEqual(['headless'])
-    // Every bundle goes through the shipped-bundle gate, bound to the release commit;
-    // that gate refuses a bundle without podium-host (the daemon starts no session
-    // without it) or carrying the retired C podium-host, and checks the embedded abduco
-    // attach client against this platform's reference — without it an upgraded machine
-    // could not re-attach the abduco sessions its older release left running.
+    // Publication needs both the cross-build and the previous-release rollout.
+    expect(parsed.jobs?.publish?.needs).toEqual(['headless', 'rollout'])
+    expect(headlessWorkflow).toContain('bun run test:release-rollout')
+    // Bind the shipped-bundle checks to the candidate commit. They require the
+    // Rust process host and reject the retired C host and embedded abduco.
     expect(headlessWorkflow).toContain('bash scripts/assert-headless-bundle.sh')
     expect(headlessWorkflow).toContain('--source-commit "$GITHUB_SHA"')
     expect(headlessWorkflow).not.toContain('--abduco')

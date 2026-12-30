@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -47,5 +48,32 @@ describe('release website CI hook', () => {
     expect(dispatch?.run).toContain('workflows/site.yml/dispatches')
     expect(dispatch?.run).not.toContain('inputs:')
     expect(dispatch?.run).toContain('--exit-status')
+  })
+  it('waits out a missing run without dispatching twice or hiding a failed deployment', () => {
+    const dispatch = website.jobs.refresh.steps[1]
+    if (!dispatch) throw new Error('missing website dispatch')
+    const result = spawnSync(
+      'bash',
+      [
+        '-c',
+        `
+        reads=0
+        sleep() { :; }
+        gh() {
+          echo "$*" >&2
+          case "$*" in
+            "api --method POST "*) echo 123 ;;
+            "api --silent "*) reads=$((reads + 1)); ((reads >= 2)) ;;
+            "run watch 123 "*) exit 7 ;;
+            *) exit 99 ;;
+          esac
+        }
+        ${dispatch.run}`,
+      ],
+      { encoding: 'utf8', env: { GH_TOKEN: 'stub' } },
+    )
+    expect(result.stderr.match(/api --method POST/g)).toHaveLength(1)
+    expect(result.stderr.match(/api --silent .*runs\/123/g)).toHaveLength(2)
+    expect(result.status).toBe(7)
   })
 })

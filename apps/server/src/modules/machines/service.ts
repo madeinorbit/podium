@@ -564,6 +564,18 @@ export class MachinesService extends MachineReads {
     return write
   }
 
+  /**
+   * AT THE WORKSPACE'S LOAD, before any machine attaches (POD-9531): a server that ended without
+   * its detach writes left machines marked as attached. Every reader of rows (`MachineRows`)
+   * showed them online until they came back. Each one that is still there attaches again.
+   */
+  async clearLeftAvailability(): Promise<void> {
+    const machines = await this.deps.store.machines.clearAvailabilityOfOtherEpochs(
+      this.availabilityEpoch,
+    )
+    if (machines > 0) log.info('machines an earlier server left marked as attached', { machines })
+  }
+
   /** See {@link writes.changeAssignment}: the row and a nudge; the link holder sends it. */
   async changeAssignment(
     machineId: MachineId,

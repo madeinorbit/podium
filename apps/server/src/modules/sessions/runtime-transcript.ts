@@ -3,7 +3,9 @@ import type { RuntimeEvent } from '@podium/protocol/daemon'
 import {
   CHAT_ITEMS_PAGE_MAX,
   type ChatItemPosition,
+  type ChatItemsPage,
   type ChatItemsRepository,
+  UnreadableChatPack,
 } from '../../store/chat-items'
 
 /**
@@ -73,7 +75,14 @@ export async function storedRuntimeTranscript(
   for (let packed = page.packed === true; packed && stored.length < limit; ) {
     const first = stored[0]
     if (first === undefined) break
-    const older = await chatItems.before(sessionId, first.seq, limit - stored.length)
+    let older: ChatItemsPage
+    try {
+      older = await chatItems.before(sessionId, first.seq, limit - stored.length)
+    } catch (err) {
+      // The storage did not answer for an older pack: the newer items are the answer (POD-9535).
+      if (err instanceof UnreadableChatPack) break
+      throw err
+    }
     if (older.items.length === 0) break
     stored = [...older.items, ...stored]
     packed = older.packed === true

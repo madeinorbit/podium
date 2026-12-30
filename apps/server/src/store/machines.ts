@@ -124,6 +124,20 @@ function parseServiceReport(raw: unknown): MachineServiceReport | null {
   }
 }
 
+/** The versions that parse. One machine's damaged document must not fail the machine list, which
+ *  the workspace's start and every machine's connection read (POD-9535). */
+function parseHarnessVersions(raw: string | null): MachineHarnessVersion[] {
+  if (!raw) return []
+  try {
+    return Object.values(JSON.parse(raw) ?? {}).flatMap((row) => {
+      const parsed = MachineHarnessVersion.safeParse(row)
+      return parsed.success ? [parsed.data] : []
+    })
+  } catch {
+    return []
+  }
+}
+
 function parsePresenceSource(raw: unknown): MachinePresenceSource | null {
   const parsed = MachinePresenceSource.safeParse(raw)
   return parsed.success ? parsed.data : null
@@ -207,11 +221,7 @@ export function machineRecordFromRow(r: MachineSelect): MachineRecord {
     id: r.id,
     revokedAt: r.revokedAt,
     supersededBy: r.supersededBy,
-    harnessVersions: r.harnessVersionsJson
-      ? Object.values(JSON.parse(r.harnessVersionsJson)).map((row) =>
-          MachineHarnessVersion.parse(row),
-        )
-      : [],
+    harnessVersions: parseHarnessVersions(r.harnessVersionsJson),
     name: r.name,
     hostname: r.hostname,
     createdAt: r.createdAt,
@@ -576,6 +586,30 @@ const setAvailabilityInEpochOf = prepared((db, t) => {
       .update(t.machines)
       .set({ availabilityJson: sql.placeholder('availabilityJson') })
       .where(and(liveMachineById(t), sql`${storedEpoch} = ${sql.placeholder('epoch')}`))
+      .returning(),
+  ).prepare()
+})
+
+/**
+ * NO PLANE IS ATTACHED ANY MORE where another epoch's availability says one is (POD-9531): the
+ * epoch and the server flag stay, so a late detach of that epoch still finds its row. A document
+ * that does not parse is left as it is and reads as no availability.
+ */
+const clearOtherEpochsOf = prepared((db, t) => {
+  const stored = t.machines.availabilityJson
+  const epoch = sql.placeholder('epoch')
+  const pg = dialectOf(db) === 'pg'
+  const cleared = pg
+    ? sql`(CAST(${stored} AS jsonb) || '{"daemon":false,"supervisor":false}'::jsonb)::json`
+    : sql`json_set(${stored}, '$.daemon', json('false'), '$.supervisor', json('false'))`
+  const left = pg
+    ? sql`(${stored} ->> 'epoch') COLLATE "C" <> ${epoch} AND ((${stored} ->> 'daemon') COLLATE "C" = 'true' OR (${stored} ->> 'supervisor') COLLATE "C" = 'true')`
+    : sql`CASE WHEN json_valid(${stored}) THEN json_extract(${stored}, '$.epoch') <> ${epoch} AND (json_extract(${stored}, '$.daemon') = 1 OR json_extract(${stored}, '$.supervisor') = 1) ELSE 0 END`
+  return captureWrite(
+    db
+      .update(t.machines)
+      .set({ availabilityJson: cleared })
+      .where(inWorkspace(t.machines, left))
       .returning(),
   ).prepare()
 })
@@ -1347,6 +1381,15 @@ export class MachinesRepository {
     )
   }
 
+  /** See {@link clearOtherEpochsOf}. Answers how many machines were still marked as attached. */
+  async clearAvailabilityOfOtherEpochs(epoch: string): Promise<number> {
+    const cleared = await this.committed.write(
+      async () => await clearOtherEpochsOf(this.db).all({ epoch }),
+      'upsert',
+    )
+    return cleared.changes
+  }
+
   /** One atomic replacement per harness; delayed reports cannot roll back the latest version. */
   async recordHarnessVersion(
     id: MachineId,
@@ -1420,7 +1463,9 @@ export class MachinesRepository {
       id === undefined ? {} : { id },
     )
     return rows.flatMap((row) =>
-      row.diagnostics ? ConversationDiagnosticWire.array().parse(JSON.parse(row.diagnostics)) : [],
+      row.diagnostics
+        ? (parseStored(ConversationDiagnosticWire.array(), row.diagnostics) ?? [])
+        : [],
     )
   }
 

@@ -597,6 +597,12 @@ The seed is never restored or listed as a snapshot. A missing seed (or one that 
 plain file of its own) means a full copy; a damaged or stale one means more is rewritten.
 A seed that no boot uses (a canceled update, a release with no migration) is removed.
 
+On a retry after an interrupted migration, the server can reuse the previous snapshot
+for the same migration count. It checkpoints the database and compares every byte with
+the snapshot. If both files stand alone and match exactly, the upgrade needs only the
+remaining 1.5 times the database size for rewriting tables. Otherwise it still requires
+room for a fresh backup.
+
 Snapshots use names such as `podium.db.backup-vdrizzle-<applied-count>-<timestamp>`; older
 installations may also hold `podium.db.backup-vupdate-<from>-to-<target>-<timestamp>` files
 from before this change. Podium writes the database and any present SQLite sidecars to
@@ -670,6 +676,14 @@ to the installer.
 Files outside the database survive a restore. When 0.4.0 gives an attachment
 stored under a name with spaces or accents its encoded blob key, it adds that
 key as a hard link and keeps the original name, so 0.3.1 still serves the file.
+
+When you move or restore a server by hand, take the whole state directory, not only `podium.db`.
+Chats that were quiet for a week are kept in files under `chat/`, which the database names. If one
+of those files is missing or damaged, Podium starts as usual, that chat says where messages are
+missing, and the server log names the file once (`a saved chat file cannot be read`). Put the file
+back and the messages are shown again. While a restored older database is in use, the daily file
+cleanup removes files that only the newer database names: copy the state directory first if you
+may go back to the newer one.
 
 Keep the transcript parts when rolling back. Removing `lake-parts-conversion.done`
 allows the next 0.4.0 boot to convert the legacy transcript files that 0.3.1 wrote

@@ -98,11 +98,15 @@ function importGraphPlugin(): Plugin {
     name: 'podium-import-graph',
     generateBundle(_options, bundle) {
       const relative = (id: string) => (id.startsWith(repoRoot) ? id.slice(repoRoot.length) : id)
+      // Module discovery order varies between builds. Sort by the emitted key
+      // so checkout paths cannot affect the graph bytes or the client digest.
+      const ids = [...this.getModuleIds()].map((id) => ({ id, key: relative(id) }))
+      ids.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
       const modules = Object.fromEntries(
-        [...this.getModuleIds()].map((id) => {
+        ids.map(({ id, key }) => {
           const info = this.getModuleInfo(id)
           return [
-            relative(id),
+            key,
             {
               imports: info?.importedIds.map(relative) ?? [],
               dynamicImports: info?.dynamicallyImportedIds.map(relative) ?? [],

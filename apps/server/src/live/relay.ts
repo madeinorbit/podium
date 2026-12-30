@@ -822,6 +822,7 @@ export class SessionRegistry {
     // rewrite with sync_kind generations. Only the session passes still rebuild
     // log records; their source-write replacement belongs to POD-6789.
     await this.live.machines.storeRecordChannel()
+    if (!this.recoveryOnly && !rehearseBoot) await this.live.machines.clearLeftAvailability()
     // The update checkpoint follows the process's targets (POD-8192): a workspace loading after
     // they moved on resets what it planned against the older ones, in one write, here.
     if (!this.recoveryOnly && !rehearseBoot) await this.live.updates.followProcessTargets()

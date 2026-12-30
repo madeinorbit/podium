@@ -19,6 +19,7 @@ import { bootStage } from '../boot-timing'
  * open it — that transition is complete for the founders' databases.)
  */
 
+import { dirname } from 'node:path'
 import { createLogger } from '@podium/logger'
 import { type IdPrefix, mintBrandedId } from '@podium/model'
 import { parseOperation } from '@podium/protocol'
@@ -33,7 +34,14 @@ import { bunSqliteClient, isBunRuntime, type SqlDatabase } from '@podium/runtime
 import { drizzle } from 'drizzle-orm/bun-sqlite'
 import { migrate } from 'drizzle-orm/bun-sqlite/migrator'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
-import { backupDatabase, freeDiskBytes, measureBackupSpace } from './backup'
+import {
+  type BackupSteps,
+  backupDatabaseSteps,
+  freeDiskBytes,
+  matchingMigrationBackup,
+  measureBackupSpace,
+  runBackupStepsSync,
+} from './backup'
 import { discardBackupSeed } from './backup-seed'
 import { DRIZZLE_MIGRATIONS } from './drizzle-manifest.generated'
 import {
@@ -182,7 +190,11 @@ function hasAnyDataTable(db: SqlDatabase): boolean {
  * `skipSchemaRepair` exists for ONE caller: the reproduction test, which has to
  * be able to construct the genuinely damaged database. Production never sets it.
  */
-export function runDrizzleMigrations(
+export function runDrizzleMigrations(...args: Parameters<typeof drizzleMigrationSteps>): string[] {
+  return runBackupStepsSync(drizzleMigrationSteps(...args))
+}
+
+export function* drizzleMigrationSteps(
   db: SqlDatabase,
   migrations: DrizzleMigration[],
   opts: {
@@ -194,7 +206,7 @@ export function runDrizzleMigrations(
     /** The build's schema level; this build's by default. Tests start another build. */
     level?: number
   } = {},
-): string[] {
+): BackupSteps<string[]> {
   const applied = appliedDrizzleNames(db)
 
   // THE SCHEMA FLOOR, the rule the Postgres boot check applies (POD-8484): a contract
@@ -260,9 +272,18 @@ export function runDrizzleMigrations(
   // Snapshot before schema work. A retry with only retirement deferred keeps
   // the original pre-upgrade snapshot instead of ageing it out of retention.
   if (filePath !== undefined && hasAnyDataTable(db)) {
-    refuseWithoutFreeSpace(db, filePath, opts.freeBytes ?? freeDiskBytes, opts.update?.grantId)
     const backupStarted = performance.now()
-    backupDatabase(db, filePath, `drizzle-${applied.size}`)
+    const label = `drizzle-${applied.size}`
+    const previous = yield* matchingMigrationBackup(db, filePath, label)
+    refuseWithoutFreeSpace(
+      db,
+      filePath,
+      opts.freeBytes ?? freeDiskBytes,
+      previous,
+      opts.update?.grantId,
+    )
+    const snapshot = previous ?? (yield* backupDatabaseSteps(db, filePath, label))
+    if (previous) log.info('reusing identical migration backup', { path: snapshot })
     bootStage('backup', backupStarted)
     // The published seed was consumed; this removes what a killed old server left.
     discardBackupSeed(filePath)
@@ -338,7 +359,22 @@ export function runDrizzleMigrations(
     )
   } catch (error) {
     // Drizzle rolls back the entire batch. Do not name attempted SQL as applied.
-    record?.([])
+    try {
+      record?.([])
+    } catch (receiptError) {
+      // A full disk can reject the receipt too. The pending intent is
+      // resolved from the ledger on restart. Preserve the migration error.
+      log.warn('could not record the migration rollback', { err: receiptError })
+    }
+    const cause = error instanceof Error ? error.cause : undefined
+    const code = (cause as NodeJS.ErrnoException | undefined)?.code
+    if (filePath && (code === 'SQLITE_FULL' || code === 'ENOSPC')) {
+      throw new Error(
+        `Podium could not upgrade its database because the disk is full. ` +
+          `Your old data is unchanged. Free space in ${dirname(filePath)} and start Podium again.`,
+        { cause: error },
+      )
+    }
     throw error
   }
   record?.(pending.map((m) => m.name))
@@ -367,9 +403,8 @@ export function runDrizzleMigrations(
  * again into the WAL while it rebuilds tables (the keys migration rebuilds nearly all of them);
  * and the file grows by about its largest table, whose new copy cannot reuse the old one's
  * pages. Measured on a 1.83 GB database with no free pages, the keys migration peaked at 2.2
- * times the database beside it (backup 1.0, WAL 0.9, growth 0.3). Refusing here changes
- * nothing; running out of space halfway through would roll the whole batch back after minutes
- * of work, with a backup beside it.
+ * times the database beside it (backup 1.0, WAL 0.9, growth 0.3). A byte-identical backup
+ * from a previous attempt leaves only the WAL and table growth to budget for.
  */
 export const UPGRADE_SPACE_FACTOR = 2.5
 
@@ -377,19 +412,24 @@ function refuseWithoutFreeSpace(
   db: SqlDatabase,
   dbPath: string,
   freeBytes: (dir: string) => number,
+  previous: string | undefined,
   installedGrantId?: string,
 ): void {
   // The backup's own measure (database and sidecars, `migrations/backup.ts`), so the two
   // checks read one number; the backup itself still asks for its copy with a margin.
   const space = measureBackupSpace(dbPath, freeBytes)
-  const required = Math.ceil(UPGRADE_SPACE_FACTOR * space.needed)
-  if (space.available + space.reusable >= required) return
+  // A verified snapshot saves one copy. Never count a seed as well.
+  const required = Math.ceil((UPGRADE_SPACE_FACTOR - (previous ? 1 : 0)) * space.needed)
+  if (space.available + (previous ? 0 : space.reusable) >= required) return
   log.warn('refusing the upgrade: not enough free disk space', { dbPath, ...space })
   const reason =
     `Podium cannot upgrade its database: there is not enough free disk space. The upgrade ` +
-    `needs about ${megabytes(required)} free in ${space.dir} (a backup copy and ` +
-    `room to rewrite the tables), and ${megabytes(space.available)} is free. Free some ` +
-    `space and start Podium again. Nothing was changed.`
+    `needs about ${megabytes(required)} free in ${space.dir} to ` +
+    (previous
+      ? `rewrite the tables using the existing backup ${previous}`
+      : 'make a backup and rewrite the tables') +
+    `, and ${megabytes(space.available)} is free. Free some space and start Podium again. ` +
+    'The migration has not started.'
   preserveUpgradeRefusal(db, installedGrantId, reason)
   throw new Error(reason)
 }
@@ -480,6 +520,13 @@ function reportingRebuilds<TClient extends object>(
       if (typeof value !== 'function') return value
       if (property !== 'query') return value.bind(target)
       return (sql: string, ...rest: unknown[]) => {
+        // SQLite can roll the transaction back itself on SQLITE_FULL. Drizzle
+        // still calls session.run('ROLLBACK') in its catch. Only skip that
+        // redundant run when SQLite confirms the transaction already ended,
+        // so its "no transaction is active" cannot hide the original error.
+        if (sql === 'ROLLBACK' && Reflect.get(target, 'inTransaction', target) === false) {
+          return { run: () => undefined }
+        }
         if (INDEX_STATEMENT.test(sql)) {
           indexes += 1
           reportLifecycleProgress(`migration index ${++indexSteps}`)
