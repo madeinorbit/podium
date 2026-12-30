@@ -33,11 +33,16 @@ function sess(
     busy: false,
     readAt: null,
     unread: false,
-    agentState: {
-      phase: 'working',
-      since: '2026-07-06T12:00:00.000Z',
-      nativeSubagentCount: over.native ?? 0,
-    },
+    machineOnline: true,
+    agentStateLive: true,
+    agentState: over.native
+      ? {
+          state: 'idle',
+          outcome: 'done',
+          since: '2026-07-06T12:00:00.000Z',
+          waitingOn: { agents: over.native, commands: 0, timers: 0 },
+        }
+      : { state: 'working', since: '2026-07-06T12:00:00.000Z' },
   } as unknown as SessionView
 }
 

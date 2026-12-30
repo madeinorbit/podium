@@ -1,9 +1,8 @@
+import type { SessionView } from '@podium/client-core/session-values'
 import { transcriptRecordMapperFor } from '@podium/harness/metadata'
 import {
   asSessionId,
   type SessionId,
-  type SessionMeta,
-  type SessionMetaInput,
   type TranscriptItem,
 } from '@podium/model'
 import { PendingInteractionWire } from '@podium/protocol'
@@ -25,7 +24,7 @@ import { outboxChatSendActions } from './test-support/outbox-chat-send'
 // RESOLVES, so for the whole time an AskUserQuestion is waiting there is no item
 // for the chat's transcript-derived card to render: the sidebar said blocked,
 // the feed showed nothing, and the composer was closed because the session is
-// `needs_user` — no way to answer from the web at all.
+// `blocked` — no way to answer from the web at all.
 //
 // The hook channel announced the ask when it opened and the harness carries it
 // on `agentState.need.interview`. These cover the round trip: state draws the
@@ -78,7 +77,7 @@ const fakeReplica = {
   setCursor: () => {},
 }
 
-let storeSessions: SessionMeta[] = []
+let storeSessions: SessionView[] = []
 let storeInteractions: import('@podium/protocol').PendingInteractionWire[] = []
 
 // Every chat send runs the REAL outbox, draining into `fakeTrpc` (POD-4762).
@@ -137,13 +136,15 @@ const INTERVIEW = {
   ],
 }
 
-function meta(over: Partial<SessionMetaInput>): SessionMeta {
+function meta(over: Partial<SessionView>): SessionView {
   return {
     sessionId: asSessionId('s1'),
     agentKind: 'claude-code',
     title: 't',
     cwd: '/w',
     status: 'live',
+    machineOnline: true,
+    agentStateLive: true,
     createdAt: '2026-06-03T00:00:00.000Z',
     activityAt: '2026-06-03T00:00:00.000Z',
     origin: { kind: 'spawn' },
@@ -151,18 +152,17 @@ function meta(over: Partial<SessionMetaInput>): SessionMeta {
     readAt: null,
     unread: false,
     ...over,
-  } as unknown as SessionMeta
+  } as unknown as SessionView
 }
 
-const waiting = (): SessionMeta =>
+const waiting = (): SessionView =>
   meta({
     agentState: {
-      phase: 'needs_user',
+      state: 'blocked',
       since: '2026-06-03T00:00:00.000Z',
-      nativeSubagentCount: 0,
       need: { kind: 'question', summary: INTERVIEW.questions[0]?.question, interview: INTERVIEW },
     },
-  } as unknown as Partial<SessionMetaInput>)
+  })
 
 /** The transcript's own copy of the same ask, once Claude Code writes it down. */
 const askItem = (over: Partial<TranscriptItem> = {}): TranscriptItem =>
@@ -204,7 +204,7 @@ async function flush(): Promise<void> {
 }
 
 /** Render the view and settle the transcript read with `items`. */
-async function show(session: SessionMeta, items: TranscriptItem[]): Promise<void> {
+async function show(session: SessionView, items: TranscriptItem[]): Promise<void> {
   storeSessions = [session]
   act(() => {
     root.render(<ChatView sessionId={asSessionId('s1')} />)
@@ -262,9 +262,8 @@ it('answers a headless Codex tool confirmation in chat without a transcript ques
       agentKind: 'codex',
       driverId: 'codex-app-server',
       agentState: {
-        phase: 'needs_user',
+        state: 'blocked',
         since: ask.askedAt,
-        nativeSubagentCount: 0,
         need: { kind: 'question' },
       },
     }),
@@ -569,11 +568,10 @@ describe('a pending question the transcript does not carry', () => {
     await show(
       meta({
         agentState: {
-          phase: 'working',
+          state: 'working',
           since: '2026-06-03T00:00:00.000Z',
-          nativeSubagentCount: 0,
         },
-      } as unknown as Partial<SessionMetaInput>),
+      }),
       [askItem({ toolResult: 'User selected "The issue row"' })],
     )
     expect(occurrences('Where should the clickable status icon land?')).toBe(1)
@@ -585,12 +583,11 @@ describe('a pending question the transcript does not carry', () => {
     await show(
       meta({
         agentState: {
-          phase: 'needs_user',
+          state: 'blocked',
           since: '2026-06-03T00:00:00.000Z',
-          nativeSubagentCount: 0,
           need: { kind: 'permission', summary: 'Bash', ask: { toolName: 'Bash' } },
         },
-      } as unknown as Partial<SessionMetaInput>),
+      }),
       [],
     )
     expect(optionButtons()).toHaveLength(0)

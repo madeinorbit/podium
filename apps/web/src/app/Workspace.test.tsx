@@ -180,6 +180,11 @@ vi.mock('./store-worklist-pool', () => ({
         orderKey: (id: string) =>
           String((state.sessions as SessionMeta[]).findIndex((row) => row.sessionId === id)),
       },
+      sessionObject: () => ({
+        agentNow: { state: undefined, live: false },
+        turnFinishedAt: null,
+        needsReadMark: false,
+      }),
       row: (_entity: string, id: string) =>
         (state.sessions as SessionMeta[]).find((row) => row.sessionId === id),
     } as unknown as MobxPool),

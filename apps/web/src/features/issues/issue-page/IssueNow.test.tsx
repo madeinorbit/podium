@@ -15,11 +15,9 @@ const session = (id: string, phase = 'working'): SessionView =>
     status: phase === 'working' ? 'live' : 'exited',
     archived: false,
     activityAt: '2026-08-08T12:00:00.000Z',
-    agentState: {
-      phase,
-      since: '2026-08-08T12:00:00.000Z',
-      nativeSubagentCount: 0,
-    },
+    machineOnline: true,
+    agentStateLive: phase === 'working',
+    agentState: phase === 'working' ? { state: 'working', since: '2026-08-08T12:00:00.000Z' } : null,
   }) as unknown as SessionView
 
 afterEach(cleanup)

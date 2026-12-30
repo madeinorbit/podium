@@ -9,7 +9,7 @@ import { WaterfallView } from './waterfall-view'
 export const NOW = Date.parse('2026-10-07T12:00:00Z')
 export async function waterfallFixture(count = 12) {
   const pool = fullDevice(new MobxPool({ selectedIssueId: 'root', coarseNow: NOW }))
-  reportAgents(pool)
+  reportAgents(pool).online('host', true)
   attachMissionTestPreferences(pool)
   const rows = []
   for (let i = 0; i < count; i++) {
@@ -42,7 +42,8 @@ export async function waterfallFixture(count = 12) {
           cwd: '/synthetic',
           agentKind: 'codex',
           title: `Agent ${seat}`,
-          status: seat < 2 ? 'running' : 'exited',
+          machineId: 'host',
+          status: seat < 2 ? 'live' : 'exited',
           archived: false,
           createdAt: new Date(NOW - (60 + seat) * 60000).toISOString(),
           activityAt: new Date(NOW - (seat < 2 ? 0 : 10) * 60000).toISOString(),

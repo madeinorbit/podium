@@ -4,6 +4,7 @@ import {
   fakeTranscriptCache,
   storedReadSettled,
 } from '@podium/client-core/test-support/transcript-cache'
+import type { SessionView } from '@podium/client-core/session-values'
 import { buildChatRows, pairToolResults, transcriptActivityFacts } from '@podium/client-core/values'
 import { asSessionId, type TranscriptItem } from '@podium/model'
 import { act } from 'react'
@@ -52,6 +53,8 @@ const note = (ask = false): TranscriptItem => ({
   ts,
   text: `[podium message msg_note · from issue:POD-12 · to ${ask ? 'the operator' : 'issue:POD-34'}]\nStatus\nI am reading this body.\n${ask ? '[this is a question: answer the sender]\n' : ''}[end podium message msg_note]`,
 })
+const liveSession = (agentState: SessionView['agentState']): SessionView =>
+  ({ agentState, status: 'live', machineOnline: true, agentStateLive: true }) as SessionView
 const prompt: TranscriptItem = { id: 'prompt', role: 'user', text: 'Check it', ts }
 const noop = () => {}
 function render(items: TranscriptItem[], extra: Partial<TranscriptFeedProps> = {}) {
@@ -266,7 +269,11 @@ it('pauses at an interactive card, settles that seam on answer, and starts a new
     }),
   }
   const items = [prompt, say('intro', 'Checking the branch.'), call('cmd', 'green'), ask]
-  render(items, { activity: { tone: 'attention', label: 'needs answer' }, livePendingAskIndex: 3 })
+  render(items, {
+    session: liveSession({ state: 'blocked', since: ts, need: { kind: 'question' } }),
+    activity: { tone: 'attention', label: 'needs answer' },
+    livePendingAskIndex: 3,
+  })
   expect(line().dataset.state).toBe('paused')
   expect(line().querySelector('.tl-current')?.textContent).toBe('bun run test')
   expect(host.querySelector('[data-row-key="intro"] .chat-md')?.textContent).toContain(
@@ -372,7 +379,10 @@ it('settles a failed run with a separate error tail and an interrupted one besid
       say('latest', 'Trying the next file.'),
       { id: 'stop', role: 'user', event: 'interrupt', text: '', ts },
     ],
-    { activity: { tone: 'note', label: 'interrupted' } as never },
+    {
+      session: liveSession({ state: 'idle', since: ts, outcome: 'interrupted' }),
+      activity: null,
+    },
   )
   expect(line().dataset.state).toBe('stopped')
   expect(host.querySelector('[data-row-key="latest"] .chat-md')?.textContent).toContain(

@@ -199,6 +199,6 @@ it('FlightDeckWaterfall activity acquires the existing runtime API without a sna
   await ctx.prove()
   expect(ctx.reads.history).toHaveBeenCalledExactlyOnceWith({ sessionIds: [session.sessionId] })
   expect(result.current.get(session.sessionId)).toEqual([
-    { at: Date.parse(session.createdAt), phase: 'working' },
+    { at: Date.parse(session.createdAt), kind: 'working' },
   ])
 })

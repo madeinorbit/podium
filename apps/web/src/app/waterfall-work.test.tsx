@@ -237,7 +237,11 @@ describe('elements waterfall viewport', () => {
                       id: 's-1-0',
                       value: {
                         ...updated,
-                        agentState: { ...(updated.agentState as object), phase: 'needs_user' },
+                        agentState: {
+                          state: 'blocked',
+                          since: new Date(NOW).toISOString(),
+                          need: { kind: 'question' },
+                        },
                       },
                     },
                   ],
