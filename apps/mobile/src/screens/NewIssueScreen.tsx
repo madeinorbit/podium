@@ -63,7 +63,7 @@ import {
   asSessionId,
   CLOUD_MACHINE_SIZES,
   CLOUD_PLACE,
-  type CloudMachineSize,
+  type CloudPlace,
   DEFAULT_HARNESS_AGENT,
   HOST_REPOS,
   machinePathBasename,
@@ -163,8 +163,13 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
   const presetPath = !presetApplied.current ? params.repoPath : undefined
   const selectedRepo = selectedFirstTaskRepository(repoChoices, presetPath ?? draft.repoPath)
   const targetMachines = firstTaskMachines(selectedRepo, machines)
-  const [cloudSize, setCloudSize] = useState<CloudMachineSize>()
-  const picker = useCloudPicker(cloudSize ? { size: cloudSize } : undefined)
+  const [cloudPlace, setCloudPlace] = useState<CloudPlace>()
+  const picker = useCloudPicker(cloudPlace)
+  const chooseCloud = (place: CloudPlace) => {
+    setCloudPlace(place)
+    picker.remember(CLOUD_PLACE, place)
+    write({ machineId: CLOUD_PLACE })
+  }
   const remembered = presetPath ? '' : draft.machineId
   const local = selectedFirstTaskMachine(
     targetMachines,
@@ -686,11 +691,23 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
             subtitle: resources(size),
             selected: size === picker.place.size,
             disabled: !picker.sizes.includes(size),
-            onPress: () => {
-              setCloudSize(size)
-              picker.remember(CLOUD_PLACE, size)
-              write({ machineId: CLOUD_PLACE })
-            },
+            onPress: () => chooseCloud({ ...picker.place, size }),
+          }))}
+        />
+      ) : null}
+      {cloud && picker.provider ? (
+        <ComposeFieldRow
+          label="Provider"
+          value={picker.provider.label}
+          detail={picker.provider.caption}
+          disabled={busy}
+          items={picker.providerOptions.map((option) => ({
+            id: option.value || 'automatic',
+            label: option.label,
+            subtitle: option.caption,
+            selected: option.value === picker.provider?.value,
+            disabled: option.disabled,
+            onPress: () => chooseCloud({ ...picker.place, provider: option.value || undefined }),
           }))}
         />
       ) : null}

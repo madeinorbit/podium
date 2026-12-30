@@ -1,4 +1,4 @@
-import { resources, sizeLabel } from '@podium/client-core/cloud-place'
+import { providerOptions, resources, sizeLabel } from '@podium/client-core/cloud-place'
 import { sandboxOptions } from '@podium/client-graph/sandbox-view'
 import { CLOUD_MACHINE_SIZES, type CloudPlace } from '@podium/model/browser'
 import { Check, Cloud } from 'lucide-react'
@@ -107,6 +107,8 @@ const SandboxOptions = observer(function SandboxOptions({
 }: Choices & { place: CloudPlace; onSelect: (place: CloudPlace) => void }) {
   const { choices, options, named, selected, joined, selectedLabel, size, existing } =
     sandboxOptions(picker, picker.pool, place, adding, parentId)
+  const providers = providerOptions(picker.providers, size)
+  const selectedProvider = providers.find((option) => option.value === place.provider && !option.disabled) ?? providers[0]
   return (
     <>
       {size && !existing && (
@@ -124,11 +126,45 @@ const SandboxOptions = observer(function SandboxOptions({
                 key={key}
                 disabled={!picker.sizes.includes(key)}
                 closeOnClick={false}
-                onClick={() => onSelect({ ...place, size: key })}
+                onClick={() => {
+                  const keep = providerOptions(picker.providers, key).some(
+                    (option) => option.value === place.provider && !option.disabled,
+                  )
+                  onSelect({ ...place, size: key, provider: keep ? place.provider : undefined })
+                }}
               >
                 {sizeLabel[key]}
                 <span className={MENU_HINT}>{resources(key)}</span>
                 {key === size && <Check aria-hidden="true" />}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+      )}
+      {!existing && selectedProvider && (
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger
+            className="pl-7"
+            aria-label={['Provider', selectedProvider.label, selectedProvider.caption].filter(Boolean).join(', ')}
+          >
+            Provider
+            <span className={`${MENU_HINT} truncate`}>{selectedProvider.label}</span>
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent className="w-64 max-w-[calc(100vw-24px)]">
+            {providers.map((option) => (
+              <DropdownMenuItem
+                key={option.value}
+                disabled={option.disabled}
+                closeOnClick={false}
+                onClick={() => onSelect({ ...place, provider: option.value || undefined })}
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">{option.label}</span>
+                  {option.caption && (
+                    <span className="block text-xs text-text-dim">{option.caption}</span>
+                  )}
+                </span>
+                {option === selectedProvider && <Check aria-hidden="true" />}
               </DropdownMenuItem>
             ))}
           </DropdownMenuSubContent>

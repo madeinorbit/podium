@@ -144,7 +144,10 @@ function open(admin: boolean) {
             pool,
             last: { machineId: 'laptop' },
             remember,
-            capabilities: { enabled: true, sizes: ['small', 'medium'] },
+            capabilities: { enabled: true, sizes: ['small', 'medium'], providers: [
+              { id: 'one', name: 'First', state: 'at-capacity', sizes: ['medium'] },
+              { id: 'two', name: 'Second', state: 'connected', sizes: ['medium'] },
+            ] },
           }}
         >
           <CloudSection settings={normalizeSettings({})} patch={patch} openIssue={openIssue} />
@@ -159,6 +162,8 @@ it('opens a cloud task from the empty state and keeps consent with the member’
   const { patch, remember } = open(false)
   expect(await screen.findByText(/My projects · git.example.com/)).toBeTruthy()
   expect(screen.queryByText(/Other projects|Removed token|Provider order and limits/)).toBeNull()
+  expect(screen.getByText('1. First')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /Reorder/ })).toBeNull()
   expect(screen.queryByRole('table')).toBeNull()
   fireEvent.click(screen.getByRole('switch', { name: /Bring my agent setup/ }))
   expect(patch).toHaveBeenCalledWith({

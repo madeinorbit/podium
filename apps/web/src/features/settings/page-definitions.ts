@@ -213,8 +213,8 @@ export const SETTINGS_PAGES: readonly SettingsPageDefinition[] = [
       ),
       section(
         'cloud-providers',
-        'Provider order and limits',
-        'See provider availability and workspace limits.',
+        'Provider order',
+        'See which provider is tried first and which have room.',
         'capacity',
       ),
     ],

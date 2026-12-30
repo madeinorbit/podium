@@ -6,6 +6,7 @@ import {
 } from '@podium/client-core/cloud-place'
 import { useCommands, useRequestClient } from '@podium/client-core/react'
 import type { MobxPool } from '@podium/client-graph'
+import { instancePreferences } from '@podium/client-graph/instance-preferences'
 import { here } from '@podium/client-graph/lookup'
 import { type AgentKind, asIssueId, CLOUD_PLACE, type CloudPlace } from '@podium/model/browser'
 import { Cloud } from 'lucide-react'
@@ -81,19 +82,21 @@ export function CloudPlaces({ children }: { children: ReactNode }) {
   return <CloudContext.Provider value={value}>{children}</CloudContext.Provider>
 }
 
-/** Cloud is a place, never a placeholder MachineId. Only size and the place
+/** Cloud is a place, never a placeholder MachineId. Size, provider and place
  * travel between tasks. Sharing is always scoped to this particular start. */
 export function useCloudPicker() {
   const { capabilities: plan, last, remember, pool, start } = useContext(CloudContext)
   const [choice, setChoice] = useState<CloudPlace>()
-  const picker = cloudPicker(plan, last, choice)
+  const order = pool ? instancePreferences(pool)?.sandboxProviderOrder : undefined
+  const picker = cloudPicker(plan, last, choice, order)
   return {
     ...picker,
     pool,
     start,
     select: (next: CloudPlace) => {
-      setChoice(next)
-      remember({ ...last, machineId: CLOUD_PLACE, size: next.size ?? picker.place.size })
+      const place = cloudPicker(plan, last, next, order).place
+      setChoice(place)
+      remember({ ...last, machineId: CLOUD_PLACE, size: place.size, provider: place.provider })
     },
     machine: (machineId: string) => {
       if (picker.enabled) remember({ ...last, machineId, size: picker.place.size })

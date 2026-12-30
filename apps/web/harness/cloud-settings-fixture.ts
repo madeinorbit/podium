@@ -17,6 +17,11 @@ export function cloudSettingsFixture(
     sizes: disabled ? [] : ['small', 'medium', 'large'],
     sandboxChoices: ['task', 'own', 'parent', 'named'],
     harnesses: SANDBOX_IMAGE_HARNESSES,
+    providers: disabled ? [] : [
+      { id: 'cloudkin', name: 'Cloudkin', sizes: ['small', 'medium', 'large'], state: 'connected' },
+      { id: 'boat', name: 'boat.dev', sizes: ['small', 'medium'], state: 'at-capacity' },
+      { id: 'example', name: 'Example provider', sizes: [], state: 'not-configured' },
+    ],
   }
   answers['cloud.settings.query'] = {
     canSetSleepAfter: true,

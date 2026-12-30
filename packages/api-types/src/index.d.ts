@@ -1,6 +1,6 @@
 // Generated from apps/server/src/router.ts. Run bun run api:types. Do not edit.
 import * as _podium_model from '@podium/model';
-import { MachineId, IssueId, UserId, SessionId, UserRole, ArtifactId, IssueProjection, AgentKind, CredentialId, UpdateChannel, MachinePresenceSource, CloudMachineSize, SandboxChoiceOffer, EffectRecordWire, AgentPhase, TranscriptItem, IssueJoinVia, UsageBucketWire, HarnessAgent, AssistantConnectionId, RepoId } from '@podium/model';
+import { MachineId, IssueId, UserId, SessionId, UserRole, ArtifactId, IssueProjection, AgentKind, CredentialId, UpdateChannel, MachinePresenceSource, SandboxProvider, CloudMachineSize, SandboxChoiceOffer, EffectRecordWire, AgentPhase, TranscriptItem, IssueJoinVia, UsageBucketWire, HarnessAgent, AssistantConnectionId, RepoId } from '@podium/model';
 import { z } from 'zod';
 import * as TRPC from '@trpc/server';
 import * as Protocol from '@podium/protocol';
@@ -893,6 +893,7 @@ interface AssistantAlertsView {
 /** What `cloud.capabilities` answers. */
 interface CloudMachineCapabilities {
     readonly enabled: boolean;
+    readonly providers?: readonly SandboxProvider[];
     readonly sizes: readonly CloudMachineSize[];
     /** The agents of the sandbox image: what the cloud can run before any sandbox reported. */
     readonly harnesses: readonly string[];
@@ -906,11 +907,7 @@ interface CloudSettings {
     canSetSleepAfter: boolean;
     admin?: {
         /** null means the control plane could not answer. */
-        providers: {
-            id: string;
-            name: string;
-            state: 'connected' | 'not-configured' | 'at-capacity';
-        }[] | null;
+        providers: SandboxProvider[] | null;
         limits: WorkspaceLimits['cloudMachines'] | null;
     };
 }

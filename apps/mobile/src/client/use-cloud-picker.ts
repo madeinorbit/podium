@@ -1,4 +1,5 @@
 import { type CloudCapabilities, cloudPicker, lastPlace } from '@podium/client-core/cloud-place'
+import { instancePreferences } from '@podium/client-graph/instance-preferences'
 import type { CloudPlace } from '@podium/model'
 import { useEffect, useState } from 'react'
 import { AppState } from 'react-native'
@@ -36,14 +37,16 @@ export function useCloudPicker(choice?: CloudPlace) {
       subscription.remove()
     }
   }, [client, focused])
-  const picker = cloudPicker(capabilities, last, choice)
+  const order = pool ? instancePreferences(pool)?.sandboxProviderOrder : undefined
+  const picker = cloudPicker(capabilities, last, choice, order)
   return {
     ...picker,
     pool,
     last,
-    remember(machineId: string, size = picker.place.size) {
-      // Only a place and its size travel from one launch to the next.
-      if (picker.enabled) remember({ ...last, machineId, size })
+    remember(machineId: string, next = picker.place) {
+      if (!picker.enabled) return
+      const { size, provider } = cloudPicker(capabilities, last, next, order).place
+      remember({ ...last, machineId, size, provider })
     },
   }
 }
