@@ -700,7 +700,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDefinition[] = [
       row(
         'privacy',
         'Keep a copy of every transcript on the server',
-        'Older chats, whole long tool outputs and images. The text of chats you run now is always stored there.',
+        'So a session stays searchable after the machine that ran it is gone.',
         'lake search storage retention copy',
       ),
     ],
@@ -848,7 +848,7 @@ export function pageForServer(
           ? row(
               'privacy',
               'Keep a copy of every transcript in Podium Cloud',
-              'So a session stays searchable after the machine that ran it is gone.',
+              entry.help,
               entry.keywords,
             )
           : entry,

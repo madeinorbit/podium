@@ -9,7 +9,13 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { asSessionId, type MachineId, type SessionId } from '@podium/model'
+import {
+  asSessionId,
+  firstAdminMemberId,
+  type MachineId,
+  type SessionId,
+  type UserId,
+} from '@podium/model'
 import { wireSchemaDigest } from '@podium/protocol'
 import { TRANSCRIPT_COPIES_SETTING_KEY } from '@podium/protocol/daemon'
 import { ensureInstanceStateIdentity } from '@podium/runtime/instance'
@@ -26,7 +32,6 @@ import { CHAT_COPY_RUNTIME_ITEMS } from '../../apps/server/src/modules/sessions/
 import { seedSessionRow } from '../../apps/server/src/test-support/session-row-seed'
 import { storeSql } from '../../apps/server/src/test-support/store-sql'
 import {
-  MEMBERS,
   startTwoMemberInstance,
   type TwoMemberInstance,
 } from '../../apps/server/src/test-support/two-member-instance'
@@ -39,6 +44,7 @@ let supervisor: MachineSupervisorConnection | undefined
 let dir: string
 let work: string
 let machineId: MachineId
+let alice: UserId
 let client: Awaited<ReturnType<TwoMemberInstance['as']>>['trpc']
 
 /** A chat as Claude Code keeps it on the machine. */
@@ -65,7 +71,7 @@ const store = () => instance.handle.registry.sessionStore
 
 async function mirror(on: boolean): Promise<void> {
   const settings = instance.handle.registry.services.settings
-  await settings.setSettingsFor(MEMBERS.alice.id, {
+  await settings.setSettingsFor(alice, {
     ...(await settings.getSettings()),
     transcripts: { mirror: on },
   })
@@ -78,7 +84,7 @@ async function older(nativeId: string): Promise<SessionId> {
     write: async (scope) =>
       await seedSessionRow(store(), scope, {
         id,
-        ownerUserId: MEMBERS.alice.id,
+        ownerUserId: alice,
         agentKind: 'claude-code',
         cwd: work,
         title: nativeId,
@@ -134,6 +140,7 @@ async function stored(sessionId: SessionId): Promise<number> {
 
 beforeAll(async () => {
   instance = await startTwoMemberInstance()
+  alice = await firstAdminMemberId(store())
   dir = mkdtempSync(join(tmpdir(), 'transcripts-off-'))
   work = join(dir, 'work')
   const home = join(dir, 'home')

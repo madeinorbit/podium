@@ -144,6 +144,13 @@ describe('chat history service', () => {
         join: { key: 'r1', seq: 1, ...content('r1', at(60)) },
       }),
     ])
+
+    // One of them by its id (POD-9520): the same facts as in the page, on both engines.
+    const inPage = await store.chatHistory.candidates(MACHINE, undefined, 50)
+    expect(inPage).toHaveLength(5)
+    for (const candidate of inPage)
+      expect(await store.chatHistory.candidate(candidate.sessionId)).toEqual(candidate)
+    expect(inPage[0]).toMatchObject({ machineId: MACHINE })
   })
 
   it('leaves out only the sessions whose lowest pack is missing or changed, until it is back', async () => {
