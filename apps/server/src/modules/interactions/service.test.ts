@@ -1711,6 +1711,41 @@ describe('InteractionService — a contract session answers through its driver (
     }
   })
 
+  it('a menu its restarted driver no longer knows closes with a newer state that asks nothing', async () => {
+    const { svc } = harness({ structured: true, contractRouted: true })
+    const askedAt = '2026-09-15T00:00:10.000Z'
+    await svc.onInteractionResolved({
+      sessionId: S,
+      ev: {
+        ev: 'asked',
+        interaction: {
+          id: 'ask:before-the-restart',
+          sessionId: S,
+          kind: 'permission',
+          payload: { v: 1, toolName: 'Bash', canAlwaysAllow: false },
+          askedAt,
+          source: 'hook',
+          answerable: 'keystroke-emulated',
+        },
+      },
+    })
+    const told = async (next: AgentState) => {
+      await svc.onStateChanged({ sessionId: S, next })
+      return (await svc.listOpen(S)).length
+    }
+    // Still true: the turn before the menu, the menu itself, and a restart that knows nothing yet.
+    expect(await told({ state: 'working', since: '2026-09-15T00:00:01.000Z' })).toBe(1)
+    const need = { kind: 'permission' as const, ask: { toolName: 'Bash' } }
+    expect(await told({ state: 'blocked', since: '2026-09-15T00:00:10.080Z', need })).toBe(1)
+    expect(await told({ state: 'unknown', since: '2026-09-15T00:01:00.000Z' })).toBe(1)
+    // Answered in the terminal. The driver closes the id it gave the menu after its restart.
+    await svc.onInteractionResolved({
+      sessionId: S,
+      ev: { ev: 'answered', id: 'ask:after-the-restart', answeredBy: 'human', at: askedAt },
+    })
+    expect(await told({ state: 'working', since: '2026-09-15T00:02:00.000Z' })).toBe(0)
+  })
+
   it('sends a keystroke-emulated menu answer to the driver, not the server script', async () => {
     const { svc, delivered, typedAtMenu, answeredThroughContract } = harness({
       structured: true,

@@ -614,6 +614,16 @@ export class InteractionService {
       const owns = (row: InteractionRow): boolean =>
         STATE_DERIVED_SOURCES.has(row.source) &&
         !(driverOwned && (row.kind === 'question' || row.kind === 'permission'))
+      // A TERMINAL DRIVER THAT RESTARTED NO LONGER KNOWS ITS OWN MENU: it raises the one that stands
+      // under a new id, or none when it was answered meanwhile, so it never closes this row. A
+      // state that began after the menu and asks nothing is proof that the menu is gone.
+      const outlived = (row: InteractionRow): boolean =>
+        driverOwned === true &&
+        state !== 'unknown' &&
+        row.status === 'asked' &&
+        row.answerable === 'keystroke-emulated' &&
+        (row.kind === 'question' || row.kind === 'permission') &&
+        Date.parse(row.askedAt) < Date.parse(input.next.since)
       if (!ask) {
         // SUPERSEDED, not expired: the overwhelmingly common cause is a person
         // answering at the terminal, which is a resolution. A list that
@@ -622,7 +632,7 @@ export class InteractionService {
           input.sessionId,
           input.next,
           'the session left the asking state',
-          owns,
+          (row) => owns(row) || outlived(row),
         )
         return
       }
@@ -692,7 +702,8 @@ export class InteractionService {
    * A SESSION WITH NOTHING THIS CLOSER OWNS OPENS NO TRANSACTION: most state changes ask nothing
    * and have nothing open, and this keeps them at the one read they cost before. Skipping is
    * safe because the rows it owns (`hook`, `screen-classifier`) are inserted by a state handler
-   * only while its own state is the stored one. If this state is current, such an insert after
+   * only while its own state is the stored one (a terminal driver's row it missed is closed by
+   * the driver, or by the next state). If this state is current, such an insert after
    * the read is this state's own (none: it asks nothing); if it is stale, it closes nothing.
    */
   private async closeForState(
