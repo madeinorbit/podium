@@ -590,6 +590,30 @@ const setAvailabilityInEpochOf = prepared((db, t) => {
   ).prepare()
 })
 
+/**
+ * NO PLANE IS ATTACHED ANY MORE where another epoch's availability says one is (POD-9531): the
+ * epoch and the server flag stay, so a late detach of that epoch still finds its row. A document
+ * that does not parse is left as it is and reads as no availability.
+ */
+const clearOtherEpochsOf = prepared((db, t) => {
+  const stored = t.machines.availabilityJson
+  const epoch = sql.placeholder('epoch')
+  const pg = dialectOf(db) === 'pg'
+  const cleared = pg
+    ? sql`(CAST(${stored} AS jsonb) || '{"daemon":false,"supervisor":false}'::jsonb)::json`
+    : sql`json_set(${stored}, '$.daemon', json('false'), '$.supervisor', json('false'))`
+  const left = pg
+    ? sql`(${stored} ->> 'epoch') COLLATE "C" <> ${epoch} AND ((${stored} ->> 'daemon') COLLATE "C" = 'true' OR (${stored} ->> 'supervisor') COLLATE "C" = 'true')`
+    : sql`CASE WHEN json_valid(${stored}) THEN json_extract(${stored}, '$.epoch') <> ${epoch} AND (json_extract(${stored}, '$.daemon') = 1 OR json_extract(${stored}, '$.supervisor') = 1) ELSE 0 END`
+  return captureWrite(
+    db
+      .update(t.machines)
+      .set({ availabilityJson: cleared })
+      .where(inWorkspace(t.machines, left))
+      .returning(),
+  ).prepare()
+})
+
 /** A live machine's harness versions document, as stored. */
 const harnessVersionsOf = prepared((db, t) =>
   db
@@ -1355,6 +1379,15 @@ export class MachinesRepository {
             }),
       'upsert',
     )
+  }
+
+  /** See {@link clearOtherEpochsOf}. Answers how many machines were still marked as attached. */
+  async clearAvailabilityOfOtherEpochs(epoch: string): Promise<number> {
+    const cleared = await this.committed.write(
+      async () => await clearOtherEpochsOf(this.db).all({ epoch }),
+      'upsert',
+    )
+    return cleared.changes
   }
 
   /** One atomic replacement per harness; delayed reports cannot roll back the latest version. */
