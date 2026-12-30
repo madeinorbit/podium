@@ -14,7 +14,7 @@ import {
   readLastLaunchPicks,
   rememberLaunchPick,
 } from '@podium/client-core/agent-models'
-import { cloudCaption, resources, sizeLabel } from '@podium/client-core/cloud-place'
+import { cloudCaption } from '@podium/client-core/cloud-place'
 import {
   clearFirstTaskDraft,
   type FirstTaskDraft,
@@ -61,7 +61,6 @@ import {
   asMachineId,
   asMutationId,
   asSessionId,
-  CLOUD_MACHINE_SIZES,
   CLOUD_PLACE,
   type CloudPlace,
   DEFAULT_HARNESS_AGENT,
@@ -85,6 +84,7 @@ import { installingAgentsHint } from '../components/AgentSetupPickerEntry'
 import { PhoneAgentSetupSheet } from '../components/AgentSetupSheet'
 import { AddProjectSheet } from '../components/compose/AddProjectSheet'
 import { ComposeActions } from '../components/compose/ComposeActions'
+import { CloudFields } from '../components/compose/CloudFields'
 import { ComposeBody, ComposeFieldRow } from '../components/compose/ComposeBody'
 import type { ComposeMenuItem } from '../components/compose/ComposeMenu'
 import { ComposeSheetHeader } from '../components/compose/ComposeSheetHeader'
@@ -679,38 +679,7 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
           })),
         ]}
       />
-      {cloud && picker.place.size ? (
-        <ComposeFieldRow
-          label="Size"
-          value={sizeLabel[picker.place.size]}
-          detail={resources(picker.place.size)}
-          disabled={busy}
-          items={CLOUD_MACHINE_SIZES.map((size) => ({
-            id: size,
-            label: sizeLabel[size],
-            subtitle: resources(size),
-            selected: size === picker.place.size,
-            disabled: !picker.sizes.includes(size),
-            onPress: () => chooseCloud({ ...picker.place, size }),
-          }))}
-        />
-      ) : null}
-      {cloud && picker.provider ? (
-        <ComposeFieldRow
-          label="Provider"
-          value={picker.provider.label}
-          detail={picker.provider.caption}
-          disabled={busy}
-          items={picker.providerOptions.map((option) => ({
-            id: option.value || 'automatic',
-            label: option.label,
-            subtitle: option.caption,
-            selected: option.value === picker.provider?.value,
-            disabled: option.disabled,
-            onPress: () => chooseCloud({ ...picker.place, provider: option.value || undefined }),
-          }))}
-        />
-      ) : null}
+      {cloud && <CloudFields picker={picker} busy={busy} chooseCloud={chooseCloud} />}
     </>
   )
   // A reload on this URL leaves no page behind the sheet to go back to.

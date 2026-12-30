@@ -11,6 +11,7 @@ import { issueWrites } from '@podium/commands/issues-synced'
 import {
   asIssueId,
   CLOUD_PLACE,
+  type CloudPlace,
   DEFER_NEXT_MESSAGE,
   type IssueId,
   type IssueStage,
@@ -290,13 +291,13 @@ export const IssueContextMenu = observer(function IssueContextMenu({
   }
 
   // A `session.handoff` effect record (POD-6422); the hook tells how it ended.
-  const handoffTo = (machineId: Placement, machineName: string): void => {
+  const handoffTo = (machineId: Placement, machineName: string, place?: CloudPlace): void => {
     if (!handoffSession) return
     onClose()
     handOff(handoffSession.sessionId, machineId, {
       session: sessionDisplayName(handoffSession),
       machine: machineName,
-    })
+    }, place)
   }
 
   // Every one of these is optimistic + outboxed (POD-781). The menu serves the
@@ -754,7 +755,7 @@ export const IssueContextMenu = observer(function IssueContextMenu({
           {sub.kind === 'handoff' && cloudTarget && (
             <CloudHandoffItem
               hint={cloudTarget.hint}
-              onSelect={() => handoffTo(CLOUD_PLACE, cloudTarget.label)}
+              onSelect={(place) => handoffTo(CLOUD_PLACE, cloudTarget.label, place)}
             />
           )}
           {submenuItems.get(sub.kind)}

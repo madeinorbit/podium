@@ -10,14 +10,14 @@ import { useProjectionFocus } from './projection-focus'
 
 /** One answer per visible launcher. A plan change takes effect on return
  * to the page. A missing answer never blocks the person's own machines. */
-export function useCloudPicker(choice?: CloudPlace) {
+export function useCloudPicker(choice?: CloudPlace, active = true) {
   const client = useTrpc()
   const pool = useMobilePool()
   const focused = useProjectionFocus()
   const [capabilities, setCapabilities] = useState<CloudCapabilities>()
   const [last, remember] = usePersistedUiState('podium.launch.place', lastPlace, JSON.stringify)
   useEffect(() => {
-    if (!focused) return
+    if (!focused || !active) return
     let request = 0
     const refresh = async () => {
       const current = ++request
@@ -36,7 +36,7 @@ export function useCloudPicker(choice?: CloudPlace) {
       request++
       subscription.remove()
     }
-  }, [client, focused])
+  }, [active, client, focused])
   const order = pool ? instancePreferences(pool)?.sandboxProviderOrder : undefined
   const picker = cloudPicker(capabilities, last, choice, order)
   return {

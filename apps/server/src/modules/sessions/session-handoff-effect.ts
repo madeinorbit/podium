@@ -23,6 +23,7 @@ import {
   asMutationId,
   asUserId,
   CLOUD_PLACE,
+  CloudPlace,
   type EffectTarget,
   type HandoffRefusalReason,
   type IssueId,
@@ -63,7 +64,11 @@ export const SESSION_HANDOFF_DEADLINE_MS = 2 * 60 * 1000
 export const SESSION_HANDOFF_WAIT_MS = 10 * 60 * 1000
 
 /** The record's input: where the session goes (the session is the target). */
-export const SessionHandoffEffectInput = sessionHandoffInput.pick({ machineId: true }).strict()
+export const SessionHandoffEffectInput = sessionHandoffInput
+  .pick({ machineId: true })
+  .extend({ cloud: CloudPlace.pick({ size: true, provider: true }).optional() })
+  .strict()
+  .refine((input) => !input.cloud || input.machineId === CLOUD_PLACE)
 export type SessionHandoffEffectInput = z.infer<typeof SessionHandoffEffectInput>
 
 const REFUSAL_REASONS: ReadonlySet<string> = new Set<HandoffRefusalReason>([
@@ -213,7 +218,7 @@ export function registerSessionHandoffEffect(deps: SessionHandoffEffectDeps): vo
           const sandbox = await services.sandboxes.place({
             by: 'start',
             owner,
-            place: { sandbox: 'own' },
+            place: { ...ctx.input.cloud, sandbox: 'own' },
             agent: row.agentKind,
             ...(task
               ? {
@@ -221,7 +226,7 @@ export function registerSessionHandoffEffect(deps: SessionHandoffEffectDeps): vo
                     id: task.id as IssueId,
                     ref: await services.issues.reports.niceRef(task),
                     machineId: task.machineId ?? null,
-                    place: task.cloudPlace ?? null,
+                    place: ctx.input.cloud ? null : (task.cloudPlace ?? null),
                   },
                 }
               : {}),

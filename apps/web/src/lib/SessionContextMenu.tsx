@@ -9,6 +9,7 @@ import {
 } from '@podium/client-graph/mission-view'
 import {
   CLOUD_PLACE,
+  type CloudPlace,
   handoffAvailability,
   isSnoozed,
   type Placement,
@@ -147,9 +148,9 @@ export function SessionContextMenu({
   // WHERE, and a failure names the target it never reached (the server rolls the
   // session back to where it was).
   // A `session.handoff` effect record (POD-6422); the hook tells how it ended.
-  const handoff = (machineId: Placement, machineName: string): void => {
+  const handoff = (machineId: Placement, machineName: string, place?: CloudPlace): void => {
     onClose()
-    handoffSession(id, machineId, { session: sessionDisplayName(session), machine: machineName })
+    handoffSession(id, machineId, { session: sessionDisplayName(session), machine: machineName }, place)
   }
 
   const itemCls = MENU_ITEM
@@ -364,7 +365,7 @@ export function SessionContextMenu({
           {cloud && (
             <CloudHandoffItem
               hint={cloud.hint}
-              onSelect={() => handoff(CLOUD_PLACE, cloud.label)}
+              onSelect={(place) => handoff(CLOUD_PLACE, cloud.label, place)}
             />
           )}
           {!cloud && candidates.length === 0 && (

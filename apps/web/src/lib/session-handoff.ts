@@ -11,7 +11,7 @@ import { useCommands } from '@podium/client-core/react'
  */
 
 import { awaitEffect, effectShortfall } from '@podium/client-graph/write/await-effect'
-import type { Placement, SessionId } from '@podium/model/browser'
+import type { CloudPlace, Placement, SessionId } from '@podium/model/browser'
 import { useCallback } from 'react'
 import { toast } from 'sonner'
 import { useWorklistPool } from '@/app/store-worklist-pool'
@@ -33,15 +33,20 @@ export function useSessionHandoff(): (
   sessionId: SessionId,
   machineId: Placement,
   names: HandoffNames,
+  cloud?: CloudPlace,
 ) => void {
   // The action owner, as the menus' other actions; never a store subscription.
   const commandModules = useCommands<Trpc>()
 
   const pool = useWorklistPool()
   return useCallback(
-    (sessionId, machineId, names) => {
+    (sessionId, machineId, names, cloud) => {
       const failed = (why: string) => toast.error(`Handover to ${names.machine} failed — ${why}`)
-      void commandModules.sessions.handoff(sessionId, machineId).then(
+      const sessions = commandModules.sessions
+      const request = cloud
+        ? sessions.handoff(sessionId, machineId, cloud)
+        : sessions.handoff(sessionId, machineId)
+      void request.then(
         async (effectId) => {
           if (!pool) return
           const effect = await awaitEffect(pool, effectId, {

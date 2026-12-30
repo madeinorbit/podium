@@ -304,12 +304,13 @@ export function sessionHandoffEffect(args: {
   effectId: string
   sessionId: SessionId
   machineId: Placement
+  cloud?: CloudPlace | undefined
 }): EffectCreateInput {
   return {
     id: args.effectId,
     kind: SESSION_HANDOFF_KIND,
     target: { kind: 'session', id: args.sessionId },
-    input: { machineId: args.machineId },
+    input: { machineId: args.machineId, ...(args.cloud ? { cloud: args.cloud } : {}) },
   }
 }
 

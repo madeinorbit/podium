@@ -5,7 +5,7 @@ import { launchOptionViews } from '@podium/client-graph/launch-option-views'
 import { here } from '@podium/client-graph/lookup'
 import type { SessionModel } from '@podium/client-graph/models'
 import { type Sandbox, sandboxes } from '@podium/client-graph/sandbox-view'
-import type { SessionId } from '@podium/model'
+import { CLOUD_PLACE, type CloudPlace, type SessionId } from '@podium/model'
 import {
   createContext,
   lazy,
@@ -20,8 +20,11 @@ import { ActivityIndicator, Text, View } from 'react-native'
 import { issueObserver as observer } from '../client/issue-observer'
 import { useMobilePool } from '../client/mobile-pool'
 import type { MobileTrpc } from '../client/trpc'
+import { useCloudPicker } from '../client/use-cloud-picker'
 import { color, font, sans } from '../theme/theme'
 import { BottomSheet } from './BottomSheet'
+import { CloudFields } from './compose/CloudFields'
+import { Cloud } from './icons'
 import { MoveFailureNotice } from './CommandStatusStrip'
 import { PressableScale } from './PressableScale'
 import { type PowerHandle, powerChoice, SandboxChip } from './SandboxChip'
@@ -44,6 +47,19 @@ export function useSandboxMenu(address: { sessionId?: string; issueId?: string }
   const placement = pool && task ? sandboxes(pool).task(task) : undefined
   const box = pool && agent ? sandboxes(pool).forDisplay(agent.machineId) : placement?.primary
   const session = agent ?? placement?.lead
+  const movable = !box && !!session?.harnessHandoff && !!session.machineId
+  const [moving, setMoving] = useState<SessionId>()
+  const [place, setPlace] = useState<CloudPlace>()
+  const picker = useCloudPicker(place, movable)
+  const target = movable && session && picker.supports(session.agentKind) ? session.sessionId : undefined
+  const move = useMemo<ScreenMenuItem | undefined>(() => target ? {
+    label: 'Move to Cloud',
+    icon: Cloud,
+    onPress: () => {
+      setPlace(undefined)
+      setMoving(target)
+    },
+  } : undefined, [target])
   const choice = box && box.state !== 'Deleted' ? powerChoice(box, session) : undefined
   const machineId = box?.machine.id
   const hint = box ? ['Cloud', box.state, box.sharingLabel].filter(Boolean).join(' · ') : undefined
@@ -80,7 +96,62 @@ export function useSandboxMenu(address: { sessionId?: string; issueId?: string }
       ) : null,
     [box, session, failure],
   )
-  return { item, panel }
+  if (target && moving === target && session)
+    return {
+      item: move,
+      panel: (
+        <CloudMove
+          session={session}
+          picker={picker}
+          choose={setPlace}
+          close={() => setMoving(undefined)}
+        />
+      ),
+    }
+  return { item: item ?? move, panel }
+}
+
+function CloudMove({
+  session, picker, choose, close,
+}: {
+  session: SessionModel
+  picker: ReturnType<typeof useCloudPicker>
+  choose: (place: CloudPlace) => void
+  close: () => void
+}) {
+  const { sessions } = useCommands<MobileTrpc>()
+  const [busy, setBusy] = useState(false)
+  const [failure, setFailure] = useState('')
+  const submit = async () => {
+    setBusy(true)
+    try {
+      await sessions.handoff(session.sessionId, CLOUD_PLACE, picker.place)
+      picker.remember(CLOUD_PLACE)
+      close()
+    } catch (error) {
+      setFailure(error instanceof Error ? error.message : 'Could not move this agent.')
+      setBusy(false)
+    }
+  }
+  return (
+    <BottomSheet visible onClose={close}>
+      <View style={{ padding: 18, gap: 12 }}>
+        <Text style={{ ...sans(600), fontSize: font.body, color: color.text }}>
+          Move {sessionDisplayName(session)} to Cloud
+        </Text>
+        <CloudFields picker={picker} busy={busy} chooseCloud={choose} />
+        <Text style={{ ...sans(400), fontSize: font.small, color: color.textDim }}>
+          {picker.status(session.agentKind).description}
+        </Text>
+        {failure && <Text accessibilityRole="alert" style={{ color: color.danger }}>{failure}</Text>}
+        <PressableScale accessibilityRole="button" disabled={busy} onPress={() => void submit()}>
+          <Text style={{ ...sans(600), fontSize: font.body, color: color.accentTint, paddingVertical: 10 }}>
+            {busy ? 'Moving…' : 'Move to Cloud'}
+          </Text>
+        </PressableScale>
+      </View>
+    </BottomSheet>
+  )
 }
 
 export const PendingSandboxes = observer(function PendingSandboxes({
