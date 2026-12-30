@@ -515,12 +515,12 @@
       "file": "apps/mobile/src/screens/ConsoleScreen.tsx",
       "holder": "ConsoleScreen/ConsoleScreen/sandbox",
       "rule": "reader-summary",
-      "tokens": "8c357e9f1714d8a28a77bc464134cc1ed114553fdd222736cc650551dc949462",
+      "tokens": "a49604972e494380d226ccc3e9d3145ad7f8d350d006d46be214019fd02a01e8",
       "gate": [],
       "origin": [
-        "3dc1aeaf7be1e231ecd04c0d045226f0cbd5dc296378686acd6291f894fdd5e7"
+        "c6302bf6d779bdeaf6a8b0bd2437c8e9e678b1e5854c5e1eacf2c4b8ef781277"
       ],
-      "fingerprint": "4a9b956d10e5e408275816ba3633b394565c477f5d0c25ea9b01250f65a382f2",
+      "fingerprint": "be02ffda52b2c5a5ca418dfc4258179e59af145ada431ff868e1ae3134834b4e",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-9375",
@@ -551,12 +551,12 @@
       "file": "apps/mobile/src/screens/SessionScreen.tsx",
       "holder": "SessionChrome/SessionChrome",
       "rule": "reader-summary",
-      "tokens": "3c83a13d6f426d363a2fa4636852656ec9c53d81677addbef1a47297c6c1def7",
+      "tokens": "0df7d1ddd90d54c759b9ac28aba3904cd64a252a28437cb57022331c1d3c2013",
       "gate": [],
       "origin": [
-        "3dc1aeaf7be1e231ecd04c0d045226f0cbd5dc296378686acd6291f894fdd5e7"
+        "c6302bf6d779bdeaf6a8b0bd2437c8e9e678b1e5854c5e1eacf2c4b8ef781277"
       ],
-      "fingerprint": "3f59c8962ed6279fff77d8985b828e781a21463497ab331aadae762aa36db313",
+      "fingerprint": "79883aadc5755ab853370fcd861d96803acdec77cbf62be9aeb6ad6394038e0e",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-9375",
@@ -4723,12 +4723,12 @@
       "file": "apps/web/src/features/issues/issue-menu-pool-inputs.tsx",
       "holder": "PoolIssueContextMenu/read/useCallback:callback",
       "rule": "helper-consumer",
-      "tokens": "6129d6bc760b9f9104b5123fec6af5b7bb75e396de7e2258e10ca44dc630a67d",
+      "tokens": "6ac6ad1ec8db0849a14f2788fc84f30c9fdf6b6321bbd1684a833d1f25119ab4",
       "gate": [],
       "origin": [
         "fed6f40c85ad63cf19a5d0654e1b924acd72ef0de90dcb834e12051b3120b904"
       ],
-      "fingerprint": "4db58075f40ebbcf1a91be70a536086473e87079fd8febea5e4d099536dea8ef",
+      "fingerprint": "1d3b8d96edb5d7d5a7e1a7503316883bd19f31b16e93cd7b0fa3387bc37022ef",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
@@ -6846,7 +6846,6 @@
         "55b5dd66415715360f9a6a47e15be4f5c82c7034671e0b278bddc9218bc76d2e",
         "7840886624fd3fba2e786addf2b5d7481acdb92d4c69c0f242f658aa1db05bcd",
         "8557f2c4b4d1c875acbe274779dedeaf3ee0d7180b6fbaaf01e6b3e29870eccc",
-        "88424a6c15b2cffbf5677493dc0693fae25dfc874ff3365e19f071c067caa6a6",
         "b62af815f9048d102aca17f2695d460f40e618bcc845d7a0d3bc1c8b90140c10",
         "c7634f4e2a2d53c9ee8db624476e40122a7f36c6dae3c5b2465fbd5ea72bf9cf",
         "e8c7dcfe52ef9a4c5674f32866c520e324fdc426d7227fff45ae421d68af1ae5",
@@ -6854,7 +6853,7 @@
         "edccbaf426dca942750619e6960d69f0c560ebdaf7c2beb6a07ceb8fdc008aaf",
         "f8c8d86fdf26463788a905be72d123922fb117daf0f8c5ac7a8bad135baf8eb9"
       ],
-      "fingerprint": "be6312cd8bbd3d6ebf112c77ec4d60492d48f64b06eef1da119f9daa6f994342",
+      "fingerprint": "54cc63c24e7d407ef423c79a096439162f2ee2e0bf56f5a6b5a5bf494eadc7b9",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-6707",
@@ -26241,7 +26240,7 @@
       "file": "packages/client-graph/src/header-repositories.ts",
       "holder": "createHeaderRepositoryRelations/set",
       "rule": "helper-consumer",
-      "tokens": "781ad1db476029c6dc9a2a761209cf95adc41146550bc08dc51683cb822a064b",
+      "tokens": "46e5125483a5d207a6523308cef0f42d0999dfaf89cfb5aded9081d0f428b6bc",
       "gate": [
         "exit:then:47fbf313e02c827bacadfc95a8c19671626a370a7f25029e091540e50c3caeea",
         "then:c73688a95fe8418b2b5b21093474b84f356aa956938bd53898e4321681162e05",
@@ -26250,7 +26249,7 @@
       "origin": [
         "0cd694394a0bf314ba32a749dccee1a7977e3edd1c11b0e120d9e90bce515bef"
       ],
-      "fingerprint": "2b1c0c9fb48dc70d02452de2a6788bd4dc70d94c4892f4ba18c845ff4af59008",
+      "fingerprint": "49f472fe9d22aa6e61a8bcd788fc2a52b3638df1ad7089494d65a8c075452766",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-5530",
@@ -30749,12 +30748,12 @@
       "file": "apps/web/src/app/FlightDeckPool.tsx",
       "holder": "PoolIssueContextMenu/read/useCallback:callback/measurePoolMission:callback",
       "rule": "helper-consumer",
-      "tokens": "3d7af35afda4cf4dc5da1ab3bb0c6f3d57bae327666370a40a5c697033aeea96",
+      "tokens": "96dd4a6fb7a7023d5a652dbf10c3fda21a5e2e1044342dcb689031dd8a50b866",
       "gate": [],
       "origin": [
         "e1c84ca57e58d4fc4e2514dea3bba5302620b0f9640ad01d702cb0965b86c365"
       ],
-      "fingerprint": "a028ed1e8203c781847180f0aa837370bd277721d49eb4d8bac687cb25821a8a",
+      "fingerprint": "329127ce0861f59060f3337f993ab059765dc2d0adb41286c41d64fab5a9454d",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
@@ -30767,13 +30766,13 @@
       "file": "apps/web/src/app/FlightDeckPool.tsx",
       "holder": "PoolIssueContextMenu/read/useCallback:callback/measurePoolMission:callback",
       "rule": "reader-summary",
-      "tokens": "c1ac53abb6e7ed7b5f7ae505129d801df92f3a9bf3c668a9ec398e04e83c85e1",
+      "tokens": "989cc5d94d17f290bfbedd7dc8a27abcd161f4c65454d77f7a37a5b279f52978",
       "gate": [],
       "origin": [
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "d897209d9718e7f642a00c9c2c81c77d37ed74058e3121d051af1012c7c5efc8",
+      "fingerprint": "b472a0d018106f7c3b72974867198d745e6e567c6a0b36bec9a553ffb8043d69",
       "count": 1,
       "classification": "visible output",
       "owner": "POD-5672",
@@ -30824,12 +30823,12 @@
       "file": "apps/web/src/features/issues/issue-menu-pool-inputs.tsx",
       "holder": "readIssueMenuPoolInputs",
       "rule": "helper-consumer",
-      "tokens": "c3d8aac5626a5a6e4506304f6d79e705055c6c4c528140e2ec825d31939b1774",
+      "tokens": "d3988a6ced2a49b6e405f1909ac4b32e2fa9669ade61b04942c845144ff29200",
       "gate": [],
       "origin": [
         "8cf8cdc46a8e75853423dad6a8148d6c14047ae6ebd7c598c9a6d89997a656e1"
       ],
-      "fingerprint": "35df9adc27bfe4d4d94a6175453e1857e998611925a1082300e6f3f511c397e3",
+      "fingerprint": "36d17fbd25fabcd42cc0eb00f7802700199a16a719b354354db6a876af9f3d34",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
@@ -30842,13 +30841,13 @@
       "file": "apps/web/src/features/issues/issue-menu-pool-inputs.tsx",
       "holder": "readIssueMenuPoolInputs",
       "rule": "reader-summary",
-      "tokens": "73c65f307e1408c9293a804164e63f738945bc5c784c54e993ab646a73891f70",
+      "tokens": "90c4dc7193a4bbb8c4d60cbc4cdc14e73db70edb5c682324c0a7be87f1181bc1",
       "gate": [],
       "origin": [
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "3fdc329a605fdeddf5e5fac409c200336c245ec8bbf844ae87ff6682f017b649",
+      "fingerprint": "3dc33e4c096a1509a22451fd9621e55b3086d9b0195316267d187dd0e2bb8577",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
@@ -30861,12 +30860,12 @@
       "file": "apps/web/src/features/issues/issue-menu-pool-inputs.tsx",
       "holder": "readIssueMenuPoolInputs",
       "rule": "helper-consumer",
-      "tokens": "c3d8aac5626a5a6e4506304f6d79e705055c6c4c528140e2ec825d31939b1774",
+      "tokens": "d3988a6ced2a49b6e405f1909ac4b32e2fa9669ade61b04942c845144ff29200",
       "gate": [],
       "origin": [
         "fed6f40c85ad63cf19a5d0654e1b924acd72ef0de90dcb834e12051b3120b904"
       ],
-      "fingerprint": "fc61429958a38c035f5208353a4b8c116d83a00361e5355fab46622892396bf8",
+      "fingerprint": "34d0bb5c2fecf0f30a3d59eb5a699c2e3002a04047c86ad91427c294e5312cc5",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
@@ -31198,13 +31197,13 @@
       "file": "apps/web/src/features/worklist/use-pool-unified-work.ts",
       "holder": "createPoolWorkActions/resolveMenuData/callback",
       "rule": "reader-summary",
-      "tokens": "46343e33d29ef9f0eab5eb213804af21d4166ac3264d478e0ab03272343ad664",
+      "tokens": "409e057e232308da6fe1e14ab79e329017dc672a909f835bbd1096fe700025e3",
       "gate": [],
       "origin": [
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "22bf0feec1ada49c22bb21b5a3998890bb20b3dd93d7921c48f551100515c342",
+      "fingerprint": "798568dc74daf7b7bd3b93630fa992c49155b7566f1c81ed159efe4bdbbfea74",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
@@ -31217,13 +31216,13 @@
       "file": "apps/web/src/features/worklist/use-pool-unified-work.ts",
       "holder": "createPoolWorkActions/resolveMenuData/callback/allowImperativeRead:callback/inputs",
       "rule": "reader-summary",
-      "tokens": "103e29077388e368f4f62b79584fa6f237c04bd66d315b16885e911f43632a91",
+      "tokens": "f033802d164987205c564f07a43b264be7c011f5afdab8975847ca8b8b3282eb",
       "gate": [],
       "origin": [
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "bf1308dccc096e130126597db9b94b8799563f96a90e1455bc9230d31ee1002a",
+      "fingerprint": "45f54004b614dfa9c9d4b0eae588a54df3644b4b050032ab8e769b4e224db8e2",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
@@ -31236,13 +31235,13 @@
       "file": "apps/web/src/lib/PoolSessionContextMenu.tsx",
       "holder": "PoolSessionContextMenu/read/useCallback:callback/measurePoolMission:callback",
       "rule": "reader-summary",
-      "tokens": "964cd9d74809a0a0c9646609d4847bcccced787220cc21484b48f0bfd2038980",
+      "tokens": "16ff1a0b953ec977bc40da101bc006617f00e462a7e840a46a31d7c1d4195607",
       "gate": [],
       "origin": [
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "11e5f3cbb969902a5bfc74272e47adb4a45bc11bebc27a89b4350222144497eb",
+      "fingerprint": "a3ab3ac415e94521adbca63e406bd557e276d37e2c303996792cb4af12bfcca5",
       "count": 1,
       "classification": "visible output",
       "owner": "POD-5672",
@@ -31255,7 +31254,7 @@
       "file": "apps/web/src/lib/SessionContextMenu.tsx",
       "holder": "SessionContextMenu",
       "rule": "helper-consumer",
-      "tokens": "9292ff7e4eafba3edaef5d9e076f97804cc28f8fe03018426fa02d5a44ec10c8",
+      "tokens": "d14e05a388fb0387a342a206cc81c93ff466035e22cd1dc98410d28a086d9310",
       "gate": [
         "&&:6cf00e3731ac519c591077926c00dc20188babbd6b1255e6e4b6ab4a2715142e",
         "then:fc7331f3006d8201dbae9e71e699ab7493455721037511c4b4b87253bb0f7445"
@@ -31264,7 +31263,7 @@
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "805cf31426190df115a57ebd42e959975915505f6f35669a77de209183a1090e",
+      "fingerprint": "603d17d1fc859c8fe4086492d1e2434d1ec1f5f45b2eb461588336ba13dc583c",
       "count": 1,
       "classification": "visible output",
       "owner": "POD-5672",
@@ -31277,7 +31276,7 @@
       "file": "apps/web/src/lib/SessionContextMenu.tsx",
       "holder": "SessionContextMenu",
       "rule": "consume:map",
-      "tokens": "42f21a318b974aa2c29a2a800d774e99b02d552ffc71acb1bfdd7a54e5f72aff",
+      "tokens": "4f9083891166c5918c034fcc8e831c7f9cfd6075889cf928bf3e6da0058b6851",
       "gate": [
         "&&:ffdd3933061e9ad8d149cf8928dbf7faebe3cd2ecf03c6a314c072b396bdad0f"
       ],
@@ -31285,7 +31284,7 @@
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "c3cb1445c4bd0b2a373baf6ce9df2a1cb6833a0b6774037430fe709746ed8dc4",
+      "fingerprint": "d9a685647594c5ecc8fb50e3f09e6bfe571c6767050dca1207ae508470dda903",
       "count": 1,
       "classification": "visible output",
       "owner": "POD-5672",
@@ -31298,7 +31297,7 @@
       "file": "apps/web/src/lib/SessionContextMenu.tsx",
       "holder": "SessionContextMenu",
       "rule": "reader-summary",
-      "tokens": "51661f907200d53d74476bb7c24db964750bcf8a8e84556d5ae95c2b8fa6958d",
+      "tokens": "ff5def963681ad8895fa32b4467dce78f7d25d8a8c1571d1ade27705fb0a7c6a",
       "gate": [
         "&&:6cf00e3731ac519c591077926c00dc20188babbd6b1255e6e4b6ab4a2715142e",
         "then:fc7331f3006d8201dbae9e71e699ab7493455721037511c4b4b87253bb0f7445"
@@ -31307,7 +31306,7 @@
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "abc4911c954aef37a534c0b0c0e88c5cadab9735ba0986dcda0f6ae8ea0ca091",
+      "fingerprint": "28d390520432ce11cd0120c3c6c115d25f47cf1611c5b956eabf18cf1122aed1",
       "count": 1,
       "classification": "visible output",
       "owner": "POD-5672",
@@ -31868,13 +31867,13 @@
       "file": "packages/client-graph/src/header-entities.ts",
       "holder": "headerEntities",
       "rule": "reader-summary",
-      "tokens": "15eadde998a7e60e9033eaab4e630c7b8e2ca92cbfeabff32154be23dfcc64ea",
+      "tokens": "c8e81a5eb1fec60bf829ff41bb9afa6665d65e9697327bb8593d4fa68fe1e80c",
       "gate": [],
       "origin": [
         "476a4c6ba0b104e23dcfaa9ca70c159377836a1c7d4e54db7c120e98f72f6d89",
         "cadc566af21b67f23d0f5de0834255cdda8495bf99c77bd863dfe1f5f7ed76d3"
       ],
-      "fingerprint": "e33f13aa9ff7141575882aa338a3b435cb907531f1697958969c023abb06c49c",
+      "fingerprint": "14ad68c12abb7614377e50228e25ccafca98e07bff636d1ce8401420c4658f55",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6644",
@@ -31887,13 +31886,13 @@
       "file": "packages/client-graph/src/header-entities.ts",
       "holder": "headerEntities/view:callback/view",
       "rule": "reader-summary",
-      "tokens": "2ffd1cb535c95eb4da686157de273f5c6f677cb3179b606594aee0ddbb8a9594",
+      "tokens": "ef15b1b3af235c516a1974095ad33055422b32e6ab63ab7a30351d33325522d9",
       "gate": [],
       "origin": [
         "476a4c6ba0b104e23dcfaa9ca70c159377836a1c7d4e54db7c120e98f72f6d89",
         "cadc566af21b67f23d0f5de0834255cdda8495bf99c77bd863dfe1f5f7ed76d3"
       ],
-      "fingerprint": "602c4b83ffaf99d4533b21286d6e8381ad17ae7a77e1793f158c03d9ea5f8c81",
+      "fingerprint": "c7d9862756c7d0ec77eb392d1a6e03da9b8cb08dc5817b03248071d09acb2cca",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6644",
@@ -33676,13 +33675,13 @@
       "file": "packages/client-graph/src/mission-view.ts",
       "holder": "readMissionHandoffTargets/inputs",
       "rule": "reader-summary",
-      "tokens": "68a0145da84883c2eb5bf06b81ed680d2abaa1e1decd48987b249b512c375420",
+      "tokens": "4e17c83855b43de990e397d9d521ecd4bf5dd59c485b8f56d4b2465944694111",
       "gate": [],
       "origin": [
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "6d21fe17ae88a68557c45abf4fd7702e07db8893298e305ef034faccf617e3e1",
+      "fingerprint": "937d6ce4f47c2f5b5f39d5cf451a1bdac4cde01a6b9be42f9f58ce4dee80a4f6",
       "count": 1,
       "classification": "visible output",
       "owner": "POD-5672",
@@ -36246,12 +36245,12 @@
       "file": "apps/mobile/src/screens/IssueScreen.tsx",
       "holder": "IssueContent/IssueContent/sandbox",
       "rule": "reader-summary",
-      "tokens": "de00acb247776f1e4f3aa3f3a68176d5eee2cd06f18aa16a6473db39ce2c4e81",
+      "tokens": "1f552026576ab92da41f8137e23ce5888c48a9c373e854b5699ed79bf2a63a0b",
       "gate": [],
       "origin": [
-        "3dc1aeaf7be1e231ecd04c0d045226f0cbd5dc296378686acd6291f894fdd5e7"
+        "c6302bf6d779bdeaf6a8b0bd2437c8e9e678b1e5854c5e1eacf2c4b8ef781277"
       ],
-      "fingerprint": "ddb7861073fd2d40a952bd095f17b7dfae23f231d98d860f51dba3c5596328a3",
+      "fingerprint": "32b6132fb620d6c2e28ebeca2d949debf85078e4311dba94d7337c50c22889e1",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-9375",
@@ -42227,6 +42226,29 @@
       "guard": "Exact fingerprint and multiplicity only. This entry records repair debt and does not establish bounded work."
     },
     {
+      "file": "packages/client-graph/src/mission-view.ts",
+      "holder": "readMissionActionInputs",
+      "rule": "reader-summary",
+      "tokens": "361810b2d0665d9adb9b312b3c347d60db2430fa62f1f10b537465a64d96d397",
+      "gate": [
+        "exit:then:6122018d3ce5746119920dd7a42e6614663d31464d163a9f8d1a6f02907ca13c",
+        "exit:then:af3f31ac09a111fcacab6ad6ce9fe2461daabbc6fb51e85e09983be873c5cd97",
+        "then:9d3e395c888737f6b2968e1e1180d1d5916c758c6cbf43e5a2265c749944eecf"
+      ],
+      "origin": [
+        "476a4c6ba0b104e23dcfaa9ca70c159377836a1c7d4e54db7c120e98f72f6d89",
+        "cadc566af21b67f23d0f5de0834255cdda8495bf99c77bd863dfe1f5f7ed76d3"
+      ],
+      "fingerprint": "584617225a9ca439befc16a4f0d8743c0e659cc7331a0af42da101b9860ab4b9",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9482",
+      "trigger": "opening the Handoff targets of one session",
+      "bound": "the repositories whose origin is a folder and whose name is this repository's; none for an ordinary workspace",
+      "reason": "A machine whose copy of the repository has a folder as its origin cannot be recognised, and the target menu says so instead of offering a move that fails.",
+      "guard": "header-repositories keeps the index by name; menu-input-growth.test.tsx holds the opened target menu to the same rows at 1x and 4x hidden data"
+    },
+    {
       "file": "packages/client-graph/src/models.ts",
       "holder": "IssueModel/live",
       "rule": "loop:for-of",
@@ -42358,7 +42380,6 @@
         "55b5dd66415715360f9a6a47e15be4f5c82c7034671e0b278bddc9218bc76d2e",
         "7840886624fd3fba2e786addf2b5d7481acdb92d4c69c0f242f658aa1db05bcd",
         "8557f2c4b4d1c875acbe274779dedeaf3ee0d7180b6fbaaf01e6b3e29870eccc",
-        "88424a6c15b2cffbf5677493dc0693fae25dfc874ff3365e19f071c067caa6a6",
         "b62af815f9048d102aca17f2695d460f40e618bcc845d7a0d3bc1c8b90140c10",
         "c7634f4e2a2d53c9ee8db624476e40122a7f36c6dae3c5b2465fbd5ea72bf9cf",
         "e8c7dcfe52ef9a4c5674f32866c520e324fdc426d7227fff45ae421d68af1ae5",
@@ -42366,7 +42387,7 @@
         "edccbaf426dca942750619e6960d69f0c560ebdaf7c2beb6a07ceb8fdc008aaf",
         "f8c8d86fdf26463788a905be72d123922fb117daf0f8c5ac7a8bad135baf8eb9"
       ],
-      "fingerprint": "063d3f797445bf2d62d5d9dda4d2af9a2c549731f6d42673d7752b4deee9496e",
+      "fingerprint": "b087201282ea63109a093536648f4483c87d4745d35c5fa292bc0820b33ab3a0",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-8824",
@@ -43585,12 +43606,12 @@
       "file": "apps/mobile/src/screens/MissionScreen.tsx",
       "holder": "MissionScreen/MissionScreen",
       "rule": "reader-summary",
-      "tokens": "d092771ea0bfd35d2770deadf4fb3f94db015323c7ea3f7970971dc2fd7b55b7",
+      "tokens": "ae84ab79cddc2863742fa2fcd730068bf91e5b1d0e83a846d73106e3fb3b5c68",
       "gate": [],
       "origin": [
-        "3dc1aeaf7be1e231ecd04c0d045226f0cbd5dc296378686acd6291f894fdd5e7"
+        "c6302bf6d779bdeaf6a8b0bd2437c8e9e678b1e5854c5e1eacf2c4b8ef781277"
       ],
-      "fingerprint": "3ea75cfa84f721fd132cce4a6612bd7da777078d11430e2cb6c7da16802ac0d1",
+      "fingerprint": "9c5eb7f78cdd78815b4c282cb0ae0cb14db77b0fba1b0aa369a873c728afe5b0",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-9375",
