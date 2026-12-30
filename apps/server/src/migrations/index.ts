@@ -19,6 +19,7 @@ import { bootStage } from '../boot-timing'
  * open it — that transition is complete for the founders' databases.)
  */
 
+import { dirname } from 'node:path'
 import { createLogger } from '@podium/logger'
 import { type IdPrefix, mintBrandedId } from '@podium/model'
 import { parseOperation } from '@podium/protocol'
@@ -352,7 +353,22 @@ export function runDrizzleMigrations(
     )
   } catch (error) {
     // Drizzle rolls back the entire batch. Do not name attempted SQL as applied.
-    record?.([])
+    try {
+      record?.([])
+    } catch (receiptError) {
+      // A full disk can reject the receipt too. The pending intent is
+      // resolved from the ledger on restart. Preserve the migration error.
+      log.warn('could not record the migration rollback', { err: receiptError })
+    }
+    const cause = error instanceof Error ? error.cause : undefined
+    const code = (cause as NodeJS.ErrnoException | undefined)?.code
+    if (filePath && (code === 'SQLITE_FULL' || code === 'ENOSPC')) {
+      throw new Error(
+        `Podium could not upgrade its database because the disk is full. ` +
+          `Your old data is unchanged. Free space in ${dirname(filePath)} and start Podium again.`,
+        { cause: error },
+      )
+    }
     throw error
   }
   record?.(pending.map((m) => m.name))
@@ -498,6 +514,13 @@ function reportingRebuilds<TClient extends object>(
       if (typeof value !== 'function') return value
       if (property !== 'query') return value.bind(target)
       return (sql: string, ...rest: unknown[]) => {
+        // SQLite can roll the transaction back itself on SQLITE_FULL. Drizzle
+        // still calls session.run('ROLLBACK') in its catch. Only skip that
+        // redundant run when SQLite confirms the transaction already ended,
+        // so its "no transaction is active" cannot hide the original error.
+        if (sql === 'ROLLBACK' && Reflect.get(target, 'inTransaction', target) === false) {
+          return { run: () => undefined }
+        }
         if (INDEX_STATEMENT.test(sql)) {
           indexes += 1
           reportLifecycleProgress(`migration index ${++indexSteps}`)

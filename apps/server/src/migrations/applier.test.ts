@@ -251,6 +251,34 @@ describe('runDrizzleMigrations', () => {
     }
   })
 
+  it('names the full disk after SQLite rolls back the migration itself', () => {
+    const dbPath = tmpDbFile('full.db')
+    const db = openDatabase(dbPath)
+    try {
+      db.exec('PRAGMA journal_mode = WAL')
+      runDrizzleMigrations(db, [A])
+      db.exec("INSERT INTO a VALUES ('kept')")
+      // The page limit raises real SQLITE_FULL without filling the host disk.
+      db.exec('PRAGMA max_page_count = 16')
+      const full = { ...C, sql: 'INSERT INTO a VALUES (zeroblob(1048576))' }
+      const attempt = () => runDrizzleMigrations(db, [A, B, full], { dbPath })
+      let failure: unknown
+      try {
+        attempt()
+      } catch (error) {
+        failure = error
+      }
+      expect(String(failure)).toMatch(/disk.*full/i)
+      expect(String(failure)).toContain(dirname(dbPath))
+      expect(String(failure)).toMatch(/data is unchanged/i)
+      expect(appliedDrizzleNames(db)).toEqual(new Set([A.name]))
+      expect(hasTable(db, 'b')).toBe(false)
+      expect(db.prepare('SELECT id FROM a').get()).toEqual({ id: 'kept' })
+    } finally {
+      db.close()
+    }
+  })
+
   it('backup (#43): an empty file gets no backup; an advancing one does', () => {
     const file = tmpDbFile('applier.db')
     const dir = dirname(file)
