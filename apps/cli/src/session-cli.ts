@@ -274,6 +274,8 @@ function helpText(): string {
     '      Pick a machine from `podium machine list` or use --to cloud to start a',
     '      sandbox with your login. You need access to both machines and an agent',
     '      that supports handoff.',
+    '      Without a worktree, it goes on in the project folder there; its own work gets a',
+    '      worktree and a branch. Files other people may have changed stay, and are named.',
     '  stop [<session-id>] [--force] [--outside-scope]',
     '      Cleanly end a session: stop its process, FREE the worktree, KEEP the branch',
     '      + transcript (reversible — resume recreates the worktree from the branch).',

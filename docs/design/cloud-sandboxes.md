@@ -426,6 +426,31 @@ server does not have. A save that fails keeps the sandbox up.
 - Code: `apps/daemon/src/sandbox-work/`, and `saves.ts`, `end.ts` and `return.ts` in
   `apps/server/src/modules/cloud/`.
 
+### 3.10a Moving a chat that has no worktree
+
+A draft sits in the project folder itself. It moves like any other session, both ways (POD-9482).
+The project folder keeps its branch, commit and files on **both** machines; a move never resets one.
+
+| In the source's project folder | On the target |
+| --- | --- |
+| nothing uncommitted, no commit that neither the origin nor the target has | the agent goes on in the project folder there; its task has no worktree |
+| work | a new worktree on a branch of its own, both recorded on the task as after a start. A name somebody else uses gets `-2` |
+
+- **Whose files.** In a sandbox that only this agent uses, everything goes along: files, other local
+  branches with unpushed commits, and each stash as a branch. Any other project folder may hold
+  somebody else's changes. From there go the commits, and of the uncommitted files only those that
+  the agent's own edit tools wrote, read from its conversation. The rest stays, and the result names
+  it (`notice` of the `session.handoff` record; both apps show it until it is dismissed). A file the
+  agent wrote only through a shell command counts as the rest.
+- **What cannot move says so in the menu:** a harness that cannot travel, an agent without a
+  conversation, a folder in no known repository, a repository whose origin is a folder.
+- **Refused before anything is written:** a target whose copy of the repository has a folder as its
+  origin. Nothing says that it is the same repository, and a second clone would not be the folder
+  the person works in.
+- **A full disk** (`disk-full`) ends the move with that sentence. The target checks for 64 MB before
+  the agent is stopped; when space ends later, the agent goes on at the source.
+- Code: `apps/daemon/src/base-checkout-move.ts`, `apps/server/src/modules/sessions/handoff/`.
+
 ### 3.11 Project setup
 
 A project can carry `.podium/setup` (run once after the clone, 20 min limit) and `.podium/resume`
