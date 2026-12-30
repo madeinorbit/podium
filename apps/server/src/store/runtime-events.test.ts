@@ -3466,6 +3466,44 @@ describe('the conversation item store behind the gate (POD-9053)', () => {
     }
   })
 
+  it('closes the card of a request Claude took back between two turns (POD-9465)', async () => {
+    const f = await opened()
+    try {
+      const { interactions } = f.registry.services
+      const interaction = {
+        id: 'claude-ask-r1',
+        sessionId: f.sessionId,
+        kind: 'permission' as const,
+        payload: { v: 1 as const, toolName: 'Bash', canAlwaysAllow: false },
+        askedAt: AT,
+        source: 'protocol' as const,
+        answerable: 'structured' as const,
+      }
+      const event = (seq: number, ev: InteractionEvent): RuntimeEvent => ({
+        t: 'interaction',
+        ev,
+        at: AT,
+        provenance: 'live',
+        cursor: { segmentId: 'runtime-segment', components: { seq } },
+        observerGeneration: 1,
+        turnEpoch: 2,
+      })
+      await f.send('over', turnEvent({ at: AT, seq: 3, turnEpoch: 2, ev: 'completed' }))
+      await interactions.ask({ interaction })
+      expect(await interactions.listOpen(f.sessionId)).toHaveLength(1)
+      await f.send('expired', event(4, { ev: 'expired', id: interaction.id, at: AT }))
+      expect(f.ack('expired')).toMatchObject([{ outcome: 'committed' }])
+      await vi.waitFor(async () => expect(await interactions.listOpen(f.sessionId)).toEqual([]))
+      // It opens none there: the driver's own frame does.
+      await f.send('asked', event(5, { ev: 'asked', interaction }))
+      expect(f.ack('asked')).toMatchObject([
+        { outcome: 'rejected', rejectionReason: 'terminal-epoch-closed' },
+      ])
+    } finally {
+      await f.close()
+    }
+  })
+
   it('stores an older observer generation’s item apart, insert-only, and acknowledges it (acceptance 3)', async () => {
     const f = await opened()
     try {
