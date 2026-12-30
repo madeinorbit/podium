@@ -380,7 +380,9 @@ describe('markRead mutations (#124)', () => {
     })
     await registry.gateway.routeDaemonFrame(machineId, { type: 'agentExit', sessionId, code: 0 })
     await vi.waitFor(async () =>
-      expect((await registry.sessionStore.sessions.getSession(sessionId))?.finalTurnFinishedAt).toBe(at),
+      expect(
+        (await registry.sessionStore.sessions.getSession(sessionId))?.finalTurnFinishedAt,
+      ).toBe(at),
     )
     await registry.sessionFollower.catchUp(sessionId)
     return sessionId

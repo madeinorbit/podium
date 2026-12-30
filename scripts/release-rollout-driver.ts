@@ -467,7 +467,8 @@ async function main(): Promise<void> {
     await podium(hub, [], hubEnv)
     await until('the old server runs', async () => (await appVersion(hub)) === oldVersion)
     const origin = `http://127.0.0.1:${hub.ports[0]}`
-    let cookie = seededCookie ?? (await loginTestClient({ origin, password: PASSWORD })).cookieHeader
+    let cookie =
+      seededCookie ?? (await loginTestClient({ origin, password: PASSWORD })).cookieHeader
     const api: Api = createTRPCClient({
       links: [
         httpBatchLink({
@@ -543,7 +544,9 @@ async function main(): Promise<void> {
         // The identity upgrade imports the owner's password, not the v0.3.1 session.
         // Use the new release's login helper to check the migrated credentials.
         if (legacyLogin && (await appVersion(hub)) === proposal.version) {
-          const current = await import(join(candidateRoot, 'apps/server/src/test-support/client-auth.ts'))
+          const current = await import(
+            join(candidateRoot, 'apps/server/src/test-support/client-auth.ts')
+          )
           cookie = (await current.loginTestClient({ origin, password: PASSWORD })).cookieHeader
           legacyLogin = false
           say('signed in on the upgraded server')

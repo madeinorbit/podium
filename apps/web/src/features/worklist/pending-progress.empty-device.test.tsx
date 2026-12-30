@@ -15,8 +15,9 @@ import {
 import { realStartSteps } from '../../../../../packages/client-graph/src/test-support/empty-device.test.fixture'
 import { PoolWorkSections } from './pool-sidebar'
 
-vi.mock('@/app/store-worklist-pool', async () =>
-  (await import('@/test-support/empty-device')).emptyDevicePoolHooks,
+vi.mock(
+  '@/app/store-worklist-pool',
+  async () => (await import('@/test-support/empty-device')).emptyDevicePoolHooks,
 )
 vi.mock('@podium/client-core/react', async (original) =>
   (await import('@/test-support/empty-device')).emptyDeviceCoreHooks(await original()),
