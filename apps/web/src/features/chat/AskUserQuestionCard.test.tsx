@@ -601,6 +601,37 @@ describe('a menu the driver has not reported yet (POD-9065)', () => {
     expect(container.querySelector('[data-testid="ask-open-terminal"]')).not.toBeNull()
   })
 
+  it('says that an answer was not delivered when its question opens again', async () => {
+    const show = (id: string | undefined) =>
+      act(() =>
+        root.render(
+          <OpenTerminalContext.Provider value={() => {}}>
+            <AskUserQuestionCard
+              block={ask(PICK)}
+              cls=""
+              index={0}
+              livePending
+              interactionId={id}
+              awaitingMenu={id === undefined}
+              onAnswer={async () => {}}
+            />
+          </OpenTerminalContext.Provider>,
+        ),
+      )
+    show('ask:1')
+    await act(async () => options()[0]?.click())
+    // On its way the question has no id to answer by.
+    show(undefined)
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+    show('ask:1')
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('not delivered')
+    expect(container.querySelector('[data-testid="ask-open-terminal"]')).not.toBeNull()
+    expect(options().some((button) => button.disabled)).toBe(false)
+    // Another question starts fresh.
+    show('ask:2')
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+  })
+
   it('never holds a Codex interview, which is answered by a chat reply', async () => {
     const block = ask(PICK)
     block.item.toolName = 'request_user_input_async'

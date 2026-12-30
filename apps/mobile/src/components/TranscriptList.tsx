@@ -1438,7 +1438,7 @@ const TranscriptFeedRow = memo(
       case 'question':
         content = (
           <AskQuestionCard
-            key={liveQuestion ? answerInteractionId : row.item.id}
+            key={row.item.id}
             interactionId={liveQuestion ? answerInteractionId : undefined}
             awaitingMenu={liveQuestion && answerInteractionId === undefined}
             item={row.item}

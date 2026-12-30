@@ -601,7 +601,7 @@ const ChatBlockRow = observer(function ChatBlockRow({
   if (isInterviewQuestion(item))
     return (
       <AskUserQuestionCard
-        key={askLivePending ? `${item.id}:${answerInteractionId ?? ''}` : item.id}
+        key={item.id}
         interactionId={askLivePending ? answerInteractionId : undefined}
         awaitingMenu={askLivePending && answerInteractionId === undefined}
         block={block}

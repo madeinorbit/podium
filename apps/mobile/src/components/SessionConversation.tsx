@@ -1020,7 +1020,7 @@ const SessionConversationBody = observer(function SessionConversationBody({
               style={styles.askLayer}
             >
               <AskQuestionCard
-                key={currentQuestion?.id}
+                key={pendingQuestion.id}
                 interactionId={currentQuestion?.id}
                 awaitingMenu={currentQuestion === undefined}
                 item={pendingQuestion}

@@ -452,6 +452,19 @@ describe('the end writes the row (1, 6, 8, A)', () => {
     await nothingParked()
   })
 
+  it('an answer to a reopened question is sent as a command of its own', async () => {
+    const end = await lostMenu('ixn-twice')
+    await end()
+    expect(await answer('ixn-twice', PICK)).toMatchObject({ ok: true })
+    await flush()
+    expect(handed().map((m) => m.id)).toEqual([
+      answerCommandId('ixn-twice'),
+      answerCommandId('ixn-twice', 2),
+    ])
+    await result(answerCommandId('ixn-twice', 2), { state: 'succeeded' })
+    expect(await row('ixn-twice')).toMatchObject({ status: 'answered', deliveredVia: 'menu' })
+  })
+
   it('failed `unknown-interaction` of a menu the session is past: it stays gone', async () => {
     const end = await lostMenu('ixn-past')
     await h.store.interactions.overtake('ixn-past', new Date().toISOString())

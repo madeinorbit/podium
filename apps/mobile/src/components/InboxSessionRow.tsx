@@ -88,7 +88,7 @@ const NeedsYouCard = issueObserver(function NeedsYouCard({
             }
           >
             <AskQuestionCard
-              key={question?.id}
+              key={pending.id}
               item={pending}
               live
               interactionId={question?.id}
