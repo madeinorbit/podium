@@ -5,7 +5,7 @@
  * The chat's murmur (`ConcertmasterMurmur`) also reads the call in flight from
  * the transcript and the labeller's label. A row must not: a column of rows
  * would load a transcript and hold a label topic each. So the row asks only
- * what the session record already says (its status, the agent's phase, an
+ * what the session view already says (its status, the agent's state, an
  * offer, helpers still running) and speaks in the same fixed phrases; while
  * the agent computes it says "Working on it" rather than the precise call.
  */
@@ -13,8 +13,7 @@ import type { SessionView } from '../session-values'
 import { type Murmur, murmurOf, murmurStateOf } from './concertmaster-murmur'
 import { chatActivity } from './session-status'
 
-/** The session facts the row's murmur reads: stored fields only, never `busy`
- *  (a live reading) and never the transcript. */
+/** The session facts the row's murmur reads, without terminal or transcript demand. */
 export type ConcertmasterRowSession = Pick<
   SessionView,
   | 'status'
@@ -24,6 +23,8 @@ export type ConcertmasterRowSession = Pick<
   | 'lifecycleFailure'
   | 'spawnFailure'
   | 'agentState'
+  | 'agentStateLive'
+  | 'machineOnline'
   | 'offer'
 >
 
@@ -32,6 +33,7 @@ export function concertmasterRowMurmur(session: ConcertmasterRowSession): Murmur
   const state = murmurStateOf({
     activity: chatActivity(session, false),
     status: session.status,
+    awaitingHelpers: (session.agentState?.waitingOn?.agents ?? 0) > 0,
   })
   return murmurOf(state)
 }

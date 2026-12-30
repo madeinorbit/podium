@@ -564,13 +564,6 @@ describe('pool navigation uses the existing gesture semantics', () => {
         })
       }
     })
-    await act(async () => {
-      reportAgents(pool!, undefined, fixture.replica, [
-        'synthetic-session-7',
-        'synthetic-session-8',
-        'synthetic-guest-1',
-      ])
-    })
     const store = referenceState(runtime)
     const models = allIssueViewModels(
       runtime.replica,
@@ -581,11 +574,16 @@ describe('pool navigation uses the existing gesture semantics', () => {
     const root = missionRootFor(models, clicked.id)!
     // The array oracle still uses the fixture's input time. A live session's
     // stored record alone can only tell us when it was created.
+    const running: string[] = []
     const sessions = store.sessions.map((session) => {
+      if (session.status === 'live') running.push(session.sessionId)
       const row = fixture.records.get(`session:${session.sessionId}`)?.value as { activityAt?: string }
       return session.status === 'live' && row?.activityAt
         ? { ...session, activityAt: row.activityAt }
         : session
+    })
+    await act(async () => {
+      reportAgents(pool!, undefined, fixture.replica, running)
     })
     const mission = missionIssueIds(models, root.id, sessions)
     const members = [

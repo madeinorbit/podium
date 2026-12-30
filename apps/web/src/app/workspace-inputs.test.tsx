@@ -103,14 +103,15 @@ it.each([
       (row) => row.sessionId,
     ),
   ).toEqual(['b', 'a', 'foreign-warm'])
-  // A full tab first checks presence. Joining activity reads the resident
-  // model once ('mark'), with no further loads and no companion reads.
+  // Full tabs check presence. SessionModel also marks the resident row for
+  // its activity fields. Pin every read, including the marks, and no loads.
   expect(read.mock.calls).toEqual([
     ['session', 'b', 'mark'],
     ['session', 'b'],
     ['session', 'b', 'mark'],
     ['session', 'a', 'mark'],
     ['session', 'a'],
+    ['session', 'a', 'mark'],
     ['session', 'a', 'mark'],
     ['session', 'file-tab', 'mark'],
     ['session', 'foreign-warm'],
