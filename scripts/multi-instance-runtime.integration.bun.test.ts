@@ -2013,17 +2013,9 @@ exec "$CANARY_REAL_CLI" "$@"
             `${label} fenced recovery surface`,
             120_000,
           )
-          // Restart the real target while its daemon still owes the sealed source recovery.
+          // Check the fence while the target is down. Its reconnect now
+          // reconciles the promotion proof automatically (POD-9224).
           await run(target, ['stop'])
-          await run(target, [])
-          await waitForTransfer(
-            async () => (await version(target)) !== undefined,
-            `${label} restarted target`,
-          )
-          await waitForTransfer(
-            () => daemonReady(target, sourceUrl),
-            `${label} target recovery daemon reconnected to sealed source`,
-          )
           await expect(
             sourceApi.issues.create.mutate({
               repoPath: TEST_ROOT,
@@ -2031,11 +2023,11 @@ exec "$CANARY_REAL_CLI" "$@"
               startNow: false,
             }),
           ).rejects.toThrow()
-          const recovered = await sourceApi.operations.settleAsk.mutate({
-            id: started.operationId,
-            actionId: 'server-move-recovery',
-          })
-          expect(recovered.handled).toBe(true)
+          await run(target, [])
+          await waitForTransfer(
+            async () => (await version(target)) !== undefined,
+            `${label} restarted target`,
+          )
         }
         await waitForTransfer(
           () => {
