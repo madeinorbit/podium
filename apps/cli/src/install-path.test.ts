@@ -143,6 +143,7 @@ describe('a real login shell finds the command afterwards [R5]', () => {
   let home: string
   beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), 'podium-path-login-'))
+    vi.stubEnv('XDG_CONFIG_HOME', join(home, '.config'))
   })
   afterEach(() => {
     vi.unstubAllEnvs()
