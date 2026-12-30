@@ -867,6 +867,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
   const cloudMachines = new CloudMachineService({
     store,
     cloudConfigured: parts.cloud?.configured === true,
+    offers: parts.cloud?.capabilities,
     hosted: parts.capabilities.mode === 'hosted',
     workspaceLimits: parts.workspaceLimits,
     now,

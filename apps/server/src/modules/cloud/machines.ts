@@ -35,9 +35,11 @@ import {
   type MachineId,
   SANDBOX_IMAGE_HARNESSES,
   type SandboxChoiceOffer,
+  type SandboxProvider,
   type SessionId,
   type UserId,
 } from '@podium/model'
+import type { CloudRuntimeProvider } from '../../cloud-runtime'
 import type { WorkspaceLimitsOf } from '../../plan-limits'
 import type { WorkspaceLimits } from '../../plugins'
 import type { SessionStore } from '../../store'
@@ -53,6 +55,7 @@ import {
 } from './jobs-refs'
 import { savingBeforeDelete, stopping, wakeRefusal, wantAwake } from './power'
 import { restartSandboxStarts, type StartsWriter, withdrawStart } from './sandbox-starts'
+import { providerSummary } from './settings'
 
 /** One answer for a machine that is not a cloud machine of this workspace, whatever the cause. */
 export const CLOUD_MACHINE_UNKNOWN = 'unknown cloud machine'
@@ -77,6 +80,7 @@ export class CloudMachineRefusal extends Error {
 /** What `cloud.capabilities` answers. */
 export interface CloudMachineCapabilities {
   readonly enabled: boolean
+  readonly providers?: readonly SandboxProvider[]
   readonly sizes: readonly CloudMachineSize[]
   /** The agents of the sandbox image: what the cloud can run before any sandbox reported. */
   readonly harnesses: readonly string[]
@@ -98,6 +102,7 @@ export interface CloudMachineServiceDeps {
   readonly store: SessionStore
   /** Whether this server has a control plane (`CloudRuntimeProvider.configured`). */
   readonly cloudConfigured: boolean
+  readonly offers?: CloudRuntimeProvider['capabilities'] | undefined
   /** A hosted server: a workspace whose plan names no cloud machines has none (design 5.10). */
   readonly hosted: boolean
   /** The workspace's plan; absent, or no plan to read: this server's own default (every size). */
@@ -133,10 +138,14 @@ export class CloudMachineService {
   /**
    * Whether this workspace may have cloud machines: a control plane is configured AND the plan
    * names cloud machines (design 5.10). A server no plan limits (self-hosted with a control plane
-   * of its own) has them in every size. No call to the control plane.
+   * of its own) has them in every size. Only the picker reads the capacity sample.
+   * If that fails automatic placement remains usable.
    */
   async capabilities(): Promise<CloudMachineCapabilities> {
-    return (await this.plan()).capabilities
+    const { capabilities } = await this.plan()
+    if (!capabilities.enabled || !this.deps.offers) return capabilities
+    const sample = await this.deps.offers().catch(() => undefined)
+    return sample ? { ...capabilities, providers: sample.providers.map(providerSummary) } : capabilities
   }
 
   /** The plan's answers; call it before the command's transaction opens. */

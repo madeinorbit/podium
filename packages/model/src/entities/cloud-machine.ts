@@ -52,6 +52,30 @@ export type SandboxChoiceOffer = (typeof SANDBOX_CHOICES)[number] | 'named'
  */
 export const CLOUD_PLACE = 'cloud'
 
+export interface SandboxProvider {
+  id: string
+  name: string
+  sizes: readonly CloudMachineSize[]
+  state: 'connected' | 'at-capacity' | 'not-configured' | 'unavailable'
+  reason?: string
+}
+
+/** Intersect the workspace preference with configured providers. New ones follow in operator order. */
+export function orderedProviders<T extends { id: string }>(
+  configured: readonly T[],
+  preference?: readonly string[],
+): readonly T[] {
+  if (!preference?.length) return configured
+  const remaining = new Map(configured.map((provider) => [provider.id, provider]))
+  const ordered: T[] = []
+  for (const id of preference) {
+    const provider = remaining.get(id)
+    if (provider) ordered.push(provider)
+    remaining.delete(id)
+  }
+  return ordered.concat([...remaining.values()])
+}
+
 /** What may be said with {@link CLOUD_PLACE}. Absent fields take the defaults. */
 export const CloudPlace = z.object({
   sandbox: SandboxChoice.optional(),

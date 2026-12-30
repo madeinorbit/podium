@@ -40,9 +40,9 @@ it('reads ordered provider states and plan limits only for a current human admin
     admin: {
       limits,
       providers: [
-        { id: 'b', name: 'Second', state: 'not-configured' },
-        { id: 'a', name: 'First', state: 'connected' },
-        { id: 'c', name: 'Third', state: 'at-capacity' },
+        { id: 'b', name: 'Second', sizes: [], state: 'not-configured' },
+        { id: 'a', name: 'First', sizes: ['medium'], state: 'connected' },
+        { id: 'c', name: 'Third', sizes: ['medium'], state: 'at-capacity' },
       ],
     },
   })

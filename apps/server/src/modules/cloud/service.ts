@@ -6,8 +6,7 @@
  * background job on `sync.submit` (`machines.ts`, `sync-write.ts`), and the jobs call the control
  * plane (`jobs.ts`). No request waits on the cloud for a machine.
  *
- * `capabilities` answers per workspace, with no call to the control plane: whether a control plane
- * is configured AND the plan names cloud machines (design 5.10), with the plan's sizes.
+ * `capabilities` answers with the workspace plan and the control plane’s provider sample.
  */
 
 import type { MachineId } from '@podium/model'

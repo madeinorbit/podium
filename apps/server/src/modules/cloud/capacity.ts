@@ -4,13 +4,14 @@
  * ticket does not count as awake until admission commits, before the HTTP call.
  * Replaying an admitted job keeps its reservation and provider idempotency key.
  */
-import type { CloudCapacityWait, MachineId, UserId } from '@podium/model'
+import { type CloudCapacityWait, type MachineId, orderedProviders, type UserId } from '@podium/model'
 import type { CloudRuntimeProvider } from '../../cloud-runtime'
 import type { WorkspaceLimits } from '../../plugins'
 import type { SessionStore } from '../../store'
 import type { CloudMachineRow } from '../../store/cloud-machines'
 import { deleteByItself } from './end-refs'
 import { CLOUD_MACHINE_JOBS, CloudMachineJobPayload, scheduleCloudMachineJob } from './jobs-refs'
+import { providerFull } from './settings'
 
 type Start = CloudCapacityWait['kind']
 type Limits = WorkspaceLimits['cloudMachines']
@@ -66,7 +67,7 @@ export async function waitForProvider(
   const provider = kind === 'wake' ? row.provider : (row.requestedProvider ?? row.provider)
   // The control plane also reports an inaccessible host or a missing image
   // as no-capacity. Only an actual shortage can justify losing a warm disk.
-  const full = !failure || /full|no (room|capacity)|at capacity|cannot start another/i.test(failure)
+  const full = !failure || providerFull(failure)
   let release = provider && (await store.cloudMachines.releaseSince(provider, row.observedAt))
   if (provider && full && !release) {
     const unused = await store.cloudMachines.oldestUnused(provider)
@@ -103,13 +104,16 @@ export async function waitForProvider(
 
 /** Capabilities are a cached sample for one size. Use them for provider
  * order and to throttle retries, never as authority to delete a disk. */
-export async function offersFor(provider: CloudRuntimeProvider, row: CloudMachineRow) {
+export async function offersFor(store: SessionStore, provider: CloudRuntimeProvider, row: CloudMachineRow) {
   if (row.capacityWait?.kind !== 'create') return
   const requested = row.requestedProvider
   if (requested && row.capacityWait.reason !== 'provider') return
   const capabilities = await provider.capabilities().catch(() => undefined)
   if (!capabilities) return { full: row.capacityWait.reason === 'provider' }
-  const matching = capabilities.providers.filter(
+  const order = !requested && row.purpose === 'sandbox'
+    ? (await store.settings.getSettings()).sandboxProviderOrder
+    : undefined
+  const matching = orderedProviders(capabilities.providers, order).filter(
     (p) => (!requested || p.id === requested) && p.sizes.includes(row.size),
   )
   return {

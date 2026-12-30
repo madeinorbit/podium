@@ -60,6 +60,7 @@ const isPlainObject = (v: unknown): v is Blob =>
 // Keep the wire clear vocabulary explicit: a new optional/nullable setting must
 // be reviewed before null can mean delete for it.
 const OPTIONAL_INSTANCE_CLEAR_PATHS: ReadonlySet<string> = new Set([
+  'sandboxProviderOrder',
   'transcripts.mirror',
   'deployment.authOpenMode',
   'deployment.updateChannel',

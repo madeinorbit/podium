@@ -189,6 +189,9 @@ async function callControlPlane(
       // Admission persisted this generation's choice, including for a
       // replacement. Replays must send the same provider with the same key.
       const asked = row.provider
+      const order = asked === null && row.purpose === 'sandbox'
+        ? (await store.settings.getSettings()).sandboxProviderOrder
+        : undefined
       const created = await provider.createMachine(
         {
           tenantId,
@@ -198,6 +201,7 @@ async function callControlPlane(
           displayName: machine?.name ?? row.machineId,
           purpose: row.purpose,
           ...(asked === null ? {} : { provider: asked }),
+          ...(order?.length ? { providers: order } : {}),
           labels: row.madeForIssueId === null ? {} : await issueLabel(store, row.madeForIssueId),
         },
         `${row.machineId}:create:${row.generation}`,
@@ -551,7 +555,7 @@ export function defineCloudMachineJobs(
               throw error
             }
             if (ctx.signal.aborted) return { again: { delayMs: 0 } }
-            const offers = await offersFor(provider, before)
+            const offers = await offersFor(store, provider, before)
             const admitted = await ctx.checkpoint(async () => {
               const row = await store.cloudMachines.get(id)
               if (!row || !current(row, kind, generation) || row.operationRef) return 'stale'

@@ -23,6 +23,7 @@ import {
   RoleBackend,
   type RoleName,
   Roles,
+  SandboxProviderOrder,
   SandboxPreferences,
   Sidebar,
   StewardPolicy,
@@ -304,6 +305,7 @@ export const PodiumSettings = z.object({
   memory: MemoryPreferences.default({}),
   /** The person's cloud sandboxes (POD-9341, POD-9345). */
   sandboxes: SandboxPreferences.default({}),
+  sandboxProviderOrder: SandboxProviderOrder,
 })
 export type PodiumSettings = z.infer<typeof PodiumSettings>
 

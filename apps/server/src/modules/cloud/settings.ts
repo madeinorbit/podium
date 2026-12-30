@@ -1,8 +1,28 @@
 import { CLOUD_MACHINE_CONTRACTS } from '@podium/commands'
-import type { UserId } from '@podium/model'
-import type { CloudRuntimeProvider } from '../../cloud-runtime'
+import type { SandboxProvider, UserId } from '@podium/model'
+import type { CloudProviderOffer, CloudRuntimeProvider } from '../../cloud-runtime'
 import type { WorkspaceLimitsOf } from '../../plan-limits'
 import type { WorkspaceLimits } from '../../plugins'
+
+export function providerFull(reason: string) {
+  return /full|no (room|capacity)|at capacity|cannot start another/i.test(reason)
+}
+
+/** The control plane can include diagnostics. Only send recognizable, safe explanations. */
+export function providerSummary({ id, name, sizes, available, reason = '' }: CloudProviderOffer): SandboxProvider {
+  const base = { id, name, sizes }
+  if (available) return { ...base, state: 'connected' }
+  if (providerFull(reason)) return { ...base, state: 'at-capacity' }
+  if (/not[ _-]configured|unconfigured/i.test(reason)) return { ...base, state: 'not-configured' }
+  const explanation = /image/i.test(reason)
+    ? 'Sandbox image unavailable'
+    : /not checked/i.test(reason)
+      ? 'Waiting for a status check'
+      : /no .*answers|unreachable/i.test(reason)
+        ? 'Provider is offline'
+        : 'Unavailable'
+  return { ...base, state: 'unavailable', reason: explanation }
+}
 
 export interface CloudSettings {
   /** The server has an issuer. Repository access is checked when git asks. */
@@ -10,9 +30,7 @@ export interface CloudSettings {
   canSetSleepAfter: boolean
   admin?: {
     /** null means the control plane could not answer. */
-    providers:
-      | { id: string; name: string; state: 'connected' | 'not-configured' | 'at-capacity' }[]
-      | null
+    providers: SandboxProvider[] | null
     limits: WorkspaceLimits['cloudMachines'] | null
   }
 }
@@ -20,8 +38,7 @@ export interface CloudSettings {
 /** The read as the server's services offer it. */
 export type CloudSettingsRead = (user: UserId | undefined) => Promise<CloudSettings>
 
-/** Only an admin opening Settings waits for provider capacity. No machine command,
- * picker or ordinary member needs this read. Never forward provider diagnostics. */
+/** Settings also reports plan limits to the current admin. */
 export async function cloudSettings(
   deps: {
     cloud?:
@@ -41,16 +58,7 @@ export async function cloudSettings(
   if (!cloud?.configured) return { ...common, admin: { providers: [], limits } }
   try {
     const status = await cloud.capabilities?.()
-    const providers =
-      status?.providers.map(({ id, name, available, reason }) => ({
-        id,
-        name,
-        state: available
-          ? ('connected' as const)
-          : /not[ _-]configured|unconfigured/i.test(reason ?? '')
-            ? ('not-configured' as const)
-            : ('at-capacity' as const),
-      })) ?? null
+    const providers = status?.providers.map(providerSummary) ?? null
     return { ...common, admin: { providers, limits } }
   } catch {
     return { ...common, admin: { providers: null, limits } }
