@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asSessionId } from '@podium/model'
@@ -9,10 +9,13 @@ import { SessionRegistry } from '../live/relay'
 import { attachHostDaemon } from '../test-support/host-daemon'
 import { reportToServer } from '../test-support/machine-reports'
 import { openTestStore } from '../test-support/open-test-store'
+import { retainedSnapshotPaths } from './backup'
+import bridge from './drizzle/20261210081013_remove-chat-bridge/upgrade-fixture.json'
 import { DRIZZLE_MIGRATIONS } from './drizzle-manifest.generated'
 import { runDrizzleMigrations } from './index'
 
-// The final SQLite migration in the released v0.4.0 tag, not a synthetic old schema.
+// The last SQLite migration in each released tag.
+const EARLIER_RELEASE = '20261102142807_podium-events-kind-subject-id-index'
 const RELEASE = '20261203084539_person-memory'
 const AT = '2026-12-03T12:00:00.000Z'
 const RETIRED = asSessionId('retired-headless')
@@ -36,7 +39,12 @@ function releasedDatabase(path = ':memory:', boundary = RELEASE): SqlDatabase {
   const release = DRIZZLE_MIGRATIONS.findIndex((m) => m.name === boundary)
   if (release < 0) throw new Error('released migration boundary is missing')
   const db = openDatabase(path)
-  runDrizzleMigrations(db, DRIZZLE_MIGRATIONS.slice(0, release + 1))
+  // Eight Dec 1–3 migrations landed out of order after 0.4.0. Its tag contains
+  // only person-memory from December, after the Nov 24 access-moves migration.
+  const shipped = DRIZZLE_MIGRATIONS.slice(0, release + 1).filter(
+    (m) => !m.name.startsWith('202612') || m.name === RELEASE,
+  )
+  runDrizzleMigrations(db, shipped)
   return db
 }
 
@@ -71,8 +79,6 @@ function session(
 
 const rows = (db: SqlDatabase, table: string) =>
   db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()
-
-const EARLIER_RELEASE = '20261102142807_podium-events-kind-subject-id-index'
 
 it.each([EARLIER_RELEASE, RELEASE])('exports Superagent chats before upgrading %s', (release) => {
   const dir = mkdtempSync(join(tmpdir(), 'podium-superagent-'))
@@ -112,6 +118,9 @@ it.each([EARLIER_RELEASE, RELEASE])('exports Superagent chats before upgrading %
       focus_json: '{"context":"private context"}',
     })
     insert(db, 'session_drafts', { ...workspace, session_id: RETIRED, text: 'Unsent', updated_at: AT })
+    db.prepare("INSERT OR REPLACE INTO meta(key,value) VALUES ('settings',?)").run(
+      JSON.stringify({ notifications: { [bridge.secretLeaf]: 'private context' } }),
+    )
     // The optional search index contains prose from successful harness turns.
     db.exec(`CREATE VIRTUAL TABLE transcript_fts USING fts5(
       content, machine_id UNINDEXED, native_id UNINDEXED, item_uuid UNINDEXED, ts UNINDEXED);
@@ -144,12 +153,85 @@ it.each([EARLIER_RELEASE, RELEASE])('exports Superagent chats before upgrading %
     expect(chat).toContain('Unsent')
     expect(chat).toContain('native-chat')
     expect(chat).toContain('Mirrored reply')
+    expect(chat).toMatch(/unknown.*\n+Mirrored reply/i)
     expect(chat).not.toContain('Explain this')
     expect(texts.join('')).not.toContain('private context')
     expect(texts.join('')).toContain('overview.png\nExplain this')
     rmSync(join(archive, files[0]))
     runDrizzleMigrations(db, DRIZZLE_MIGRATIONS, { dbPath })
     expect(readdirSync(archive)).toHaveLength(1)
+  } finally {
+    db.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+it('writes no Superagent archive for an unused installation', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'podium-unused-'))
+  const dbPath = join(dir, 'podium.db')
+  const db = releasedDatabase(dbPath)
+  try {
+    expect(rows(db, 'superagent_threads').length).toBeGreaterThan(0)
+    runDrizzleMigrations(db, DRIZZLE_MIGRATIONS, { dbPath })
+    expect(existsSync(join(dir, 'removed-features'))).toBe(false)
+  } finally {
+    db.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+it('keeps the snapshot and upgrades when the Superagent archive cannot be written', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'podium-blocked-'))
+  const dbPath = join(dir, 'podium.db')
+  const db = releasedDatabase(dbPath)
+  try {
+    insert(db, 'superagent_messages', {
+      workspace_id: 'local',
+      owner_user_id: 'owner',
+      role: 'user',
+      content: 'Recover me',
+      created_at: AT,
+    })
+    writeFileSync(join(dir, 'removed-features'), 'existing file')
+    const applied = runDrizzleMigrations(db, DRIZZLE_MIGRATIONS, { dbPath })
+    expect(applied.some((name) => name.endsWith('_remove-superagent'))).toBe(true)
+    expect(readFileSync(join(dir, 'removed-features'), 'utf8')).toBe('existing file')
+    const backup = openDatabase(retainedSnapshotPaths(dbPath)[0], { readOnly: true })
+    try {
+      expect(backup.prepare('SELECT content FROM superagent_messages').get()).toEqual({ content: 'Recover me' })
+    } finally {
+      backup.close()
+    }
+  } finally {
+    db.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+it('retries an interrupted Superagent export without duplicating long chats', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'podium-retry-'))
+  const dbPath = join(dir, 'podium.db')
+  const archive = join(dir, 'removed-features', 'superagent')
+  const db = releasedDatabase(dbPath)
+  try {
+    // Older global messages can predate their thread record.
+    db.exec(`WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<3000)
+      INSERT INTO superagent_messages(workspace_id,owner_user_id,thread_id,role,content,created_at)
+      SELECT 'local','owner','orphan','user','Line ' || n,'${AT}' FROM seq`)
+    // Fail the database transaction after publication, leaving the removal pending.
+    const fault = { name: '20990101000000_interruption', sql: 'SELECT * FROM missing_test_table' }
+    expect(() => runDrizzleMigrations(db, [...DRIZZLE_MIGRATIONS, fault], { dbPath })).toThrow()
+    const files = readdirSync(archive)
+    expect(files).toHaveLength(1)
+    const path = join(archive, files[0])
+    const first = readFileSync(path, 'utf8')
+    expect(first.match(/Line \d+/g)).toHaveLength(3000)
+    expect(first).toContain('Line 1\n')
+    expect(first).toContain('Line 3000\n')
+    expect(first.indexOf('Line 1\n')).toBeLessThan(first.indexOf('Line 3000\n'))
+    runDrizzleMigrations(db, DRIZZLE_MIGRATIONS, { dbPath })
+    expect(readdirSync(archive)).toEqual(files)
+    expect(readFileSync(path, 'utf8')).toBe(first)
   } finally {
     db.close()
     rmSync(dir, { recursive: true, force: true })
