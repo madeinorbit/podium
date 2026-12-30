@@ -308,7 +308,7 @@ const seatColumns = (t: StoreTables) => {
  */
 function seatFactsWhere(db: StoreDrizzle, t: StoreTables, where: SQL, index?: string) {
   const c = seatColumns(t)
-  const present = joinedPresent(t)
+  const present = joinedPresent(db, t)
   return db
     .select({
       id: c.id,

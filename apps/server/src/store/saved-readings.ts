@@ -29,6 +29,7 @@ import {
   type SQL,
   sql,
 } from 'drizzle-orm'
+import { dialectOf } from './executor/dialect-prepared'
 import type {
   StoreDrizzle,
   StoreTables,
@@ -552,15 +553,24 @@ const presentByIds = preparedFamily((db, t, size: number) =>
  * its index, which takes no drizzle join: `from` goes behind the sessions table, and every column is
  * aliased, because the three tables share names.
  */
-export const joinedPresent = (t: StoreTables) => {
+export const joinedPresent = (db: StoreDrizzle, t: StoreTables) => {
   const agent = agentState(t)
   const at = activity(t)
   const s = t.sessions
+  // With a few ids or resume keys Postgres can sort the sessions and walk every reading
+  // in the workspace. Keep one primary-key probe per selected session. The pair is unique,
+  // so LIMIT 1 keeps the lookup correlated without discarding any matching row.
+  const join = (table: typeof agent | typeof at, columns: AnyColumn[]) => {
+    const key = sql`${sameWorkspace(table, s)} AND ${table.sessionId} = ${s.id}`
+    return dialectOf(db) === 'pg'
+      ? sql` LEFT JOIN LATERAL (SELECT ${sql.join(columns, sql`, `)} FROM ${table} WHERE ${key} LIMIT 1) AS ${table} ON true`
+      : sql` LEFT JOIN ${table} ON ${key}`
+  }
   // Nullable as behind any left join.
   const saved = <C extends AnyColumn>(column: C): SQL.Aliased<GetColumnData<C> | null> =>
     aliased(column, `agent_${column.name}`)
   return {
-    from: sql` LEFT JOIN ${agent} ON ${sameWorkspace(agent, s)} AND ${agent.sessionId} = ${s.id} LEFT JOIN ${at} ON ${sameWorkspace(at, s)} AND ${at.sessionId} = ${s.id}`,
+    from: sql`${join(agent, [...Object.values(agentStateColumns(t)), agent.machineId])}${join(at, [at.activityAt])}`,
     columns: {
       state: saved(agent.state),
       since: saved(agent.since),
