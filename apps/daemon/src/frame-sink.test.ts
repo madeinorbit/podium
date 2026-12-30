@@ -103,7 +103,7 @@ describe('the daemon outbound frame sink', () => {
     expect(upstream).not.toHaveBeenCalled()
     expect(state.rows.get(SESSION)?.phase).toBe('working')
     expect(state.reports).toMatchObject([
-      { sessionId: SESSION, state: { state: 'working' }, runtime: { phase: 'working' } },
+      { sessionId: SESSION, state: { state: 'working' }, observedAt: expect.any(String) },
     ])
   })
 

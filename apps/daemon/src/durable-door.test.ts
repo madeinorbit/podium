@@ -36,6 +36,10 @@ const ALLOWED_DURABLE_VALUES = new Set([
   // Refusal classification (POD-4434): catching the typed lease refusal to
   // refuse loudly constructs no backend — the same rationale as the probes.
   'WriterLeaseRefusedError',
+  // Headless engine refusal classification and the maximum single write size.
+  'HostErr',
+  'HostError',
+  'HOST_WRITE_CHUNK',
   // Systemd scope argv/name helpers (wrap a child, construct no backend).
   'canScopeMaster',
   'scopeUnitName',
