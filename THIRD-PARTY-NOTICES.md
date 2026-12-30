@@ -2034,7 +2034,7 @@ package and are omitted.
 - License: MIT
 - Copyright (c) 2014, 2015, 2016, 2017, 2018 Simon Lydell
 
-### js-yaml@4.3.2
+### js-yaml@4.3.3
 
 - License: MIT
 - Copyright (C) 2011-2015 by Vitaly Puzrin
