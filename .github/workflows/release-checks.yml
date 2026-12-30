@@ -1,7 +1,7 @@
 name: Focused 0.5.0 release checks
 on:
   push:
-    branches: [checks/0.5.0-saved-state]
+    branches: [checks/0.5.0-cross]
 
 permissions:
   contents: read
@@ -16,20 +16,11 @@ jobs:
       fail-fast: false
       matrix:
         lane:
-          - integration-focus
-          - integration-terminal
-          - integration-outage
-          - integration-transfer
-          - client-builds
-          - mobile
-          - typecheck
-          - webkit-iphone-1
-          - webkit-iphone-2
-          - webkit-iphone-3
-          - webkit-iphone-4
           - chromium-pixel-1
           - chromium-pixel-2
           - chromium-pixel-3
+          - mobile
+          - client-builds
     env:
       PODIUM_DEVELOPMENT: "1"
       TURBO_ENV_MODE: loose
@@ -50,6 +41,13 @@ jobs:
           bun run setup:worktree
           pin=$(awk -F'"' '/^channel =/{print $2}' packages/pty/vendor/podium-host/rust-toolchain.toml)
           rustup toolchain install "$pin" --profile minimal
+      - name: Install the pinned cross compilation tools
+        if: matrix.lane == 'client-builds'
+        run: |
+          mise install
+          mise trust packages/pty/vendor/podium-host/mise.toml
+          mise -C packages/pty/vendor/podium-host install rust
+          df -h .
       - name: Install browser and system dependencies
         if: startsWith(matrix.lane, 'integration') || startsWith(matrix.lane, 'chromium-') || startsWith(matrix.lane, 'webkit-')
         run: |
@@ -78,69 +76,23 @@ jobs:
             return "$rc"
           }
           case "$LANE" in
-            integration-focus)
-              check bun run test:lane -- integration tests/e2e/offline-machine-move.e2e.test.ts tests/e2e/resume-send-delivery.e2e.test.ts tests/e2e/runtime-contract.e2e.test.ts ;;
-            integration-terminal)
-              check env CI=false bun run test:lane -- integration packages/pty/test/pty-behavior/pty-behavior.pty.test.ts ;;
-            integration-outage)
-              check bun run test:lane -- integration tests/e2e/delivery/delivery-outage.e2e.test.ts -t 'second device retracts a queued message while the machine is away' ;;
-            integration-transfer)
-              check bun run test:lane -- integration tests/e2e/handoff-transfer.e2e.test.ts ;;
-            client-builds)
-              check env NODE_ENV=production bun run test:file -- ./scripts/named-dev-release.integration.bun.test.ts ;;
+            chromium-pixel-1)
+              check env CI=false bun run test:browser -- --project=chromium-pixel --suite attachment-driver-contract \
+                --suite grok-transcript \
+                --suite preload-error-recovery \
+                --suite transport-compression ;;
+            chromium-pixel-2)
+              check env CI=false bun run test:browser -- --project=chromium-pixel --suite desktop-session-shortcuts \
+                --suite issue-reference \
+                --suite reflow \
+                --suite expo-mobile-session-context ;;
+            chromium-pixel-3)
+              check env CI=false bun run test:browser -- --project=chromium-pixel --suite expo-mobile-parity \
+                --suite native-view-latency \
+                --suite setup-reachability-port ;;
             mobile)
               check bun run test:file -- apps/mobile/src/client/mobile-screens-regression.test.ts ;;
-            typecheck)
-              check bun run typecheck ;;
-            webkit-iphone-1)
-              check env CI=false bun run test:browser -- --project=webkit-iphone --suite attachment-driver-contract \
-                --suite expo-mobile-routing \
-                --suite interaction-feedback \
-                --suite native-view-latency \
-                --suite quarter-size \
-                --suite setup-reachability-port ;;
-            webkit-iphone-2)
-              check env CI=false bun run test:browser -- --project=webkit-iphone --suite capability-screens \
-                --suite expo-mobile-terminal-rendering \
-                --suite issue-reference \
-                --suite offer-layout \
-                --suite reattach \
-                --suite snooze ;;
-            webkit-iphone-3)
-              check env CI=false bun run test:browser -- --project=webkit-iphone --suite daemon-restart \
-                --suite grok-transcript \
-                --suite mobile-scroll \
-                --suite phone-dead-message-replay \
-                --suite reflow \
-                --suite transport-compression ;;
-            webkit-iphone-4)
-              check env CI=false bun run test:browser -- --project=webkit-iphone --suite desktop-session-shortcuts \
-                --suite harness-scoped-session-defaults \
-                --suite motion-primitives \
-                --suite preload-error-recovery \
-                --suite server-restart \
-                --suite warm-panel-residency ;;
-            chromium-pixel-1)
-              check env CI=false bun run test:browser -- --project=chromium-pixel --suite capability-screens \
-                --suite harness-scoped-session-defaults \
-                --suite quarter-size \
-                --suite warm-panel-residency \
-                --suite expo-mobile-terminal-rendering \
-                --suite motion-primitives \
-                --suite server-restart ;;
-            chromium-pixel-2)
-              check env CI=false bun run test:browser -- --project=chromium-pixel --suite expo-mobile-terminal-crop \
-                --suite mobile-scroll \
-                --suite screening-card-swipe \
-                --suite daemon-restart \
-                --suite expo-pull-refresh \
-                --suite phone-dead-message-replay ;;
-            chromium-pixel-3)
-              check env CI=false bun run test:browser -- --project=chromium-pixel --suite expo-mobile-terminal-states \
-                --suite offer-layout \
-                --suite snooze \
-                --suite expo-mobile-keyboard \
-                --suite interaction-feedback \
-                --suite reattach ;;
+            client-builds)
+              check mise exec -- env NODE_ENV=production bun run test:file -- ./scripts/named-dev-release.integration.bun.test.ts -t 'builds the clients once for a two-platform release' ;;
             *) exit 2 ;;
           esac
