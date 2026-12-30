@@ -1149,10 +1149,11 @@ it('starts, sleeps and wakes a sandbox, then moves Claude and Codex to Cloud and
           await enroll(target as MachineId, guest, runtimeRef)
           const result = await moving
           if (failure) throw failure
-          departed.push(target as MachineId)
           return { guest, result, ...(await landed(guest, target as MachineId, marker)) }
         }
         const toLaptop = async (marker: string) => {
+          const left = (await see())?.machineId
+          if (left) departed.push(left)
           const result = await handoffThroughEffect(services, principal, {
             sessionId: id,
             machineId: laptop,
