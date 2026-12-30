@@ -711,13 +711,14 @@ describe('InteractionService — needs-human failure materialization (POD-2414)'
   // A terminal agent whose turn failed takes a person's words at once and holds the server's
   // back (POD-9036): sent as the server's, "I signed in" would never arrive.
   it.each([
-    ['completed', 'user'],
-    ['cancelled', 'system'],
-  ] as const)('a sign-in answer (%s) goes out as the message of: %s', async (outcome, sender) => {
+    ['authentication', { kind: 'login', outcome: 'completed' }, 'user'],
+    ['authentication', { kind: 'login', outcome: 'cancelled' }, 'system'],
+    ['billing_error', { kind: 'recovery', choice: 'full-resume' }, 'user'],
+  ] as const)('after a failed turn (%s) the answer %o goes out as the message of: %s', async (errorClass, answer, sender) => {
     const { svc, delivered, sentBy } = harness()
     await svc.onStateChanged({
       sessionId: S,
-      next: state({ phase: 'errored', error: { class: 'authentication', retryable: false } }),
+      next: state({ phase: 'errored', error: { class: errorClass, retryable: false } }),
     })
     const id = (await svc.listOpen())[0]!.id
     const person: InboxPrincipalReference = {
@@ -729,13 +730,7 @@ describe('InteractionService — needs-human failure materialization (POD-2414)'
       principalRef: firstAdminMemberId(),
       delegation: null,
     }
-    await svc.answer({
-      id,
-      answer: { kind: 'login', outcome },
-      answeredBy: 'human',
-      principal: PRINCIPAL,
-      person,
-    })
+    await svc.answer({ id, answer, answeredBy: 'human', principal: PRINCIPAL, person })
     expect(delivered).toHaveLength(1)
     expect(sentBy).toEqual([sender])
   })
