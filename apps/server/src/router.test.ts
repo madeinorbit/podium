@@ -356,6 +356,36 @@ async function repoCaller({ repos: reported = [] }: { repos?: readonly string[] 
 }
 
 describe('markRead mutations (#124)', () => {
+  // Only a finished turn is unread. Stop the session so its record carries the result.
+  async function sessionWithResult(registry: SessionRegistry) {
+    const { sessionId } = await registry.live.sessions.createSession({
+      agentKind: 'claude-code',
+      cwd: '/p',
+    })
+    await runStarted(registry, sessionId)
+    const machineId = registry.sessionStore.hostMachine!.id
+    await registry.gateway.routeDaemonFrame(machineId, {
+      type: 'bind',
+      sessionId,
+      cmd: 'claude',
+      cwd: '/p',
+      agentKind: 'claude-code',
+      geometry: { cols: 80, rows: 24 },
+    })
+    const at = new Date(Date.now() - 1_000).toISOString()
+    await reportToServer(registry, machineId, 'sessionAgentState', {
+      sessionId,
+      state: { state: 'idle', since: at, outcome: 'done', turnFinishedAt: at },
+      observedAt: at,
+    })
+    await registry.gateway.routeDaemonFrame(machineId, { type: 'agentExit', sessionId, code: 0 })
+    await vi.waitFor(async () =>
+      expect((await registry.sessionStore.sessions.getSession(sessionId))?.finalTurnFinishedAt).toBe(at),
+    )
+    await registry.sessionFollower.catchUp(sessionId)
+    return sessionId
+  }
+
   it('issues.markRead stamps durable readAt; unread is replica-derived', async () => {
     const { call } = await repoCaller({ repos: ['/r'] })
     const iss = await call.issues.create({ repoPath: '/r', title: 'X', startNow: false })
@@ -365,10 +395,7 @@ describe('markRead mutations (#124)', () => {
 
   it('sessions.markRead flips a session to read', async () => {
     const { call, registry } = await repoCaller()
-    const { sessionId } = await registry.live.sessions.createSession({
-      agentKind: 'claude-code',
-      cwd: '/p',
-    })
+    const sessionId = await sessionWithResult(registry)
     expect(
       (await clientSessionViews(registry)).find((s) => s.sessionId === sessionId)?.unread,
     ).toBe(true)
@@ -388,10 +415,7 @@ describe('markRead mutations (#124)', () => {
 
   it('sessions.markUnread flips a read session back to unread (#138)', async () => {
     const { call, registry } = await repoCaller()
-    const { sessionId } = await registry.live.sessions.createSession({
-      agentKind: 'claude-code',
-      cwd: '/p',
-    })
+    const sessionId = await sessionWithResult(registry)
     await call.sessions.markRead({ sessionId })
     expect(
       (await clientSessionViews(registry)).find((s) => s.sessionId === sessionId)?.unread,
