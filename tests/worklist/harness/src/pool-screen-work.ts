@@ -885,14 +885,8 @@ async function measureScreenCells(
         { ...(ctx.cache.read('issueProjection', ROOT)!.value as object), ...patch },
         3,
       )
-    const seatPatch = (patch: Record<string, unknown>) =>
-      upsert(
-        ctx,
-        'session',
-        SESSION,
-        { ...(ctx.cache.read('session', SESSION)!.value as object), ...patch },
-        3,
-      )
+    const referencedId = `guard-history-${32 * scale - 1}`
+    const renamedTitle = 'Updated linked session'
     let pressed: ReturnType<typeof readPoolWorkMenu>
     let heartbeatAt: string | undefined
     const actions: Record<ScreenAction, () => void | Promise<unknown>> = {
@@ -911,6 +905,10 @@ async function measureScreenCells(
         insideReader('navigation.navigate-by-ref', () =>
           referenceState(ctx.engine).navigateToSession(asSessionId(ref)),
         )
+      },
+      'rename-by-ref': () => {
+        const row = ctx.cache.read('session', referencedId)!.value as object
+        upsert(ctx, 'session', referencedId, { ...row, title: renamedTitle }, 3)
       },
       heartbeat: () => {
         heartbeatAt = ctx.stamp()
@@ -942,8 +940,13 @@ async function measureScreenCells(
         throw new Error('Menu click did not open the palette')
       if (action === 'long-press' && pressed?.target.issue.id !== ROOT)
         throw new Error('Long press did not resolve its pressed row')
-      if (action === 'navigate-by-ref' && state.paneA !== `guard-history-${32 * scale - 1}`)
+      if (action === 'navigate-by-ref' && state.paneA !== referencedId)
         throw new Error('Birth-ref navigation did not open its target')
+      if (action === 'rename-by-ref') {
+        const linked = values.get('navigation.ref') as { sessionId: string; title: string } | undefined
+        if (linked?.sessionId !== referencedId || linked.title !== renamedTitle)
+          throw new Error('Navigation did not see the updated session by its birth reference')
+      }
       if (action === 'stage-change' || action === 'lane-change') {
         const wanted = action === 'stage-change' ? 'in_progress' : 'review'
         if (!issue || issue === LOADING || Reflect.get(issue, 'stage') !== wanted)
