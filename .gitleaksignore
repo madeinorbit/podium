@@ -79,6 +79,7 @@ b48afc5181d97e675ad3fe8729ad821006763fe2:packages/logger/src/scrub.test.ts:gener
 b48afc5181d97e675ad3fe8729ad821006763fe2:packages/logger/src/scrub.test.ts:private-key:38
 56d10c8d9f8908737f004403a16e7d57128171ba:packages/logger/src/scrub.test.ts:slack-bot-token:40
 82c9a03ede3d1df9180bf12f39294b31fc754e6d:packages/runtime/src/fixtures/connect-vectors.json:generic-api-key:4
+ef9d2ebc8e7d1283a879bc6a9b991a594f104209:packages/runtime/src/fixtures/connect-vectors.json:generic-api-key:4
 7ad1cafda49faa0056ec5189779471a3c60521aa:packages/runtime/src/fixtures/customer-upgrade/multi-member-rows.json:generic-api-key:105
 7ad1cafda49faa0056ec5189779471a3c60521aa:packages/runtime/src/fixtures/customer-upgrade/multi-member-rows.json:generic-api-key:116
 7ad1cafda49faa0056ec5189779471a3c60521aa:packages/runtime/src/fixtures/customer-upgrade/multi-member-rows.json:generic-api-key:127
@@ -92,6 +93,7 @@ b48afc5181d97e675ad3fe8729ad821006763fe2:packages/logger/src/scrub.test.ts:priva
 7ad1cafda49faa0056ec5189779471a3c60521aa:packages/runtime/src/fixtures/customer-upgrade/server-rows.json:generic-api-key:22
 cd2afb029f8f2da82fcbd89e8a320e366dc67529:packages/runtime/src/fixtures/machine-signing-vectors.json:generic-api-key:2
 82c9a03ede3d1df9180bf12f39294b31fc754e6d:packages/runtime/src/installation-identity.test.ts:generic-api-key:138
+ef9d2ebc8e7d1283a879bc6a9b991a594f104209:packages/runtime/src/installation-identity.test.ts:generic-api-key:138
 cd2afb029f8f2da82fcbd89e8a320e366dc67529:packages/runtime/src/machine-credential.test.ts:generic-api-key:130
 20b6ffd99a94c07ab6fb22e146a046de880c3a09:packages/runtime/src/session-mint.test.ts:generic-api-key:60
 0326a734e3d8f41477d23c7709ac09a58a8dc20c:scripts/customer-upgrade-skew.integration.bun.test.ts:generic-api-key:207
