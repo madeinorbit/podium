@@ -336,6 +336,10 @@ describe('the stream-json invocation', () => {
       CLAUDE_CODE_EMIT_TOOL_USE_SUMMARIES: '1',
     })
     expect(claudeStreamEnvOverlay({ isRoot: false })).toEqual({})
+    // Only a session shows a state (POD-9459).
+    expect(claudeStreamEnvOverlay({ isRoot: false, stateEvents: true })).toEqual({
+      CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
+    })
   })
 
   it('carries the orchestrator prompt on initialize, never argv', () => {

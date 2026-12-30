@@ -2056,6 +2056,14 @@ export async function createDaemonHostRuntime(args: {
     ...sessionFrames,
     facts: claudeFacts,
     engine: claudeEngine,
+    ...(args.agentState
+      ? {
+          agentState: {
+            read: args.agentState.readAgent,
+            report: args.agentState.report,
+          },
+        }
+      : {}),
     stageAttachment,
     isSessionWorktree: (workdir, path) => isWorktreeOfSessionRepository(workdir, path),
     annotations: transcriptAnnotations(),
@@ -2534,8 +2542,6 @@ export async function createDaemonHostRuntime(args: {
         checkpointOf: (sessionId) => args.observationCheckpoints?.read(sessionId)?.checkpoint,
         deliveriesInFlight: args.deliveriesInFlight ?? (() => new Set<string>()),
         heldDeliveries: (sessionId) => ctx.agentRuntime?.handleFor(sessionId)?.heldDeliveries?.(),
-        workBeyondTurn: async (sessionId) =>
-          await ctx.agentRuntime?.handleFor(sessionId)?.workBeyondTurn?.(),
         sample: () => ({
           hostname: hostname(),
           memory: sampleHostMemory(),
@@ -2584,13 +2590,15 @@ export async function createDaemonHostRuntime(args: {
                 }
               }),
             ),
-          workBeyondTurn: async (id) => {
+          sessionBusy: async (id) => {
             const handle = ctx.agentRuntime?.handleFor(id)
             const deliveries = handle?.heldDeliveries?.()
             return Boolean(
               activity.current(id)?.busy ||
                 (deliveries ? deliveries.length : args.deliveriesInFlight?.().has(id)) ||
-                (await handle?.workBeyondTurn?.()) ||
+                // A chat's open request ends with its program.
+                (handle?.binding.driver === CLAUDE_SDK_DRIVER_ID &&
+                  (await handle.interactions()).length > 0) ||
                 (await terminalRuntime?.holdsUnsentSend(id)),
             )
           },

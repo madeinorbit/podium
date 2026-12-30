@@ -114,7 +114,11 @@ export interface AgentStateOwner {
    * gate when it changed. The old detection sets no state of this session after it.
    */
   report(sessionId: SessionId, state: AgentState): void
-  /** The stored state in its old form, as the observers see it, or `undefined`. */
+  /**
+   * The stored state in its old form, as the observers see it, or `undefined`. A session that
+   * reports itself has its turn under the agent's name for it (`turnStartedAt`): the server knows
+   * no other, and a stop that names it must find it.
+   */
   current(sessionId: SessionId): ObservedAgentState | undefined
   /**
    * The local agent state, including work left after the turn, before the report gate: whichever
@@ -122,6 +126,11 @@ export interface AgentStateOwner {
    * reattach message brought, or `undefined` without that.
    */
   readAgent(sessionId: SessionId): AgentState | undefined
+  /**
+   * Whether the session's agent process has reported its own state. Of another one nobody knows
+   * what it left running when its turn ended.
+   */
+  selfReported(sessionId: SessionId): boolean
   /**
    * The session's process ends: report the state the gate still holds, now. Call it before the
    * session's end is reported, or the server drops the state as one of a session that stopped.
@@ -450,8 +459,12 @@ export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwne
       tell(sessionId, seen, false)
     },
     current(sessionId) {
-      return deps.store.read(sessionId)
+      const seen = deps.store.read(sessionId)
+      if (!seen || !deps.store.selfReported(sessionId)) return seen
+      const turnStartedAt = deps.store.readAgent(sessionId)?.turnStartedAt
+      return turnStartedAt === undefined ? seen : { ...seen, turnStartedAt }
     },
+    selfReported: (sessionId) => deps.store.selfReported(sessionId),
     readAgent(sessionId) {
       const stored = deps.store.readAgent(sessionId)
       const workingMsTotal = seeds.get(sessionId)

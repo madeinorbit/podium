@@ -35,7 +35,7 @@ function guest() {
       since: new Date(now).toISOString(),
       waitingOn: id === 'ses_b' ? control.waitingOn : undefined,
     }),
-    workBeyondTurn: async (id) => id === 'ses_a' && control.busy === 'harness',
+    sessionBusy: async (id) => id === 'ses_a' && control.busy === 'harness',
     backgroundWork: () =>
       control.busy === 'build' ? [{ sessionId: 'ses_a', program: 'make' }] : [],
     terminals: () => (control.busy === 'terminal' ? ['ses_a'] : []),

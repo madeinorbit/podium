@@ -63,8 +63,9 @@ import {
   claudeStreamEnvOverlay,
   createClaudeStreamClient,
 } from './protocol.js'
-import { type RingReplay, replayRing, turnInPast, worksBeyondTurn } from './ring-replay.js'
+import { type RingReplay, replayRing, turnInPast } from './ring-replay.js'
 import type {
+  ClaudeEngineNews,
   ClaudeSdkRejoinedTurn,
   ClaudeSdkRuntimeHost,
   ClaudeSdkStreamPosition,
@@ -258,6 +259,8 @@ interface HeldEngine {
   childPid: number | undefined
   /** Where the engine's output stood when this attachment connected. */
   seqHigh?: bigint
+  /** The engine's output up to here was handled. */
+  handled?: () => bigint | undefined
   exit: { code: number; signal: number } | undefined
   /** The channel is gone though the engine never said it ended (POD-9253). */
   lost?: EngineChannelLoss
@@ -273,6 +276,7 @@ interface HeldEngine {
 
 type StartTurnInput = Parameters<ClaudeSdkRuntimeHost['startTurn']>[0]
 type RejoinTurnInput = Parameters<NonNullable<ClaudeSdkRuntimeHost['rejoinTurn']>>[0]
+type AttachEngineInput = Parameters<NonNullable<ClaudeSdkRuntimeHost['attachEngine']>>[0]
 type StreamTurn = ReturnType<ClaudeStreamClient['turn']>
 
 /** The stream turn behind a handle, once there is one. */
@@ -357,6 +361,8 @@ function hostLineTransport(
   banner: { text: string },
   endedCbs: Set<() => void>,
   replay?: RingReplay,
+  /** Told how far the output was read, after each part of it was handled. */
+  onHandled?: (seq: bigint) => void,
 ): ClaudeStreamTransport {
   const write = attachment.connection.write
   if (!write) {
@@ -377,7 +383,7 @@ function hostLineTransport(
     },
     onLine(handler) {
       if (replay) return replay.onLine((line) => void (closed || handler(line)))
-      return attachment.connection.onData((_seq, chunk) => {
+      return attachment.connection.onData((seq, chunk) => {
         if (closed) return
         banner.text = `${banner.text}${chunk.toString('utf8')}`.slice(-2000)
         buffer += chunk.toString('utf8')
@@ -388,6 +394,8 @@ function hostLineTransport(
           if (line.trim()) handler(line)
           boundary = buffer.indexOf('\n')
         }
+        // A line that has only begun is read again whole by the next daemon.
+        onHandled?.(seq + BigInt(chunk.length - Buffer.byteLength(buffer)))
       })
     },
     onExit(handler) {
@@ -438,8 +446,10 @@ export interface ClaudeEngineHost {
   podiumGrantsFor(sessionId: SessionId): Promise<PodiumGrants>
   stopEngine(sessionId: SessionId, retire: boolean): Promise<void>
   releaseEngines(): void
-  /** Whether the CLI is at work with no turn open; see the runtime host's port. */
-  workBeyondTurn?(sessionId: SessionId): Promise<boolean | undefined>
+  /** The three ports the agent state needs; see the runtime host's. */
+  observeEngine?: ClaudeSdkRuntimeHost['observeEngine']
+  attachEngine?: ClaudeSdkRuntimeHost['attachEngine']
+  engineOutputSeq?: ClaudeSdkRuntimeHost['engineOutputSeq']
   /**
    * This session's engine identity, for the handle binding the generic
    * server-family reap measures (POD-4612): the durable label as the key
@@ -463,6 +473,11 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
    *  adopts a live host instead of spawning beside it. */
   const engines = new Map<SessionId, HeldEngine>()
   const nativeListeners = new Map<SessionId, Set<(raw: unknown) => void>>()
+  const newsListeners = new Map<SessionId, (news: ClaudeEngineNews) => void>()
+  const tell = (sessionId: SessionId, news: ClaudeEngineNews): void =>
+    newsListeners.get(sessionId)?.(news)
+  /** Survivors being attached with no turn to take up. A turn waits for it. */
+  const attaching = new Map<SessionId, Promise<void>>()
 
   const records = bindingRecordsOf(deps.engines)
   const adapterFor = (sessionId: SessionId): EngineProcessOwner =>
@@ -493,6 +508,7 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
     engines.set(sessionId, held)
     attachment.connection.onLost?.((loss) => {
       held.lost = loss
+      if (engines.get(sessionId) === held) tell(sessionId, { kind: 'lost', detail: loss.detail })
       log.warn('lost the channel to the Claude stream engine', { sessionId, ...loss })
       if (loss.inputUncertain) held.ending = endLost(sessionId, held)
     })
@@ -500,6 +516,7 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
       held.exit = { code, signal }
       if (engines.get(sessionId) === held) {
         log.warn('Claude stream engine exited on its own', { sessionId, code, signal })
+        tell(sessionId, { kind: 'exited', how: signal ? `on ${signal}` : `with code ${code}` })
       }
     })
     return held
@@ -522,6 +539,7 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
       return
     }
     held.ended = true
+    if (engines.get(sessionId) === held) tell(sessionId, { kind: 'none' })
     for (const cb of [...held.endedCbs]) cb()
   }
 
@@ -590,6 +608,7 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
    * pitfall the host's scope kill covers — assert it in the survival test).
    */
   async function terminate(sessionId: SessionId, retire: boolean): Promise<void> {
+    if (attaching.has(sessionId)) await attaching.get(sessionId)
     const held = engines.get(sessionId)
     engines.delete(sessionId)
     if (held) {
@@ -614,7 +633,9 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
     if (retire) records.released(sessionId)
   }
 
-  function spawnSpec(input: StartTurnInput): ClaudeStreamTurnSpec {
+  function spawnSpec(
+    input: Pick<StartTurnInput, 'spec' | 'turn' | 'resumeValue' | 'newConversation'>,
+  ): ClaudeStreamTurnSpec {
     const instructions = instructionsText(input.spec)
     const mcpConfig =
       input.spec.mcpServers.supported && input.spec.mcpServers.value.transport === 'inline'
@@ -649,6 +670,7 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
     replay?: RingReplay,
   ): Promise<string> {
     const banner = { text: held.banner }
+    let handled: bigint | undefined
     const transport = hostLineTransport(
       sessionId,
       held.attachment,
@@ -663,7 +685,11 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
       },
       held.endedCbs,
       replay,
+      (seq) => {
+        handled = seq
+      },
     )
+    held.handled = () => replay?.handled ?? handled
     // The id this invocation named (`--session-id` fresh, `--resume` after):
     // the CLI keeps it, and reports it only once a user line arrives.
     const claudeSessionId = spec.sessionUuid ?? spec.resumeValue
@@ -702,35 +728,58 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
   }
 
   /**
-   * THE TURN THAT OUTLIVED ITS DAEMON (POD-9262). Attach to the surviving
-   * engine from the start of its ring, see there whether the turn has ended
-   * meanwhile, and take it up. `undefined`: no engine survived, or its output
+   * Attach to the engine that survived its daemon, from the start of its ring, and read what it
+   * said meanwhile. The agent state hears it first. `undefined`: no engine survived, or its output
    * could not be read; the next turn adopts or resumes as it always did.
    */
-  async function rejoinTurn(input: RejoinTurnInput): Promise<ClaudeSdkRejoinedTurn | undefined> {
-    const { sessionId } = input
+  async function takeUp(
+    sessionId: SessionId,
+  ): Promise<{ held: HeldEngine; replay: RingReplay; past: string[] } | undefined> {
+    if (engines.has(sessionId)) return undefined
     const label = claudeEngineProcessKey(deps.facts, sessionId)
     const owner = adapterFor(sessionId)
-    if (engines.has(sessionId) || (await owner.engineAlive(label)) !== true) return undefined
-    const { attachment } = await owner.reattachEngine({ label, fromSeq: 0n, sessionId })
-    const replay = replayRing(attachment)
-    const held = await claimEngine(sessionId, label, attachment)
-    if (!held) return undefined
-    held.configuration = recordedConfiguration(sessionId)
-    const past = await Promise.race([
-      replay.past(held.seqHigh ?? 0n),
-      new Promise<undefined>((resolve) => {
-        attachment.connection.onLost?.(() => resolve(undefined))
-        attachment.connection.onExit(() => resolve(undefined))
-        setTimeout(() => resolve(undefined), RING_READ_MS).unref?.()
-      }),
-    ])
-    if (!past) {
-      log.warn('could not read what the surviving claude engine said', { sessionId, label })
-      if (engines.get(sessionId) === held) engines.delete(sessionId)
-      attachment.dispose()
-      return undefined
+    let read = false
+    try {
+      const alive = await owner.engineAlive(label)
+      if (alive === false) {
+        read = true
+        tell(sessionId, { kind: 'none' })
+      }
+      if (alive !== true) return undefined
+      const { attachment } = await owner.reattachEngine({ label, fromSeq: 0n, sessionId })
+      const replay = replayRing(attachment)
+      const held = await claimEngine(sessionId, label, attachment)
+      if (!held) return undefined
+      held.configuration = recordedConfiguration(sessionId)
+      const past = await Promise.race([
+        replay.past(held.seqHigh ?? 0n),
+        new Promise<undefined>((resolve) => {
+          attachment.connection.onLost?.(() => resolve(undefined))
+          attachment.connection.onExit(() => resolve(undefined))
+          setTimeout(() => resolve(undefined), RING_READ_MS).unref?.()
+        }),
+      ])
+      if (!past) {
+        log.warn('could not read what the surviving claude engine said', { sessionId, label })
+        if (engines.get(sessionId) === held) engines.delete(sessionId)
+        attachment.dispose()
+        return undefined
+      }
+      read = true
+      tell(sessionId, { kind: 'past', lines: past, since: (seq) => replay.since(seq) })
+      return { held, replay, past }
+    } finally {
+      if (!read) tell(sessionId, { kind: 'lost' })
     }
+  }
+
+  /** THE TURN THAT OUTLIVED ITS DAEMON (POD-9262): see in the engine's past whether it has ended
+   *  meanwhile, and take it up. */
+  async function rejoinTurn(input: RejoinTurnInput): Promise<ClaudeSdkRejoinedTurn | undefined> {
+    const { sessionId } = input
+    const survivor = await takeUp(sessionId)
+    if (!survivor) return undefined
+    const { held, replay, past } = survivor
     const { result, queued, unanswered } = turnInPast(past, input.userMessageUuid)
     const spec = spawnSpec({ ...input, turn: { text: '' }, newConversation: false })
     // The turn does not wait for the handshake: its own `result` ends it.
@@ -752,6 +801,28 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
       ...turnControls(sessionId, { turn, tornDown: false }),
       begin: () => replay.start(result !== undefined ? [result] : unanswered),
     }
+  }
+
+  /**
+   * Hear a surviving engine that runs no turn of ours (POD-9459): a command it waits for can end,
+   * and the CLI goes on by itself. The next turn finds the engine held.
+   */
+  async function attachSurvivor(input: AttachEngineInput): Promise<void> {
+    const { sessionId } = input
+    const survivor = await takeUp(sessionId)
+    if (!survivor) return
+    const { held, replay } = survivor
+    const spec = spawnSpec({ ...input, turn: { text: '' }, newConversation: false })
+    bindClient(sessionId, held, spec, replay).catch((err: unknown) => {
+      // Released, not ended: the next turn attaches to it anew.
+      if (engines.get(sessionId) !== held || held.exit || held.lost) return
+      log.warn('a surviving claude engine did not bind its protocol', { sessionId, err })
+      engines.delete(sessionId)
+      held.client.close()
+      held.attachment.dispose()
+      tell(sessionId, { kind: 'lost' })
+    })
+    replay.start([])
   }
 
   /**
@@ -800,6 +871,7 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
   ): Promise<HeldEngine> {
     const workdir = sessionSpec.workdir
     const context = sessionSpec.harnessContext
+    if (attaching.has(sessionId)) await attaching.get(sessionId)
     const held = engines.get(sessionId)
     if (held?.lost) {
       // The channel is gone. An engine that may hold half a line ends; any
@@ -831,6 +903,12 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
     // elsewhere and must stay loud.
     if (await owner.engineAlive(label)) {
       try {
+        // What it said while its channel was lost. Its place in the output is not known here.
+        const output = await owner.readEngineOutput?.(label).catch(() => undefined)
+        if (output) {
+          const lines = output.toString('utf8').split('\n')
+          tell(sessionId, { kind: 'past', lines, since: () => undefined })
+        }
         const attached = await claimEngine(
           sessionId,
           label,
@@ -876,6 +954,7 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
     // this family binds the attachment it gets back; summoning the process
     // is the owner's job, never this family's. The engine runs on the
     // harness's `engine` terms (POD-6858); what they add to the env is wiring.
+    tell(sessionId, { kind: 'none' })
     const posture = launchPosture(
       { ...sessionSpec, context: engineChildContext(context, deps.homeDir) },
       await deps.launchFoldersFor(sessionId, workdir),
@@ -994,6 +1073,7 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
         ...claudeStreamEnvOverlay({
           isRoot: process.getuid?.() === 0,
           toolSummaries: true,
+          stateEvents: true,
         }),
       })
 
@@ -1002,13 +1082,25 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
 
     rejoinTurn,
 
-    async workBeyondTurn(sessionId) {
-      const label = claudeEngineProcessKey(deps.facts, sessionId)
-      const owner = adapterFor(sessionId)
-      if (!(await owner.engineAlive(label))) return false
-      const output = await owner.readEngineOutput?.(label)
-      return output && worksBeyondTurn(output)
+    observeEngine(sessionId, listener) {
+      newsListeners.set(sessionId, listener)
+      return () => {
+        if (newsListeners.get(sessionId) === listener) newsListeners.delete(sessionId)
+      }
     },
+
+    async attachEngine(input) {
+      const { sessionId } = input
+      const done = attachSurvivor(input)
+        .catch((err: unknown) => {
+          log.warn('could not attach to a surviving claude engine', { sessionId, err })
+        })
+        .finally(() => attaching.delete(sessionId))
+      attaching.set(sessionId, done)
+      await done
+    },
+
+    engineOutputSeq: (sessionId) => engines.get(sessionId)?.handled?.(),
 
     async stopEngine(sessionId, retire) {
       await terminate(sessionId, retire)
@@ -1016,6 +1108,7 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
 
     releaseEngines() {
       nativeListeners.clear()
+      newsListeners.clear()
       // Daemon shutdown/dispose: drop every hold WITHOUT ending the engines
       // — the host owns them now, and the journals stay so the next
       // generation adopts the survivors.

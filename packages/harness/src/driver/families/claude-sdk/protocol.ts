@@ -223,8 +223,12 @@ export function claudeStreamEnvOverlay(input: {
    *  account a small-model call, so only a session whose transcript shows
    *  them asks; one-shot headless turns do not. */
   toolSummaries?: boolean
+  /** Ask the CLI to say when it runs, waits for a person or rests (`session_state_changed`), which
+   *  `status.ts` reads. Only a session shows a state. */
+  stateEvents?: boolean
 }): Record<string, string> {
   return {
+    ...(input.stateEvents ? { CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' } : {}),
     // RUN, not read: claude-code 2.1.317 emits one summary per model step in
     // stream-json and writes none of them to its session JSONL.
     ...(input.toolSummaries ? { CLAUDE_CODE_EMIT_TOOL_USE_SUMMARIES: '1' } : {}),

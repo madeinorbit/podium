@@ -1,6 +1,7 @@
 import { createLogger } from '@podium/logger'
 import {
   type AgentRuntimeState,
+  type AgentState,
   formatAgentError,
   type HarnessRef,
   type ResumeRef,
@@ -15,6 +16,7 @@ import type {
   RuntimeHistoryRange,
 } from '@podium/protocol/daemon'
 import { claudeThinkingStreamId } from '../../../adapters/claude-code/transcript.js'
+import { isRecord } from '../../../adapters/shared/json-util.js'
 import type { AgentStateEvent } from '../../../agent-state/types.js'
 import type { ContextReadOptions } from '../../../context-types.js'
 import { reduceAgentState } from '../../../observer.js'
@@ -65,6 +67,11 @@ import { claudeSdkCapabilities } from './capabilities.js'
 import { classifyClaudeSdkFailure, redactClaudeSdkFailureDetail } from './classify.js'
 import { claudeUserMessageUuid } from './message-uuid.js'
 import type { ClaudePermissionAnswer, ClaudeStreamThinking } from './protocol.js'
+import {
+  type ClaudeSdkStatusMemory,
+  type ClaudeSdkStatusReducer,
+  createClaudeSdkStatusReducer,
+} from './status.js'
 import { askUserQuestionPrompts, askUserQuestionReply, enterWorktreePath } from './tool-asks.js'
 import { claudeTranscriptReceipts } from './transcript-receipt.js'
 
@@ -189,7 +196,32 @@ export interface ClaudeSdkStreamPosition {
    *  life takes up again: the uuid of its user line, and when it started, which
    *  is the name a Stop knows the turn by. */
   openTurn?: ClaudeSdkOpenTurn
+  /** Once Claude has reported its own state (POD-9459): how the next daemon life goes on from it. */
+  status?: ClaudeSdkStatusPosition
 }
+
+export interface ClaudeSdkStatusPosition {
+  memory: ClaudeSdkStatusMemory
+  /** How much of the engine's output is in it, as a decimal number of bytes. */
+  outputSeq?: string
+}
+
+/** What became of the session's engine, for the agent state (POD-9459). Its lines come through
+ *  `observeNative`. */
+export type ClaudeEngineNews =
+  /** It survived a daemon or a lost channel: the whole lines the host still has. `since` gives
+   *  those after a place in the output, or `undefined` when some of them are lost. */
+  | {
+      kind: 'past'
+      lines: readonly string[]
+      since(seq: bigint): readonly string[] | undefined
+    }
+  /** It ended on its own. */
+  | { kind: 'exited'; how: string }
+  /** None runs: none survived, or Podium ended it. */
+  | { kind: 'none' }
+  /** It may run on, but nothing it says arrives. */
+  | { kind: 'lost'; detail?: string }
 
 export interface ClaudeSdkOpenTurn {
   line: string
@@ -229,6 +261,24 @@ export interface ClaudeSdkRuntimeHost {
     options: ContextReadOptions,
   ): Promise<unknown>
   observeNative?(sessionId: SessionId, listener: (payload: unknown) => void): () => void
+  /**
+   * The session's saved agent state, and where Claude's own reports of it go (POD-9459). Absent:
+   * the state is only what the turns say.
+   */
+  agentState?: {
+    read(sessionId: SessionId): AgentState | undefined
+    report(sessionId: SessionId, state: AgentState): void
+  }
+  observeEngine?(sessionId: SessionId, listener: (news: ClaudeEngineNews) => void): () => void
+  /** Attach to an engine that survived its daemon with no turn of ours open, to hear it again.
+   *  What it said meanwhile, and that none survived, comes as {@link ClaudeEngineNews}. */
+  attachEngine?(input: {
+    sessionId: SessionId
+    spec: SessionSpec
+    resumeValue: string
+  }): Promise<void>
+  /** How much of the engine's output was handled. */
+  engineOutputSeq?(sessionId: SessionId): bigint | undefined
   /** Refuses the ask-the-user tools for a session below a coordinator (POD-6108). */
   askUserGate?: AskUserGate
   /**
@@ -360,9 +410,6 @@ export interface ClaudeSdkRuntimeHost {
    * later resume (or a daemon-restart adopt) rebinds by label.
    */
   stopEngine?(sessionId: SessionId, retire: boolean): Promise<void> | void
-  /** Whether the CLI is at work with no turn open: a background task, or a run it started itself
-   *  (POD-9322). `undefined` when its output could not be read. */
-  workBeyondTurn?(sessionId: SessionId): Promise<boolean | undefined>
   /** Drop every engine hold WITHOUT ending engines (daemon shutdown): the
    *  host owns them now, and the journals stay so the next generation adopts
    *  the survivors. */
@@ -386,6 +433,13 @@ interface QueuedTurn {
 
 interface SessionCore {
   stopContextWatch?: () => void
+  stopEngineWatch?: () => void
+  /** Claude's own state (POD-9459), once it has reported one. It decides nothing about turns. */
+  status?: ClaudeSdkStatusReducer
+  /** The same from the last daemon life, until the engine's past was read. */
+  savedStatus?: ClaudeSdkStatusPosition
+  /** What a person has to answer, by interaction. */
+  needs: Map<string, NonNullable<AgentState['need']>>
   watchedObserverGeneration?: number
   sessionId: SessionId
   spec: SessionSpec
@@ -464,6 +518,8 @@ export interface ClaudeSdkRuntime extends RuntimeDriver {
   /** Take up the turn the CLI kept running while its daemon was replaced
    *  (POD-9262). A no-op when no engine survived. */
   rejoinOpenTurn(sessionId: SessionId, open: ClaudeSdkOpenTurn): Promise<void>
+  /** Hear the engine that survived its daemon with no turn of ours open (POD-9459). */
+  attachEngine(sessionId: SessionId): Promise<void>
   handleFor(sessionId: SessionId): AgentSessionHandle | undefined
   bindings(): readonly SessionBinding[]
   dispose(): void
@@ -571,25 +627,106 @@ export function createClaudeSdkRuntime(
     } else if (body.t === 'turn') core.inProgress.clear()
     // Only coarse events checkpoint at the gate, so only they need to survive
     // a restart, and a per-token write would cost a file write per token.
-    if (!(body.t === 'item' && body.item.kind !== 'complete')) {
-      const position = {
-        seq: core.seq,
-        turnEpoch: core.turnEpoch,
-        observerGeneration: core.observerGeneration,
-        bindingVersion: core.binding.bindingVersion,
-        ...(core.turnLine
-          ? {
-              openTurn: {
-                line: core.turnLine,
-                ...(core.state.turnStartedAt ? { startedAt: core.state.turnStartedAt } : {}),
-              },
-            }
-          : {}),
-      }
-      streamPositions.set(core.sessionId, position)
-      host.streamPosition?.record(core.sessionId, position)
-    }
+    if (!(body.t === 'item' && body.item.kind !== 'complete')) recordPosition(core)
     for (const wake of [...core.wakers]) wake()
+  }
+
+  function recordPosition(core: SessionCore): void {
+    const outputSeq = host.engineOutputSeq?.(core.sessionId)
+    const status = core.status
+      ? {
+          memory: core.status.memory,
+          ...(outputSeq !== undefined ? { outputSeq: String(outputSeq) } : {}),
+        }
+      : core.savedStatus
+    const position: ClaudeSdkStreamPosition = {
+      seq: core.seq,
+      turnEpoch: core.turnEpoch,
+      observerGeneration: core.observerGeneration,
+      bindingVersion: core.binding.bindingVersion,
+      ...(core.turnLine
+        ? {
+            openTurn: {
+              line: core.turnLine,
+              ...(core.state.turnStartedAt ? { startedAt: core.state.turnStartedAt } : {}),
+            },
+          }
+        : {}),
+      ...(status ? { status } : {}),
+    }
+    streamPositions.set(core.sessionId, position)
+    host.streamPosition?.record(core.sessionId, position)
+  }
+
+  /** Claude's own state goes to its owner, and what the next daemon life needs beside it. */
+  function reportStatus(core: SessionCore, next: AgentState | undefined): void {
+    if (!next || !host.agentState) return
+    host.agentState.report(core.sessionId, next)
+    recordPosition(core)
+  }
+
+  function hearEngineLine(core: SessionCore, line: unknown): void {
+    if (!host.agentState || !isRecord(line)) return
+    if (!core.status) {
+      // A Claude that does not report its state keeps the one its turns say.
+      if (line.subtype !== 'session_state_changed') return
+      core.status = createClaudeSdkStatusReducer(host.agentState.read(core.sessionId))
+    }
+    reportStatus(core, core.status.line(line, host.now()))
+  }
+
+  function hearEngineNews(core: SessionCore, news: ClaudeEngineNews): void {
+    if (!host.agentState) return
+    const saved = core.savedStatus
+    core.savedStatus = undefined
+    if (!core.status && !saved && news.kind !== 'past') return
+    const status =
+      core.status ??
+      createClaudeSdkStatusReducer(host.agentState.read(core.sessionId), saved?.memory)
+    const at = host.now()
+    let next: AgentState | undefined
+    switch (news.kind) {
+      case 'past': {
+        const unseen =
+          saved?.outputSeq !== undefined ? news.since(BigInt(saved.outputSeq)) : undefined
+        next = status.restore(news.lines, unseen, at)
+        if (!next) return // this Claude does not report its state
+        break
+      }
+      case 'exited':
+        next = status.ended(
+          {
+            failure: `the Claude model host process exited ${news.how} before the turn finished`,
+            interrupted: core.interruptRequested,
+          },
+          at,
+        )
+        break
+      case 'none':
+        next = status.ended({}, at)
+        break
+      case 'lost':
+        next = status.lost(
+          news.detail &&
+            `Podium lost its connection to Claude before the turn finished: ${news.detail}`,
+          at,
+        )
+    }
+    core.status = status
+    reportStatus(core, next)
+  }
+
+  /** A person has to answer: both states say so. */
+  function foldNeed(
+    core: SessionCore,
+    interactionId: string,
+    change: Extract<AgentStateEvent, { kind: 'needs_user' }>,
+  ): void {
+    foldState(core, change)
+    const { kind: _, need, ...content } = change
+    const kind = content.ask?.toolName === 'ExitPlanMode' ? 'plan' : need
+    core.needs.set(interactionId, { kind, ...content })
+    reportStatus(core, core.status?.request(core.needs.get(interactionId), host.now()))
   }
 
   function openTurn(core: SessionCore, origin: SendOptions['origin']): number {
@@ -1149,7 +1286,7 @@ export function createClaudeSdkRuntime(
     }
     core.interactions.set(request.id, interaction)
     push(core, { t: 'interaction', ev: { ev: 'asked', interaction } })
-    foldState(core, {
+    foldNeed(core, request.id, {
       kind: 'needs_user',
       need: 'permission',
       summary: request.toolName,
@@ -1227,7 +1364,7 @@ export function createClaudeSdkRuntime(
       await answer(request.id, askUserQuestionReply(request.input, questions, raw))
     })
     push(core, { t: 'interaction', ev: { ev: 'asked', interaction } })
-    foldState(core, {
+    foldNeed(core, request.id, {
       kind: 'needs_user',
       need: 'question',
       summary: questions[0]?.question ?? 'AskUserQuestion',
@@ -1256,7 +1393,7 @@ export function createClaudeSdkRuntime(
     core.interactionResponders.set(id, () => {})
     const need = spec.kind === 'question' ? 'question' : 'permission'
     push(core, { t: 'interaction', ev: { ev: 'asked', interaction } })
-    foldState(core, { kind: 'needs_user', need, summary: spec.kind })
+    foldNeed(core, id, { kind: 'needs_user', need, summary: spec.kind })
     return id
   }
 
@@ -1613,6 +1750,8 @@ export function createClaudeSdkRuntime(
     if (exit) push(core, exit)
     core.stopContextWatch?.()
     core.stopContextWatch = undefined
+    core.stopEngineWatch?.()
+    core.stopEngineWatch = undefined
     contextFor(core).dispose()
     core.disposed = true
     unwatchFile(core)
@@ -1852,6 +1991,8 @@ export function createClaudeSdkRuntime(
         core.interactions.delete(interactionId)
         core.interactionResponders.delete(interactionId)
         core.answered.add(interactionId)
+        core.needs.delete(interactionId)
+        reportStatus(core, core.status?.request([...core.needs.values()].at(-1), host.now()))
         // The provider can finish while its answer is being delivered. Do not
         // reopen that closed epoch or publish its answer into a later turn.
         if (!core.alive || core.turnEpoch !== epoch || core.fenced.has(epoch)) return { ok: true }
@@ -1895,10 +2036,6 @@ export function createClaudeSdkRuntime(
       },
       async state() {
         return core.state
-      },
-      async workBeyondTurn() {
-        if (busy(core) || core.queue.length > 0 || core.interactions.size > 0) return true
-        return await host.workBeyondTurn?.(core.sessionId)
       },
       transcript: {
         async history(range) {
@@ -2069,6 +2206,8 @@ export function createClaudeSdkRuntime(
       log: [],
       wakers: new Set(),
       interactions: new Map(),
+      needs: new Map(),
+      ...(previous?.status ? { savedStatus: previous.status } : {}),
       answered: new Set(),
       interactionResponders: new Map(),
       queue: [],
@@ -2095,8 +2234,11 @@ export function createClaudeSdkRuntime(
       conversationStarted: !fresh,
     }
     core.stopContextWatch = host.observeNative?.(sessionId, (payload) => {
-      if (!core.disposed) contextFor(core).observe(payload)
+      if (core.disposed) return
+      contextFor(core).observe(payload)
+      hearEngineLine(core, payload)
     })
+    core.stopEngineWatch = host.observeEngine?.(sessionId, (news) => hearEngineNews(core, news))
     parked.delete(sessionId)
     cores.set(sessionId, core)
     processCores.set(core.binding.process.key, core)
@@ -2186,6 +2328,15 @@ export function createClaudeSdkRuntime(
     async rejoinOpenTurn(sessionId, open) {
       const core = cores.get(sessionId)
       if (core) await rejoinOpenTurn(core, open)
+    },
+    async attachEngine(sessionId) {
+      const core = cores.get(sessionId)
+      if (!core || !host.agentState || core.turnOpen || core.delivering) return
+      await host.attachEngine?.({
+        sessionId,
+        spec: core.spec,
+        resumeValue: core.binding.resume?.value ?? '',
+      })
     },
     handleFor(sessionId) {
       return slots.get(sessionId)

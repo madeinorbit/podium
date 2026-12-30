@@ -138,14 +138,14 @@ function daemon(dir: string) {
     send: () => {},
     finishParked: async (id) => await hibernation.finishParked(id),
   })
-  const beyond = new Map<string, boolean>()
-  const asked: string[] = []
+  const reporting = new Set<string>()
   const hibernation = createHibernation({
     settings,
     machineId: () => MACHINE,
     held,
     agentState: {
       readAgent,
+      selfReported: (id) => reporting.has(id),
       onChange(listener) {
         changed = (id) => listener(id, OBSERVED_IDLE, false)
         return () => {
@@ -174,10 +174,6 @@ function daemon(dir: string) {
       conversations.looks += 1
       if (conversations.fail) throw new Error('EMFILE')
       return !conversations.gone.has(sessionId)
-    },
-    workBeyondTurn: async (id) => {
-      asked.push(id)
-      return beyond.get(id)
     },
     clientTerminals: {
       close: async () => {},
@@ -218,10 +214,8 @@ function daemon(dir: string) {
     unsent,
     /** Sessions whose transcript is gone (POD-9290), and how often one was looked for. */
     conversations,
-    /** What each protocol driver says of work beyond its turn; missing: it cannot tell. */
-    beyond,
-    /** Every such question asked. */
-    asked,
+    /** The sessions whose program reports its own state, and with it what it left running. */
+    reporting,
     close,
     samples: () => samples,
     reclaimed: () => reclaimed,
@@ -375,7 +369,7 @@ describe("the daemon's hibernation", () => {
     const id = asSessionId('gap')
     d.run(id, 'claude-code', driver === 'protocol' ? 'claude-sdk' : undefined)
     d.states.set(id, { state: 'unknown', since: new Date(T0).toISOString() })
-    d.beyond.set(id, false)
+    d.reporting.add(id)
     await d.facts(id)
     vi.setSystemTime(T0 + 1_000)
     if (driver === 'terminal') await d.lookTwice([id])
@@ -515,7 +509,7 @@ describe("the daemon's hibernation", () => {
 
     it('is parked once idle, with no checkpoint and no looks', async () => {
       const d = await chat()
-      d.beyond.set(id, false)
+      d.reporting.add(id)
       await d.policy(POLICY)
       await d.hibernation.pass()
       expect(d.ended).toEqual([id])
@@ -524,28 +518,30 @@ describe("the daemon's hibernation", () => {
       ])
     })
 
-    it('is left alone while it works beyond its turn, and asked again only later', async () => {
+    it('is left alone while it waits for its own command, and parked once that ended', async () => {
       const d = await chat()
-      d.beyond.set(id, true)
+      d.reporting.add(id)
+      d.states.set(id, { ...IDLE, waitingOn: { commands: 1, agents: 0, timers: 0 } })
       await d.policy(POLICY)
       await vi.advanceTimersByTimeAsync(4 * 60_000)
       expect(d.ended).toEqual([])
-      expect(d.asked).toEqual([id])
-      d.beyond.set(id, false)
+      d.changeState(id, IDLE)
       await vi.advanceTimersByTimeAsync(2 * 60_000)
       expect(d.ended).toEqual([id])
     })
 
-    it('checks the driver too, but a confirmed background command cannot hold the session forever', async () => {
+    it.each([
+      true,
+      false,
+    ])('a confirmed background command cannot hold the session forever (self-reported: %s)', async (reports) => {
       const d = await chat()
       d.states.set(id, { ...IDLE, waitingOn: { commands: 1, agents: 0, timers: 0 } })
-      d.beyond.set(id, true)
+      if (reports) d.reporting.add(id)
       await d.policy({ ...POLICY, backstopMinutes: 60 })
       await d.hibernation.pass()
       expect(d.ended).toEqual([])
       vi.setSystemTime(T0 + 60 * 60_000)
       await d.hibernation.pass()
-      expect(d.asked).toEqual([id])
       expect(d.endReports()).toEqual([
         { sessionId: id, end: { kind: 'parked', because: 'backstop' } },
       ])
@@ -562,7 +558,7 @@ describe("the daemon's hibernation", () => {
 
     it('that keeps no process between turns is not parked', async () => {
       const d = await chat('headless')
-      d.beyond.set(id, false)
+      d.reporting.add(id)
       await d.policy(POLICY)
       await d.hibernation.pass()
       expect(d.ended).toEqual([])

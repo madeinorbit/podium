@@ -107,7 +107,7 @@ export interface DaemonClaudeSdkRuntime extends ClaudeSdkRuntime, ServerFamilyRu
   has(sessionId: SessionId): boolean
   /**
    * Re-bind a session, from the journal alone after a daemon restart. The
-   * engine re-attach itself stays lazy (first turn adopts the survivor, or
+   * engine re-attach never holds it up (a survivor is attached beside it, and the first turn
    * spawns fresh with `--resume` when nothing survived), so adopt never fails
    * for a missing engine — only for a missing journal. A session this daemon
    * still holds re-adopts its own core instead: never a second one.
@@ -143,6 +143,8 @@ export interface ClaudeSdkSessionDeps extends ServerSessionFramePorts {
   /** Is `path` a working tree of the session folder's repository? Lets an
    *  `EnterWorktree` ask pass without a person (POD-9028). */
   isSessionWorktree?(workdir: string, path: string): Promise<boolean>
+  /** See `ClaudeSdkRuntimeHost.agentState`: the daemon's owner of it. */
+  agentState?: ClaudeSdkRuntimeHost['agentState']
   /** Podium's annotation log (POD-6258): where items the CLI never writes to
    *  its JSONL are kept, for the daemon's read layer to weave back in. */
   annotations?: Pick<TranscriptAnnotationStore, 'append'>
@@ -266,7 +268,11 @@ export function createClaudeSdkSessionRuntime(deps: ClaudeSdkSessionDeps): Daemo
       })
     },
     releaseEngines: () => deps.engine.releaseEngines(),
-    workBeyondTurn: async (sessionId) => await deps.engine.workBeyondTurn?.(sessionId),
+    ...(deps.agentState ? { agentState: deps.agentState } : {}),
+    observeEngine: (sessionId, listener) =>
+      deps.engine.observeEngine?.(sessionId, listener) ?? (() => {}),
+    attachEngine: async (input) => await deps.engine.attachEngine?.(input),
+    engineOutputSeq: (sessionId) => deps.engine.engineOutputSeq?.(sessionId),
     ...(engineProcessFor ? { processFor: engineProcessFor } : {}),
     // THE SESSION FILE IS THE CONVERSATION (POD-6280): the Store's tail of it,
     // through the mapper reads use, so live items and read items are one item.
@@ -587,6 +593,9 @@ export function createClaudeSdkSessionRuntime(deps: ClaudeSdkSessionDeps): Daemo
       // A turn the CLI kept running through the restart is still this session's.
       const openTurn = entry.stream?.openTurn
       if (openTurn) await contractRuntime.rejoinOpenTurn(sessionId, openTurn)
+      // With no turn the engine is heard again, too: it may wait for a command. Not awaited, so
+      // that a session is back at once, whatever its engine's host does.
+      else void contractRuntime.attachEngine(sessionId)
       return handle
     },
 

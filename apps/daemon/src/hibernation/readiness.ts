@@ -17,8 +17,8 @@
  *
  * A SESSION BEHIND A PROTOCOL DRIVER (`claude-sdk`, `codex-app-server`, …) HAS NO OBSERVER, so no
  * checkpoint and no looks (POD-9322). Its driver reports the turn itself, so only 1 and 4 must
- * hold. What the driver knows of work beyond the turn
- * is asked at the park (`hibernation/index.ts`), because it takes a read. A `headless` session
+ * hold. Whether its program tells of work left after a turn at all is checked at the park
+ * (`hibernation/index.ts`). A `headless` session
  * holds no process between turns, so a park would free nothing: never ready.
  *
  * MEMORY. The looks: lost on a restart, after which the observer looks twice again before a park.

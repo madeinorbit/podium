@@ -20,7 +20,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ObservedAgentState } from '@podium/harness'
 import { stateEventForObservation, turnEventForObservation } from '@podium/harness/driver/host'
-import { type AgentRuntimeState, type AgentState, asSessionId, type SessionId } from '@podium/model'
+import {
+  type AgentRuntimeState,
+  type AgentState,
+  asSessionId,
+  hasTurnEnded,
+  type SessionId,
+} from '@podium/model'
 import type { AgentObservation } from '@podium/protocol'
 import type { DaemonMessage, MachineReportBody, RuntimeEvent } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -1139,6 +1145,7 @@ describe('an agent that reports its own state (POD-9458)', () => {
     d.owner.report(id, waiting)
     expect(heard).toEqual([waiting])
     expect(d.owner.current(id)).toEqual(old)
+    expect(d.owner.selfReported(id)).toBe(true)
     const reported = d.set.length
     d.sink(seen(id, { kind: 'state_snapshot', state: idle }))
     // The daemon's own readers have the old form, the server the agent's word.
@@ -1153,12 +1160,27 @@ describe('an agent that reports its own state (POD-9458)', () => {
     next.sink(seen(id, { kind: 'state_snapshot', state: { ...idle, phase: 'working' } }, 1, 2))
     expect(next.owner.readAgent(id)).toEqual(waiting)
     expect(next.set).toEqual([])
+    expect(next.owner.selfReported(id)).toBe(true)
     // Another process has not said anything yet.
     next.owner.onSpawn(id, undefined)
+    expect(next.owner.selfReported(id)).toBe(false)
     next.sink(seen(id, { kind: 'state_snapshot', state: idle }, 1, 3))
     expect(next.owner.readAgent(id)).toMatchObject({ state: 'idle' })
     expect(next.owner.readAgent(id)?.waitingOn).toBeUndefined()
     next.close()
+  })
+
+  it('knows the turn by the name the server got, so that a stop that names it finds it', () => {
+    const d = daemonAt(tempDir())
+    const id = asSessionId(randomUUID())
+    d.sink(frame(id, turnStarted(1, at(0))))
+    d.sink(seen(id, { kind: 'prompt_submitted' }))
+    d.owner.report(id, { state: 'working', since: at(1), turnStartedAt: at(1) })
+    const known = d.set.at(-1)?.state.turnStartedAt
+    expect(known).toBe(at(1))
+    expect(d.owner.current(id)).toMatchObject({ phase: 'working', turnStartedAt: known })
+    expect(hasTurnEnded(d.owner.current(id), known)).toBe(false)
+    d.close()
   })
 
   it('reports each state in its old form, too, whatever the old detection saw', () => {

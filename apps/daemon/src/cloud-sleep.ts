@@ -33,7 +33,8 @@ interface SleepDeps {
   commands: Pick<CommandKinds, 'register'>
   rows(): readonly Pick<HeldSessionRecord, 'sessionId' | 'agentKind' | 'state'>[]
   state(id: SessionId): AgentState | undefined
-  workBeyondTurn(id: SessionId): Promise<boolean>
+  /** What else keeps a session's program busy: a message on its way, typed text, a request. */
+  sessionBusy(id: SessionId): Promise<boolean>
   terminals(): string[]
   viewer(): boolean
   commandRunning(): boolean
@@ -80,7 +81,7 @@ export function createCloudSleep(deps: SleepDeps) {
       if (
         row.state !== 'running' ||
         (state && stillAtWork(state)) ||
-        (await deps.workBeyondTurn(sessionId))
+        (await deps.sessionBusy(sessionId))
       ) {
         yield { reason: 'session', sessionId, program: row.agentKind }
       }
