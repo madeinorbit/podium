@@ -534,7 +534,8 @@ describe("an await's claim retirement is its own write", () => {
     const f = await makeFixture()
     const spawned = await relay(f, 'messages', 'spawnAgent', {
       issue: f.issueId,
-      harness: 'shell',
+      // Shells never report agent state. Use the oracle's simulated agent.
+      harness: 'claude-code',
       prompt: 'child work',
     })
     expect(spawned.ok, JSON.stringify(spawned.error)).toBe(true)
@@ -543,6 +544,14 @@ describe("an await's claim retirement is its own write", () => {
       f.o.reg,
       spawned.result as { sessionId: string; effectId: string },
     )
+    await f.o.reg.gateway.routeDaemonFrame(f.o.machineId, {
+      type: 'bind',
+      sessionId: asSessionId(child),
+      cmd: 'claude',
+      cwd: '/r/.worktrees/issue-1-mail',
+      agentKind: 'claude-code',
+      geometry: { cols: 80, rows: 24 },
+    })
     const at = new Date().toISOString()
     await reportToServer(f.o.reg, f.o.machineId, 'sessionAgentState', {
       sessionId: asSessionId(child),
