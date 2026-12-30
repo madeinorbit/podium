@@ -8,8 +8,8 @@ import { hostAgentsView, hostAgentsViewFromCounts, idleSessionSplit, occupiedRoo
 const ids = [asMachineId('a'), asMachineId('b'), undefined]
 const fixture = () => Array.from({ length: 4304 }, (_, i) => ({
   machineId: ids[i % 3], status: ['live', 'starting', 'hibernated', 'exited'][i % 4],
-  cwd: `/repo/${i % 20}`, archived: i % 7 === 0, resumable: i % 2 === 0,
-  agentState: { phase: ['working', 'compacting', 'idle', 'ended', 'needs_user', 'unknown'][i % 6] },
+  machineOnline: true, cwd: `/repo/${i % 20}`, archived: i % 7 === 0, resumable: i % 2 === 0,
+  agentState: { state: ['working', 'error', 'idle', undefined, 'blocked', 'unknown'][i % 6] },
 }) as SessionView)
 afterEach(() => { storeStats.enable(false); storeStats.reset() })
 
@@ -64,12 +64,12 @@ it('preserves legacy semantics across all material changes, removal and independ
   const check = () => expect(optimized(select(rows))).toEqual(legacy(rows))
   check()
   const first = select(rows)
-  rows = rows.map((s) => ({ ...s, title: 'changed', agentKind: 'shell' }))
+  rows = rows.map((s) => ({ ...s, title: 'changed', name: 'renamed' }))
   expect(select(rows)).toBe(first)
   const changes: Partial<SessionView>[] = [
     { machineId: asMachineId('b') }, { status: 'live' }, { archived: false },
     { cwd: '/moved' }, { resumable: true },
-    { agentState: { phase: 'needs_user' } as SessionView['agentState'] },
+    { agentState: { state: 'blocked' } as SessionView['agentState'] },
     { agentState: undefined },
   ]
   for (const change of changes) {

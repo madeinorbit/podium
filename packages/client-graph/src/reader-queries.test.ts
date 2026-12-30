@@ -1,6 +1,6 @@
 import { withKeyedInputs } from '@podium/client-core/test-support/keyed-inputs'
 import { headerView } from './header-views'
-import { liveFixture } from './live-fixture'
+import { reportAgents } from './live-fixture'
 import { omitGone } from './lookup'
 import { settingsView } from './settings-views'
 // @vitest-environment happy-dom
@@ -203,7 +203,7 @@ function fixture(scale = 1, bootOnly = false) {
       issueId: 'cold-issue-0',
       machineId: 'query-host',
       lastActiveAt: '2026-10-02T12:00:00Z',
-      agentState: { phase: 'working', since: '2026-10-03T12:00:00Z' },
+      agentState: { state: 'working', since: '2026-10-03T12:00:00Z' },
     }),
   )
   rows.push(session('a-twin', { resume: { kind: 'codex-thread', value: 'query-twin' } }))
@@ -234,7 +234,7 @@ function fixture(scale = 1, bootOnly = false) {
     schedule: () => () => {},
   })
   pool.apply({ type: 'replace', rows })
-  liveFixture(pool).metric('query-host', { machineId: 'query-host' } as never)
+  reportAgents(pool).metric('query-host', { machineId: 'query-host' } as never)
   const mobile = new MobileInboxSource(
     { replica: { getCursor: () => 1, subscribeCursor: () => () => {} } } as never,
     pool,
@@ -597,7 +597,7 @@ describe('readers behind declared cold questions', () => {
       const session = f.rows.find((row) => row.id === 'host')!
       const unchangedMembership = {
         ...session,
-        value: { ...(session.value as object), agentState: { phase: 'idle' } },
+        value: { ...(session.value as object), agentState: { state: 'idle', outcome: 'done' } },
       } as RowRecord
       f.pool.apply({ type: 'update', rows: [unchangedMembership] })
       expect(reads).toHaveBeenCalledTimes(1)

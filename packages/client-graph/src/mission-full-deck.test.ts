@@ -1,9 +1,10 @@
 import { observableFixtureKeys } from '@podium/client-core/test-support/ui'
 import type { RoutedUiState } from '@podium/client-core/ui-state'
+import { type AgentRuntimeState, agentStateOfRecord } from '@podium/model'
 import { autorun, runInAction } from 'mobx'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fullDevice } from './full-device-fixture'
-import { liveFixture } from './live-fixture'
+import { reportAgents } from './live-fixture'
 import type { FullDeck } from './mission-full-deck'
 import { MissionScreen } from './mission-screen'
 import { attachMissionTestPreferences } from './mission-screen.test.fixture'
@@ -40,9 +41,13 @@ const issue = (id: string, seq: number, parentId: string | null, patch: Row = {}
   readAt: stamp,
   ...patch,
 })
+/** The machine every agent runs on. */
+const HOST = 'host'
+/** `phase` is what the old detection stored, read as the row source reads it. */
 const session = (sessionId: string, issueId: string, phase: string, patch: Row = {}): Row => ({
   sessionId,
   issueId,
+  machineId: HOST,
   cwd: '/synthetic',
   title: `Agent ${sessionId}`,
   name: `Agent ${sessionId}`,
@@ -53,7 +58,7 @@ const session = (sessionId: string, issueId: string, phase: string, patch: Row =
   lastActiveAt: stamp,
   readAt: stamp,
   unread: false,
-  agentState: { phase },
+  agentState: agentStateOfRecord({ phase, since: stamp } as AgentRuntimeState),
   ...patch,
 })
 
@@ -154,6 +159,7 @@ async function open(fixture = mission(), lazy?: PoolLazyOptions) {
     new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) }, undefined, lazy),
   )
   pools.push(pool)
+  reportAgents(pool).online(HOST, true)
   // The product's device preferences are observable (UiStore); so is this port.
   attachPreferenceSource(pool, observableFixtureKeys(ui))
   pool.apply({
@@ -825,7 +831,7 @@ describe('execution buckets', () => {
       ],
     })
     runInAction(() =>
-      liveFixture(pool).live.applyActivityFeed([
+      reportAgents(pool).live.applyActivityFeed([
         {
           kind: 'snapshot',
           entries: [{ id: 'shell', activityAt: stamp, busy: true, live: true, agent: null }],
@@ -863,13 +869,15 @@ describe('execution buckets', () => {
     }
     const { full, pool } = await open(fixture)
     const rebuilt = rollupInputsOf({ ...pool.visibleInputs, missionBucket: undefined })
-    expect(rebuilt.missionBucket?.('work')).toBe('working')
+    // Its offer asks for an answer, which comes before the work it still does (D5).
+    expect(rebuilt.missionBucket?.('work')).toBe('waiting')
+    expect(rebuilt.missionBucket?.('design')).toBe('working')
     expect(rebuilt.missionBucket?.('history')).toBe('waiting')
     expect(tracked(() => full.buckets)).toEqual({
       total: 6,
       done: 1,
-      working: 2,
-      waiting: 2,
+      working: 1,
+      waiting: 3,
       todo: 1,
     })
     expect(tracked(() => full.computing)).toBe(true)
@@ -905,7 +913,7 @@ it('keeps shared launch defaults while Full uses only each member’s private ro
       sessions: [
         session('alice-run', 'root', 'working', {
           ownerUserId: 'mem-alice',
-          agentState: { phase: 'working', nativeSubagentCount: 1 },
+          agentState: { state: 'working' },
         }),
       ],
     },

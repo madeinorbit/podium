@@ -1,5 +1,5 @@
+import type { SessionFixture as SessionView } from '@podium/client-core/demo'
 import type { IssueViewModel } from '@podium/client-core/replica'
-import type { SessionView } from '@podium/client-core/session-values'
 import {
   deckDestinationFor,
   issueDisplayTitle,
@@ -306,7 +306,7 @@ describe('declared issue page', () => {
         task('tip', { seq: 3, deps: [{ id: 'hop', type: 'discovered-from' }] }),
         task('unrelated'),
       ],
-      [seat('worker', 'tip', { agentState: { phase: 'working' } }), seat('elsewhere', 'unrelated')],
+      [seat('worker', 'tip', { agentState: { state: 'working' } }), seat('elsewhere', 'unrelated')],
     )
     const page = ctx.views.row('root')
     const world = ctx.world(),
@@ -460,9 +460,9 @@ describe('declared issue page', () => {
       }),
     ]
     const ctx = open(rows, [
-      seat('worker', 'root', { name: 'Visible name', agentState: { phase: 'working' } }),
+      seat('worker', 'root', { name: 'Visible name', agentState: { state: 'working' } }),
       seat('shell', 'root', { agentKind: 'shell' }),
-      seat('waiting', 'root', { agentState: { phase: 'waiting' } }),
+      seat('waiting', 'root', { agentState: { state: 'unknown' } }),
       seat('twin-a', 'root', {
         status: 'hibernated',
         resume: { kind: 'codex-thread', value: 'same' },
@@ -611,7 +611,7 @@ describe('declared issue page', () => {
       )
       ctx.patch('issue', 'child', task('child', { parentId: 'root', stage: 'done' }))
       ctx.patch('issue', 'other', task('other', { deps: [{ id: 'root', type: 'relates' }] }))
-      ctx.patch('session', 'worker', seat('worker', 'other', { agentState: { phase: 'waiting' } }))
+      ctx.patch('session', 'worker', seat('worker', 'other', { agentState: { state: 'unknown' } }))
       expect(ctx.check()).toMatchObject({ differences: 0, pending: 0 })
       const value = tracked(() => poolIssuePageFields(ctx.pool, 'root'))
       expect(value).toMatchObject({

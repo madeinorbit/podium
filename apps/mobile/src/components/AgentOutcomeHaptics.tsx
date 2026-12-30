@@ -1,9 +1,9 @@
-import type { SessionMeta } from '@podium/model'
+import type { SessionModel } from '@podium/client-graph/models'
 
-/** A stable identity for one errored-state arrival, or null outside that phase. */
-export function agentErrorKey(session: SessionMeta): string | null {
-  if (session.agentState?.phase !== 'errored') return null
-  return `${session.agentState.since}:${session.agentState.error?.class ?? 'unknown'}`
+/** A stable identity for one arrival of an error, or null outside one. */
+export function agentErrorKey({ agentNow }: Pick<SessionModel, 'agentNow'>): string | null {
+  const { state } = agentNow
+  return state?.state === 'error' ? `${state.since}:${state.error?.class ?? 'unknown'}` : null
 }
 
 /**

@@ -33,7 +33,7 @@ const issue = (over: Partial<IssueCloseSubject> = {}): IssueCloseSubject => ({
   ...over,
 })
 
-const working = { phase: 'working', since: 'now', nativeSubagentCount: 0 } as const
+const working = { state: 'working', since: 'now' } as const
 const offer = { message: 'Choose a direction', actions: [], createdAt: 'now' }
 
 describe('issue close concerns', () => {

@@ -6,7 +6,7 @@ import { hostOf, type SessionModel } from '../models'
 import type { SliceSession } from '../shared/slice-types'
 import { LOADING, type Loaded as LoadedRow, type RoleVerdict, roleVerdictOf, type SeatVerdict } from './rollup'
 import { roleWaiting, roleWorking, type SidebarSessionFacts, type SidebarSessionOrder } from './sidebar-row'
-import { type Retention, retentionOf, type SessionVisibility, withLiveBusy } from './visible'
+import { type Retention, retentionOf, type SessionVisibility, withLiveReadings } from './visible'
 
 /** Retention and display contributions of a session in the worklist. */
 export class WorklistSession implements SessionVisibility {
@@ -23,7 +23,8 @@ export class WorklistSession implements SessionVisibility {
   }
 
   private readRetention(): Retention | null {
-    return retentionOf(this.host.visibleInputs.sessionRow(this.id))
+    const row = this.host.visibleInputs.sessionRow(this.id)
+    return retentionOf(row && withLiveReadings(this.host.visibleInputs, this.id, row))
   }
 
   get phase() { return this.session.motion }
@@ -99,8 +100,8 @@ export class WorklistSession implements SessionVisibility {
   }
 
   private get verdictRow(): SliceSession {
-    // Joined with the session's live busy reading where a roll-up asks for it.
-    return withLiveBusy(
+    // Joined with the session's live readings where a roll-up asks for it.
+    return withLiveReadings(
       this.host.visibleInputs,
       this.id,
       this.host.visibleInputs.loadedSession(this.id) as SliceSession,

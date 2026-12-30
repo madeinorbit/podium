@@ -44,7 +44,7 @@ import { ReadingCacheService } from '../runtime-root/services/reading-cache-serv
 import { TabPruningService } from '../runtime-root/services/tab-pruning-service'
 import { ViewStateService } from '../runtime-root/services/view-state-service'
 import type { FeedSinkPort, SocketHubOptions } from '../socket-transport'
-import { createNotificationSounds, type SessionPhaseChange } from '../sound/notification-sounds'
+import { type AgentChangeSource, createNotificationSounds } from '../sound/notification-sounds'
 import { openLegacyDeviceKeys } from '../ui/draft-storage'
 import { createUiKeys } from '../ui/keys'
 import { LayoutAccess } from '../ui/layout-access'
@@ -301,19 +301,20 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
   private pendingSessionNavigation: string | undefined
   private prevRoute: RouteState | undefined = undefined
   private offs: Array<() => void> = []
-  private sessionPhases: (() => readonly SessionPhaseChange[]) | undefined
+  private agentChanges: AgentChangeSource | undefined
   private sounds: ReturnType<typeof createNotificationSounds> | undefined
 
-  /** The pool supplies only addressed phase edges; runtime owns the reaction. */
-  readonly attachSessionPhases = (read: () => readonly SessionPhaseChange[]): (() => void) => {
-    if (this.sessionPhases) throw new Error('Session phases already attached')
+  /** The pool supplies the agents that moved and which sessions are archived; the runtime owns
+   *  the reaction. */
+  readonly attachAgentChanges = (source: AgentChangeSource): (() => void) => {
+    if (this.agentChanges) throw new Error('Agent changes already attached')
     this.sounds?.stop()
-    this.sessionPhases = read
+    this.agentChanges = source
     if (this.started) this.sounds?.start()
     return () => {
-      if (this.sessionPhases !== read) return
+      if (this.agentChanges !== source) return
       this.sounds?.stop()
-      this.sessionPhases = undefined
+      this.agentChanges = undefined
     }
   }
   readonly drafts: DraftStore
@@ -759,12 +760,13 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
     })
     this.sounds ??= createNotificationSounds({
       ui: this.deviceState,
-      phases: () => this.sessionPhases?.() ?? [],
+      changes: () => this.agentChanges?.changes() ?? [],
+      archived: (id) => this.agentChanges?.archived(id) ?? false,
       visibleSessionIds: () => this.userFocusNow().visibleSessionIds ?? [],
     })
     // The provider starts the runtime before attaching the pool. Wait for its
-    // observable source; attachSessionPhases starts sounds when it arrives.
-    if (this.sessionPhases) this.sounds.start()
+    // observable source; attachAgentChanges starts sounds when it arrives.
+    if (this.agentChanges) this.sounds.start()
     offs.push(() => this.sounds?.stop())
   }
 

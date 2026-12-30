@@ -1,6 +1,7 @@
 import '@podium/client-graph/synced-models'
 import { autorun, runInAction } from 'mobx'
 import { describe, expect, it } from 'vitest'
+import { reportAgents } from '../live-fixture'
 import { MobxPool } from '../pool'
 import type { RowRecord } from '../shared/source'
 import {
@@ -47,10 +48,10 @@ type Row = Record<string, unknown>
 
 const STAGES = ['planning', 'in_progress', 'review', 'done', 'done', 'proposed'] as const
 const PHASES = [
-  { phase: 'working', since: at(30) },
+  { state: 'working', since: at(30) },
   { phase: 'waiting', since: at(20) },
-  { phase: 'needs_user', since: at(10) },
-  { phase: 'idle', since: at(5), idle: { kind: 'done' } },
+  { state: 'blocked', since: at(10) },
+  { state: 'idle', since: at(5), outcome: 'done' },
 ] as const
 
 function issueOf(id: string, n: number, parentId: string | null, next: () => number): Row {
@@ -227,6 +228,7 @@ interface Run {
 /** A pool with the root, and the sidebar's readers on every issue row from the start. */
 function openPool(ids: readonly string[], root: Row): Run {
   const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) })
+  reportAgents(pool)
   pool.apply({ type: 'replace', rows: [issueRecord(root)] })
   const worklist = worklistView(pool)
   const stop = autorun(() => {

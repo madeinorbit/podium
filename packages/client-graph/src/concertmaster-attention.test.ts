@@ -9,6 +9,7 @@ import { agentBadge, motionPhase, sessionDotTone } from '@podium/client-core/val
 import type { SeatSessionFacts } from '@podium/model/browser'
 import { describe, expect, it } from 'vitest'
 import { seedInstancePreferences } from './instance-preferences-fixture'
+import { reportAgents } from './live-fixture'
 import { MobxPool } from './pool'
 import type { SliceSession } from './shared/slice-types'
 import { sidebarSessionFacts } from './worklist/sidebar-row'
@@ -25,12 +26,13 @@ const row = (patch: object = {}) =>
     createdAt: stamp,
     lastActiveAt: stamp,
     concertmaster: true,
-    agentState: { phase: 'idle', since: stamp, idle: { kind: 'done' }, nativeSubagentCount: 0 },
+    agentState: { state: 'idle', since: stamp, outcome: 'done' },
     ...patch,
   }) as SliceSession
 
 function poolWith(value: SliceSession, feature: boolean) {
   const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) })
+  reportAgents(pool)
   pool.apply({
     type: 'replace',
     rows: [{ kind: 'session', id: value.sessionId, value: value as never }],
@@ -70,7 +72,7 @@ describe("a Concertmaster's open ask", () => {
   it('the sidebar rules read it as a non-offer ask, even while the agent works', () => {
     const working = row({
       concertmasterAskedAt: asked,
-      agentState: { phase: 'working', since: stamp, nativeSubagentCount: 0 },
+      agentState: { state: 'working', since: stamp },
     })
     const facts = working as SeatSessionFacts
     expect(attentionGroup(facts)).toBe('needsYou')

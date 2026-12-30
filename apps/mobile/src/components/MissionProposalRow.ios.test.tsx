@@ -1,5 +1,5 @@
+import type { SessionFixture as SessionView } from '@podium/client-core/demo'
 import type { IssueViewModel } from '@podium/client-core/replica'
-import type { SessionView } from '@podium/client-core/session-values'
 import { ROW_WINDOW_SIZE } from '@podium/client-graph/row-window'
 import { asIssueId, asSessionId } from '@podium/model'
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
@@ -776,6 +776,7 @@ it.each([
     ({
       sessionId: asSessionId(id),
       issueId,
+      machineId: 'desk',
       agentKind: 'claude-code',
       observedModel: 'claude-opus-5-5',
       title: id,
@@ -798,6 +799,7 @@ it.each([
       fullDevice: true,
       issues: [root, task],
       sessions: [worker('lead', root.id), worker('helper', task.id)],
+      linkedMachines: ['desk'],
     },
   )
   const taskRow = screen.getByTestId('deck-task')

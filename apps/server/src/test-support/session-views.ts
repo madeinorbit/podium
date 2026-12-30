@@ -18,10 +18,16 @@ export async function clientSessionViews(registry: SessionRegistry, rows?: Sessi
     },
     ['sessionUserState', 'machine', 'repo'],
   )
-  return sessionViews(rows ?? (await registry.live.sessions.listSessions(undefined, 'rpc')), {
+  const records = rows ?? (await registry.live.sessions.listSessions(undefined, 'rpc'))
+  const views = sessionViews(records, {
     userId,
     userStates: snapshot.sessionUserStates ?? [],
     machines: snapshot.machines ?? [],
     repos: snapshot.repos ?? [],
+  })
+  // The apps no longer read the record's old state; a server test still asserts on it (POD-9453).
+  return views.map((view, at) => {
+    const { agentState } = records[at] as SessionMeta
+    return { ...view, agentState }
   })
 }

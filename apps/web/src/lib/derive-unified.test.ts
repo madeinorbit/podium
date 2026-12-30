@@ -1,5 +1,18 @@
 import type { SessionView, SessionViewInput } from '@podium/client-core/session-values'
-import { archivedSessionsForIssue, archivedSessionsForWorktreePath, branchRollup, type IssueNavigationModel, mostUrgentSession, type RepoNavView, repoUsageAt, rowUnreadEmphasized, sessionUrgencyRank, spawnTargetForRepo, type UnifiedWorkRow, type WorktreeNavView } from '@podium/client-core/values'
+import {
+  archivedSessionsForIssue,
+  archivedSessionsForWorktreePath,
+  branchRollup,
+  type IssueNavigationModel,
+  mostUrgentSession,
+  type RepoNavView,
+  repoUsageAt,
+  rowUnreadEmphasized,
+  sessionUrgencyRank,
+  spawnTargetForRepo,
+  type UnifiedWorkRow,
+  type WorktreeNavView,
+} from '@podium/client-core/values'
 import {
   asMachineId,
   isIssueDeferred,
@@ -19,6 +32,7 @@ function sess(id: string, cwd: string, over: Partial<SessionViewInput> = {}): Se
     lastActiveAt: new Date(NOW - HOUR).toISOString(),
     agentKind: 'claude-code',
     status: 'live',
+    machineOnline: true,
     busy: false,
     archived: false,
     title: 't',
@@ -27,12 +41,12 @@ function sess(id: string, cwd: string, over: Partial<SessionViewInput> = {}): Se
 }
 
 const needsYou = (id: string, cwd: string, over: Partial<SessionViewInput> = {}): SessionView =>
-  sess(id, cwd, { agentState: { phase: 'needs_user' }, ...over } as Partial<SessionViewInput>)
+  sess(id, cwd, { agentState: { state: 'blocked' }, ...over } as Partial<SessionViewInput>)
 const working = (id: string, cwd: string): SessionView =>
-  sess(id, cwd, { agentState: { phase: 'working' } } as Partial<SessionViewInput>)
+  sess(id, cwd, { agentState: { state: 'working' } } as Partial<SessionViewInput>)
 const idle = (id: string, cwd: string, over: Partial<SessionViewInput> = {}): SessionView =>
   sess(id, cwd, {
-    agentState: { phase: 'idle', idle: { kind: 'done' } },
+    agentState: { state: 'idle', outcome: 'done' },
     ...over,
   } as Partial<SessionViewInput>)
 
@@ -304,5 +318,4 @@ describe('branchRollup (POD-171 L4)', () => {
     expect(branchRollup([root, mid, leaf, settled, ghost], 'root')).toEqual({ total: 3, done: 1 })
     expect(branchRollup([root, mid, leaf, settled, ghost], 'leaf')).toEqual({ total: 0, done: 0 })
   })
-
 })

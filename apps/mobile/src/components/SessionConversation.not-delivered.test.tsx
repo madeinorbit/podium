@@ -1,4 +1,4 @@
-import type { SessionView } from '@podium/client-core/session-values'
+import type { SessionFixture as SessionView } from '@podium/client-core/demo'
 /**
  * A MESSAGE THE SERVER GAVE UP ON STAYS VISIBLE IN THE SESSION CHAT [POD-4704].
  *

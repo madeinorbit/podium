@@ -26,7 +26,7 @@ import { type CheckRow, compareSidebarSnapshots } from './sidebar-check'
 
 export function paneComparable(row: SessionView | undefined, now: number): Record<string, unknown> {
   if (!row) return { present: false }
-  const phase = row.agentState?.phase
+  const state = row.agentState?.state
   return {
     present: true,
     ...Object.fromEntries(
@@ -49,8 +49,7 @@ export function paneComparable(row: SessionView | undefined, now: number): Recor
     canHibernate:
       row.status === 'live' &&
       row.resumable === true &&
-      phase !== 'working' &&
-      phase !== 'compacting',
+      state !== 'working',
     dockDead: row.archived || row.status === 'exited',
     dockParked: !row.archived && row.status === 'hibernated',
   }

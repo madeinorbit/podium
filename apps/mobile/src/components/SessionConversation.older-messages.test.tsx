@@ -1,4 +1,4 @@
-import type { SessionView } from '@podium/client-core/session-values'
+import type { SessionFixture as SessionView } from '@podium/client-core/demo'
 import type { MachineWire, TranscriptItem } from '@podium/model'
 import { cleanup, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'

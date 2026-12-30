@@ -211,7 +211,30 @@ export function savedOfAgentState(state: AgentState, observedAt: string): Sessio
 
 /** The state a saved row says, with its content. */
 export function agentStateOfSaved(saved: SessionAgentStateSaved): AgentState {
-  const content = JSON.parse(saved.contentJson ?? '{}') as Pick<AgentState, 'need' | 'error'>
+  return stateOf(saved, JSON.parse(saved.contentJson ?? '{}') as AgentStateContent)
+}
+
+/**
+ * The state the wire value says. Of a request it names the kind alone. An error that does not say
+ * whether it can be retried reads as one a person may retry: the server still decides.
+ */
+export function agentStateOfLive(live: SessionAgentStateLive): AgentState {
+  const { needKind, errorClass, errorRetryable, errorDetail } = live
+  return stateOf(live, {
+    ...(needKind && { need: { kind: needKind } }),
+    ...(errorClass !== null && {
+      error: {
+        class: errorClass,
+        retryable: errorRetryable ?? true,
+        ...(errorDetail && { detail: errorDetail }),
+      },
+    }),
+  })
+}
+
+type AgentStateContent = Pick<AgentState, 'need' | 'error'>
+
+function stateOf(saved: SessionAgentStateLive, content: AgentStateContent): AgentState {
   const waitingOn = {
     agents: saved.waitingAgents,
     commands: saved.waitingCommands,

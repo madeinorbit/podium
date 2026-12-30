@@ -356,7 +356,7 @@ function Harness() {
           session={
             {
               agentState: {
-                phase: scene.activity?.tone === 'working' ? 'working' : 'needs_user',
+                state: scene.activity?.tone === 'working' ? 'working' : 'blocked',
                 since: time(0),
               },
             } as never
@@ -518,7 +518,7 @@ const HandoverHarness = observer(function HandoverHarness({
           loadOlder={noop}
           sessionId={sessionId}
           cwd="/repo"
-          session={{ agentState: { phase: 'working', since: time(0) } } as never}
+          session={{ agentState: { state: 'working', since: time(0) } } as never}
           httpOrigin="http://offline.invalid"
           openFile={noop}
           onOpenImage={noop}

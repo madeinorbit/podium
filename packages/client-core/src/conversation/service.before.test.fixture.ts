@@ -29,7 +29,11 @@ export interface ConversationSession {
   status?: string
   lastActiveAt?: string | null
   busy?: boolean | null
-  agentState?: { phase?: string; since?: string; error?: ConversationContext['agentError'] } | null
+  agentState?: {
+    state?: ConversationContext['agentStateName']
+    since?: string
+    error?: ConversationContext['agentError']
+  } | null
   offer?: SessionOffer | null
 }
 
@@ -122,7 +126,7 @@ export class Conversation {
     const session = this.options.readSession?.()
     return {
       agentSince: session?.agentState?.since,
-      agentPhase: session?.agentState?.phase,
+      agentStateName: session?.agentState?.state,
       agentError: session?.agentState?.error,
       offer: session?.offer,
       canInterrupt: nativeSessionCanInterrupt(session?.status),

@@ -185,7 +185,7 @@ describe('IssueCloseSheet', () => {
     // so the sheet falls back to the plain close it would never have raised.
     open({
       issue: issue(),
-      sessions: [session({ agentState: { phase: 'idle', since: 'now', nativeSubagentCount: 0 } })],
+      sessions: [session({ agentState: { phase: 'idle', since: 'now', nativeSubagentCount: 0 } as never })],
     })
 
     expect(screen.getByText('Close this task?')).toBeTruthy()

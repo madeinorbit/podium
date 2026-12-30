@@ -408,11 +408,11 @@ describe('validateSources', () => {
       ...agentState,
       parts: {
         ...agentState.parts,
-        tokensUsed: { type: 'number', source: { schema: 'AgentRuntimeState' } },
+        tokensUsed: { type: 'number', source: { schema: 'AgentState' } },
       },
     }
     expect(validateSources(schema).join('\n')).toMatch(
-      /agentState\.tokensUsed: "tokensUsed" is not a property of AgentRuntimeState/,
+      /agentState\.tokensUsed: "tokensUsed" is not a property of AgentState/,
     )
   })
 

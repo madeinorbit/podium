@@ -20,7 +20,13 @@ import { type IssueNavigationModel, isEmptyDraftVessel, issueAbandoned } from '.
 import { sessionParked, sessionPresentOnTask } from './fleet'
 import { agentLabel } from './quota'
 import { sessionsForIssueNav } from './session-ownership'
-import { isSessionWorking, motionPhase, sessionErrored, sessionErrorLabel } from './session-status'
+import {
+  isSessionWorking,
+  motionPhase,
+  nativeSubagentCountOf,
+  sessionErrored,
+  sessionErrorLabel,
+} from './session-status'
 
 export { isFinished as issueClosed } from '@podium/model/browser'
 
@@ -1877,24 +1883,13 @@ export interface NativeSubagentRow {
 }
 
 export function nativeSubagentRows(session: SessionView): NativeSubagentRow[] {
-  const state = session.agentState
-  const named = state?.nativeSubagents ?? []
-  const missing = Math.max(0, (state?.nativeSubagentCount ?? 0) - named.length)
   const working = isSessionWorking(session)
-  return [
-    ...named.map((agent) => ({
-      id: agent.id,
-      type: agent.type?.trim() || 'subagent',
-      working,
-      anonymous: false,
-    })),
-    ...Array.from({ length: missing }, (_, index) => ({
-      id: `native-${index + 1}`,
-      type: 'subagent',
-      working,
-      anonymous: true,
-    })),
-  ]
+  return Array.from({ length: nativeSubagentCountOf(session) }, (_, index) => ({
+    id: `native-${index + 1}`,
+    type: 'subagent',
+    working,
+    anonymous: true,
+  }))
 }
 
 /**

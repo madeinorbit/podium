@@ -95,21 +95,19 @@ it('uses only a live native interaction when state announces a question outside 
       ],
     },
   })
-  const announced = pendingAskFromState(undefined, 'live', 'working', false, row)
+  const announced = pendingAskFromState(undefined, 'live', false, row)
   expect(announced?.item.toolInputJson).toContain('Current?')
   expect(matchesQuestionInteraction(row, announced?.item.toolInputJson ?? '')).toBe(true)
   expect(
-    pendingAskFromState(undefined, 'live', 'working', false, { ...row, answerable: 'structured' }),
+    pendingAskFromState(undefined, 'live', false, { ...row, answerable: 'structured' }),
   ).toBeNull()
   expect(
-    pendingAskFromState(undefined, 'live', 'working', false, {
+    pendingAskFromState(undefined, 'live', false, {
       ...row,
       source: 'screen-classifier',
     }),
   ).toBeNull()
-  expect(
-    pendingAskFromState(undefined, 'live', 'working', false, { ...row, status: 'superseded' }),
-  ).toBeNull()
+  expect(pendingAskFromState(undefined, 'live', false, { ...row, status: 'superseded' })).toBeNull()
 })
 
 describe('ask question view model', () => {
@@ -191,7 +189,7 @@ describe('ask question view model', () => {
     const need = { kind: 'question' as const, interview }
 
     it('synthesizes the block the card already knows how to render', () => {
-      const block = pendingAskFromState(need, 'live', 'needs_user', false)
+      const block = pendingAskFromState(need, 'live', false)
       expect(block).not.toBeNull()
       const questions = parseAskQuestions(block?.item.toolInputJson)
       expect(questions[0]?.question).toBe('Which way?')
@@ -201,40 +199,34 @@ describe('ask question view model', () => {
     })
 
     it('stands down the moment the transcript has a pending question of its own', () => {
-      expect(pendingAskFromState(need, 'live', 'needs_user', true)).toBeNull()
+      expect(pendingAskFromState(need, 'live', true)).toBeNull()
     })
 
-    // The hand-back needs no id matching: answering moves the session out of
-    // needs_user, which is the whole condition.
+    // The hand-back needs no id matching: answering moves the agent out of
+    // `blocked`, and its state then has no need.
     it('disappears when the wait ends', () => {
-      expect(pendingAskFromState(need, 'live', 'working', false)).toBeNull()
-      expect(pendingAskFromState(need, 'live', 'idle', false)).toBeNull()
+      expect(pendingAskFromState(undefined, 'live', false)).toBeNull()
     })
 
     it('draws nothing for a wait that is not a question, or a session that cannot answer', () => {
-      expect(pendingAskFromState({ kind: 'permission' }, 'live', 'needs_user', false)).toBeNull()
-      expect(pendingAskFromState(need, 'hibernated', 'needs_user', false)).toBeNull()
-      expect(pendingAskFromState(undefined, 'live', 'needs_user', false)).toBeNull()
+      expect(pendingAskFromState({ kind: 'permission' }, 'live', false)).toBeNull()
+      expect(pendingAskFromState(need, 'hibernated', false)).toBeNull()
+      expect(pendingAskFromState(undefined, 'live', false)).toBeNull()
     })
 
     // An older daemon reports the wait without the ask. A card with no questions
     // is worse than none — it would claim the operator can act and give them
     // nothing to act on — so the feed keeps its old behaviour there.
     it('draws nothing when the channel carried no questions', () => {
-      expect(pendingAskFromState({ kind: 'question' }, 'live', 'needs_user', false)).toBeNull()
+      expect(pendingAskFromState({ kind: 'question' }, 'live', false)).toBeNull()
       expect(
-        pendingAskFromState(
-          { kind: 'question', interview: { questions: [] } },
-          'live',
-          'needs_user',
-          false,
-        ),
+        pendingAskFromState({ kind: 'question', interview: { questions: [] } }, 'live', false),
       ).toBeNull()
     })
 
     it('keeps one identity across restatements so a half-made selection survives', () => {
-      const a = pendingAskFromState(need, 'live', 'needs_user', false)
-      const b = pendingAskFromState(need, 'live', 'needs_user', false)
+      const a = pendingAskFromState(need, 'live', false)
+      const b = pendingAskFromState(need, 'live', false)
       expect(a?.item.id).toBe(b?.item.id)
     })
   })

@@ -30,7 +30,7 @@ import {
 } from '@podium/client-graph/shared/schema'
 import {
   AgentProfileWire,
-  AgentRuntimeState,
+  AgentState,
   AutomationRunWire,
   AutomationWire,
   CheckoutWire,
@@ -140,7 +140,7 @@ export const MODEL_SCHEMAS: Readonly<Record<ModelSchemaName, ShapeCarrier>> = {
   IssueDepWire,
   IssueDepProjection,
   SessionMeta,
-  AgentRuntimeState,
+  AgentState,
   SessionOffer,
   SessionUserStateWire,
   ResumeRef,

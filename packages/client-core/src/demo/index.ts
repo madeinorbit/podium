@@ -1,4 +1,12 @@
 export {
+  type FedSession,
+  feedAgent,
+  fixtureFeedEntries,
+  joinedSession,
+  type SessionFixture,
+  storedSession,
+} from './agent-feed'
+export {
   DEMO_HOST_METRICS,
   DEMO_ISSUES,
   DEMO_MACHINES,

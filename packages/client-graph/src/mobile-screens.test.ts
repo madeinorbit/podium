@@ -343,7 +343,7 @@ it('keeps phone mission member visits flat on a seated heartbeat at 1x and 4x', 
       archived: false,
       createdAt: '2026-01-01T00:00:00Z',
       lastActiveAt: '2026-01-01T00:00:00Z',
-      agentState: { phase: 'working' },
+      agentState: { state: 'working' },
     }
     const { pool, reader } = await setup(
       [

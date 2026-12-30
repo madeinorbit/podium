@@ -3,7 +3,7 @@ import { randomUUID } from '@podium/client-core/id'
 import type { UiStore } from '@podium/client-core/ui'
 import type { ChatBlock, ComposerState } from '@podium/client-core/values'
 import { OPTIMISTIC_SEND_CEILING_MS } from '@podium/client-core/values'
-import { asMutationId, type SessionId, type SessionOffer } from '@podium/model'
+import { type AgentState, asMutationId, type SessionId, type SessionOffer } from '@podium/model'
 import type { RuntimeAttachmentRef } from '@podium/protocol/daemon'
 import { compareStructural, computed, observable, reaction, runInAction } from 'mobx'
 import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from 'react'
@@ -35,7 +35,7 @@ export interface ModelSendOptions {
     | {
         agentState?:
           | {
-              phase?: string
+              state?: AgentState['state']
               since?: string
               error?: { class: string; retryable: boolean; detail?: string }
             }
@@ -152,7 +152,7 @@ export function useModelSend(options: ModelSendOptions): ModelSendResult {
             const p = latest.get()
             return {
               agentSince: p.session?.agentState?.since,
-              agentPhase: p.session?.agentState?.phase,
+              agentStateName: p.session?.agentState?.state,
               agentError: p.session?.agentState?.error,
               offer: p.session?.offer,
               canInterrupt: p.canInterrupt,

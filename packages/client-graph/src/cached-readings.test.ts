@@ -51,7 +51,7 @@ const session = (id: Id) => ({
   createdAt: RECORD[id],
   lastActiveAt: RECORD[id],
   readAt: iso(T0 + 3_000),
-  agentState: { phase: 'working', since: RECORD[id] },
+  agentState: { state: 'working', since: RECORD[id] },
 })
 
 /** A cached `session.activity` value at `ms`, every flag set to `flag`. */

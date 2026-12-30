@@ -15,7 +15,7 @@ import { autorun, runInAction } from 'mobx'
 import { describe, expect, it } from 'vitest'
 import { liveFixture } from './live-fixture'
 import { MobxPool } from './pool'
-import { verdictPartOf, withLiveBusy } from './worklist/visible'
+import { verdictPartOf, withLiveReadings } from './worklist/visible'
 
 const NOW = Date.parse('2026-11-10T00:00:00Z')
 const at = new Date(NOW).toISOString()
@@ -32,7 +32,7 @@ const shell = (id: string, status = 'live') => ({
 const agent = (id: string) => ({
   ...shell(id),
   agentKind: 'codex',
-  agentState: { phase: 'idle', since: at, nativeSubagentCount: 0, idle: { kind: 'done' } },
+  agentState: { state: 'idle', since: at, outcome: 'done' },
 })
 
 const busyActivity = (busy: boolean) => ({
@@ -135,11 +135,12 @@ describe("a session's live readings", () => {
       expect(verdicts.at(-1)).toBe(false)
       stop()
 
-      // The stored row is read through a copy only while busy; never written.
+      // The stored row is read through a copy, busy only while it is; never written.
       const row = pool.visibleInputs.loadedSession('sh')
-      expect(typeof row === 'object' && row && withLiveBusy(pool.visibleInputs, 'sh', row)).toBe(
-        row,
-      )
+      if (typeof row !== 'object') throw new Error('Missing fixture shell')
+      expect(withLiveReadings(pool.visibleInputs, 'sh', row)).not.toHaveProperty('busy')
+      expect(pool.visibleInputs.loadedSession('sh')).toBe(row)
+      expect(row).not.toHaveProperty('machineOnline')
     } finally {
       pool.dispose()
     }

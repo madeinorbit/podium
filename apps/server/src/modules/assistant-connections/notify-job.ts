@@ -19,6 +19,7 @@
 import {
   type AgentState,
   type AssistantConnectionId,
+  agentStateOfRecord,
   asAssistantConnectionId,
   asMutationId,
   asSessionId,
@@ -143,6 +144,7 @@ async function bodyOf(
               node.sessions.find((seat) => seat.sessionId === row.id)?.word ??
               sessionStanding({
                 ...row,
+                agentState: agentStateOfRecord(row.agentState),
                 machineOnline: undefined,
                 messageWaiting: messageWaiting(row),
               }).word,

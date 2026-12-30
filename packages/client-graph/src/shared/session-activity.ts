@@ -1,7 +1,8 @@
-import type { Reading, SessionFeedActivity } from '@podium/client-core/live'
-import { lastValue } from '@podium/client-core/live'
+import type { AgentNowRecord, Reading, SessionFeedActivity } from '@podium/client-core/live'
+import { agentNowOf, lastValue } from '@podium/client-core/live'
 import { machinePathAncestors, machinePathKey, machinePathSeparator } from '@podium/model/browser'
 import { SideMap } from '@podium/sync/side-state'
+import type { SliceSession } from './slice-types'
 /** Scalar history question. Storage can answer the same maximum without
  * exposing session rows or a history map to its caller. */
 export interface SessionActivityQuestion {
@@ -25,6 +26,23 @@ export function sessionActivityRoots(cwd: string): string[] {
   return [...roots]
 }
 
+/** An entry's time and flag: what the per-session `session.activity` reading also carries. */
+export type SessionActivityTime = Pick<SessionFeedActivity, 'activityAt' | 'busy'>
+
+/**
+ * A stored session row as a maintained index judges it: what its agent does NOW in the place of
+ * what its record says (`agentNowOf`, the rule `SessionModel.agentNow` reads). An index files rows
+ * on events and cannot observe a model, so whoever files one files it again when `reading` moves.
+ */
+export function withAgentNow<T extends SliceSession>(
+  row: T,
+  reading: Reading<SessionFeedActivity> | undefined,
+): T {
+  if (row.status !== 'live' && row.status !== 'starting') return row
+  const { state, live } = agentNowOf(row as AgentNowRecord, reading)
+  return { ...row, agentState: state, agentStateLive: live }
+}
+
 /**
  * When a session was last active (epoch ms): the newer of its record's
  * `lastActiveAt` and the activity reading's time, live or last known, so it
@@ -32,7 +50,7 @@ export function sessionActivityRoots(cwd: string): string[] {
  */
 export function sessionActivityTimeMs(
   lastActiveAt: string | null | undefined,
-  reading: Reading<SessionFeedActivity> | undefined,
+  reading: Reading<SessionActivityTime> | undefined,
 ): number | null {
   const times = [lastActiveAt, lastValue(reading)?.activityAt]
     .map((stamp) => Date.parse(stamp ?? ''))
@@ -47,7 +65,7 @@ export function sessionActivityTimeMs(
  */
 export function sessionActivityAtOf(
   lastActiveAt: string | null | undefined,
-  reading: Reading<SessionFeedActivity> | undefined,
+  reading: Reading<SessionActivityTime> | undefined,
 ): string {
   const ms = sessionActivityTimeMs(lastActiveAt, reading)
   const record = lastActiveAt ?? ''

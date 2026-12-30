@@ -83,7 +83,7 @@ export interface SessionStanding {
  * Needs you (D5): a question or permission dialog, an open pending interaction,
  * or an offer. The facts and the policy are `seatAttention` and `seatAsks`: an
  * offer and a pending interaction outlive the process, a dialog read from the
- * phase counts only while the process can still take the answer.
+ * agent's state counts only while the process can still take the answer.
  */
 export function sessionAsksFact(
   session: SessionWordFacts,
@@ -106,7 +106,7 @@ const standingOf = ({ doing, stale }: SessionDoing): SessionStanding => ({
  * Done: its issue is closed or it is archived. Closing outranks everything else,
  * because it is the user's own "this is finished" and nothing on the task may
  * keep asking (POD-1072). Then Error, then Needs you, then what the session does
- * ({@link sessionDoing}): Done once its process or agent is gone, Working,
+ * ({@link sessionDoing}): Done once its process is gone, Working,
  * Waiting, Unknown, or Idle.
  */
 export function sessionStanding(

@@ -246,13 +246,13 @@ describe('waterfall viewport', () => {
 describe('waterfall segments', () => {
   const T0 = NOW - 60 * 60_000
 
-  it('folds phase samples into working / idle / attention stretches', () => {
+  it('folds activity samples into working / idle / attention stretches', () => {
     const segments = waterfallSegments(
       [
-        { at: T0, phase: 'working' },
-        { at: T0 + 20 * 60_000, phase: 'needs_user' },
-        { at: T0 + 30 * 60_000, phase: 'working' },
-        { at: T0 + 50 * 60_000, phase: 'idle' },
+        { at: T0, kind: 'working' },
+        { at: T0 + 20 * 60_000, kind: 'attention' },
+        { at: T0 + 30 * 60_000, kind: 'working' },
+        { at: T0 + 50 * 60_000, kind: 'idle' },
       ],
       T0,
       NOW,
@@ -265,11 +265,11 @@ describe('waterfall segments', () => {
     ])
   })
 
-  it('carries a pre-window sample in and stops drawing after ended', () => {
+  it('carries a pre-window sample in and stops drawing after the agent ended', () => {
     const segments = waterfallSegments(
       [
-        { at: T0 - 10 * 60_000, phase: 'working' },
-        { at: T0 + 10 * 60_000, phase: 'ended' },
+        { at: T0 - 10 * 60_000, kind: 'working' },
+        { at: T0 + 10 * 60_000, kind: 'off' },
       ],
       T0,
       NOW,

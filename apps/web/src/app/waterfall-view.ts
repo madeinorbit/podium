@@ -1,18 +1,18 @@
+import type { SessionView } from '@podium/client-core/session-values'
 import { isCoordinatorSession } from '@podium/client-core/values'
+import { here, omitGone } from '@podium/client-graph/lookup'
 import type { MissionScreen } from '@podium/client-graph/mission-screen'
 import type { MissionDeckIssueModel } from '@podium/client-graph/mission-view'
 import { requireLoaded } from '@podium/client-graph/mission-view'
-import { here, omitGone } from '@podium/client-graph/lookup'
 import type { SessionModel } from '@podium/client-graph/models'
-import type { SessionView } from '@podium/client-core/session-values'
-import { asSessionId } from '@podium/model/browser'
 import { companion, lazy } from '@podium/mobx-helpers'
+import { activitySample, asSessionId } from '@podium/model/browser'
 import { action, compareShallow, observable, observableRef, runInAction } from 'mobx'
 import {
-  waterfallSessionStart,
-  waterfallSessionEnd,
-  waterfallSegments,
   type WaterfallActivitySample,
+  waterfallSegments,
+  waterfallSessionEnd,
+  waterfallSessionStart,
 } from './flight-deck-waterfall'
 
 export type ActivityQuery = (input: { sessionIds: string[] }) => Promise<{
@@ -32,7 +32,7 @@ export class WaterfallSession {
   @observableRef accessor samples: readonly WaterfallActivitySample[] = []
   @observable accessor loading = false
   @observable accessor error: string | null = null
-  private requestedPhase: string | undefined
+  private requestedState: string | undefined
   private requestedSettled = false
   private requestedGeneration = -1
   private request = 0
@@ -48,8 +48,9 @@ export class WaterfallSession {
   @lazy get historyEndMs(): number {
     return this.settled ? this.endMs : Math.max(this.endMs, this.samples.at(-1)?.at ?? this.endMs)
   }
-  @lazy get phase(): string {
-    return this.session.phase
+  /** What the agent does, only to ask for the history again when it changes. */
+  @lazy get agentState(): string {
+    return this.session.agentStateName ?? 'unknown'
   }
   @lazy get settled(): boolean {
     return this.session.settled
@@ -67,19 +68,19 @@ export class WaterfallSession {
   }
 
   /** The endpoint supplies the complete 48h pan domain plus its prior sample.
-   * Request once on first visibility; live phase pushes refresh only this ID.
+   * Request once on first visibility; a change of the agent's state refreshes only this ID.
    * A tick, width change or pan within that loaded domain never refetches it. */
   @action load(): void {
     const query = this.view.query
     if (!query || this.view.closed || this.demands === 0) return
     if (
       this.requestedGeneration === this.view.generation &&
-      this.requestedPhase !== undefined &&
+      this.requestedState !== undefined &&
       this.requestedSettled === this.settled &&
-      this.requestedPhase === this.phase
+      this.requestedState === this.agentState
     )
       return
-    this.requestedPhase = this.phase
+    this.requestedState = this.agentState
     this.requestedSettled = this.settled
     this.requestedGeneration = this.view.generation
     const generation = this.view.generation
@@ -93,7 +94,7 @@ export class WaterfallSession {
             return
           this.loading = false
           this.samples = (result.sessions?.[this.session.id] ?? [])
-            .map((sample) => ({ at: Date.parse(sample.at), phase: sample.phase }))
+            .map(activitySample)
             .filter((sample) => Number.isFinite(sample.at))
         }),
       (error) =>
@@ -102,7 +103,7 @@ export class WaterfallSession {
             return
           this.loading = false
           this.error = error instanceof Error ? error.message : String(error)
-          this.requestedPhase = undefined
+          this.requestedState = undefined
         }),
     )
   }

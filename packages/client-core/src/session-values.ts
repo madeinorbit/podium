@@ -1,6 +1,14 @@
 /** Session display joins (POD-4974 S2). The replica keeps only server truth.
  * A present companion wins even when its cell is null, empty or absent. */
-import type { Geometry, SessionMeta, SessionMetaInput, SessionStanding } from '@podium/model'
+import {
+  type AgentState,
+  agentStateAtStop,
+  type Geometry,
+  type SessionFinalFacts,
+  type SessionMeta,
+  type SessionMetaInput,
+  type SessionStanding,
+} from '@podium/model'
 import { formatSessionRef } from '@podium/protocol'
 import { activityAfterRead } from './values/unread'
 
@@ -24,6 +32,8 @@ export interface SessionValues {
 export interface SessionLiveFields {
   /** Live facts on the shared model. A row without a link cannot confirm work. */
   readonly machineOnline?: boolean | undefined
+  /** Whether a running session's `agentState` is current; the model's (`agentNow`). */
+  readonly agentStateLive?: boolean | undefined
   readonly machineLastSeenAt?: string | undefined
   readonly messageWaiting?: boolean | undefined
   readonly standing?: SessionStanding | undefined
@@ -49,14 +59,28 @@ export interface SessionLiveFields {
    */
   readonly activityAt?: string | undefined
 }
-export type SessionView = SessionMeta & SessionValues & SessionLiveFields
+/**
+ * What a reader may read of the agent: {@link AgentState}. The shared model answers what it does
+ * now (`SessionModel.agentNow`); a row joined here says what its record does, which is the answer
+ * for a stopped session only.
+ */
+export interface SessionAgentField {
+  readonly agentState?: AgentState | undefined
+}
+export type SessionView = Omit<SessionMeta, 'agentState'> &
+  SessionAgentField &
+  SessionValues &
+  SessionLiveFields
 /**
  * A session as a reader may hold it: a stored row, or the shared session model,
  * which also answers whether it is reconnecting (its machine known offline right
  * now, ADR 12 D1). A row never carries that; read it, never write it.
  */
 export type SessionViewWithLink = SessionView & { readonly reconnecting?: boolean }
-export type SessionViewInput = SessionMetaInput & Partial<SessionValues> & SessionLiveFields
+export type SessionViewInput = Omit<SessionMetaInput, 'agentState'> &
+  SessionAgentField &
+  Partial<SessionValues> &
+  SessionLiveFields
 
 /**
  * WHEN A SESSION WAS LAST ACTIVE, FOR AN ORDER, A PICK OR A SHOWN AGE (POD-8048): the shared
@@ -177,12 +201,15 @@ interface Memo {
 const views: Memo = { next: new WeakMap() }
 const MISSING = Object.freeze({})
 const LOADING = Object.freeze({})
+/** A row as {@link sessionView} joins it: `agentState` is how its agent stood at the stop. */
+export type JoinedSession<T> = Omit<T, 'agentState'> & SessionAgentField & SessionValues
+
 /** One frozen shallow read view per row and companion identity.
  * Personal companions include the optimistic paint before this join. */
 export function sessionView<T extends SessionValueInput>(
   session: T,
   homes: SessionHomes = {},
-): T & SessionValues {
+): JoinedSession<T> {
   let memo = views
   for (const key of [
     session,
@@ -199,15 +226,18 @@ export function sessionView<T extends SessionValueInput>(
     }
     memo = next
   }
-  if (memo.value) return memo.value as T & SessionValues
+  if (memo.value) return memo.value as JoinedSession<T>
   const values = sessionValues(session, homes)
   // Reads stay ordinary data-property reads; unchanged inputs reuse this copy.
   // Spread before restoring the prototype so inherited setters cannot intercept
   // the copied cells. Preserve null prototypes as well as custom prototypes.
-  const value = { ...session, ...values }
+  // Its old `agentState` is not read: a record knows only how its agent stood at the stop.
+  const agentState = agentStateAtStop(session as SessionFinalFacts)
+  const value = { ...session, ...values, agentState }
+  if (agentState === undefined) Reflect.deleteProperty(value, 'agentState')
   Object.setPrototypeOf(value, Object.getPrototypeOf(session))
   memo.value = Object.freeze(value)
-  return memo.value as T & SessionValues
+  return memo.value as JoinedSession<T>
 }
 
 /** Snapshot adapter: rows stay raw in storage; only the client's read view joins. */
@@ -225,7 +255,7 @@ export function sessionViews<T extends SessionValueInput>(
     repos: readonly { id: string; prefix?: string | null }[]
     machines: readonly { id: string; name: string; loggedOutHarnesses: readonly string[] }[]
   },
-): (T & SessionValues)[] {
+): JoinedSession<T>[] {
   const users = new Map(
     homes.userStates
       .filter((row) => row.userId === homes.userId)

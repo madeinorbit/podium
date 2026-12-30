@@ -4,7 +4,7 @@ import type { IssueBodyValues, IssueViewModel } from '@podium/client-core/replic
  *  synced record carries none; the fixtures keep them for the oracle inputs. */
 export type FixtureIssue = IssueViewModel & IssueBodyValues
 
-import type { SessionView } from '@podium/client-core/session-values'
+import type { SessionFixture as SessionView } from '@podium/client-core/demo'
 import {
   SYNTHETIC_CLAUDE_KIND,
   SYNTHETIC_CODEX_KIND,
@@ -60,7 +60,8 @@ import type {
   MachineWire,
   RepoProjection,
 } from '@podium/model'
-import { spreadSortKeys } from '@podium/model'
+import { storedSession } from '@podium/client-core/demo'
+import { agentStateAtStop, spreadSortKeys } from '@podium/model'
 import {
   deriveIssueRollups,
   indexSessionsByIssue,
@@ -2476,7 +2477,11 @@ function build(seed: number, scale: CorpusScale, cell: CorpusCell | null): Fixtu
   })
 
   // -- unread rollups (same derivation the replica runs) -------------------------
-  const typedSessions = sessions as unknown as SessionView[]
+  // A stopped session carries its final values, as the server writes them at the stop.
+  const typedSessions = sessions.map((s) => ({
+    ...storedSession(s),
+    ...(s['agentState'] ? { agentState: s['agentState'] } : {}),
+  })) as unknown as SessionView[]
   const sessionInputs = typedSessions.map((s) => ({
     sessionId: s.sessionId,
     issueId: s.issueId,
@@ -2559,13 +2564,7 @@ function build(seed: number, scale: CorpusScale, cell: CorpusCell | null): Fixtu
     stoppedAt: s.stoppedAt ?? null,
     readAt: s.readAt ?? null,
     unread: s.unread ?? false,
-    agentState: s.agentState
-      ? {
-          phase: s.agentState.phase ?? null,
-          since: s.agentState.since,
-          workingMsTotal: s.agentState.workingMsTotal,
-        }
-      : undefined,
+    agentState: agentStateAtStop(s),
     offer: s.offer ? { createdAt: s.offer.createdAt } : undefined,
     ...(s.resume ? { resume: { kind: s.resume.kind, value: s.resume.value } } : {}),
   }))

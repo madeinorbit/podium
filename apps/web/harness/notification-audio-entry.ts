@@ -1,10 +1,8 @@
-import { asSessionId } from '@podium/model'
+import { feedAgent } from '@podium/client-core/demo'
+import type { SessionAgentChange } from '@podium/client-core/live'
 import { observable, runInAction } from 'mobx'
 import type { UiState } from '../../../packages/client-core/src/replica/contract'
-import {
-  createNotificationSounds,
-  type SessionPhaseChange,
-} from '../../../packages/client-core/src/sound/notification-sounds'
+import { createNotificationSounds } from '../../../packages/client-core/src/sound/notification-sounds'
 
 const data = {
   constructors: [] as Array<Record<string, unknown>>,
@@ -117,10 +115,11 @@ button.addEventListener('click', () => {
   )
 })
 
-const phases = observable.box<readonly SessionPhaseChange[]>([], { deep: false })
+const changes = observable.box<readonly SessionAgentChange[]>([], { deep: false })
 const settings = new Map<string, string>()
 const sounder = createNotificationSounds({
-  phases: () => phases.get(),
+  changes: () => changes.get(),
+  archived: () => false,
   ui: {
     get: (key: string) => settings.get(key) ?? null,
     set: (key: string, value: string | null) => {
@@ -145,14 +144,19 @@ Reflect.set(window, '__audioStates', () =>
   contexts.map((context) => ({ state: context.state, time: context.currentTime })),
 )
 Reflect.set(window, '__emitNotification', () => {
-  const base = { agentKind: 'codex' as const, archived: false }
-  const state = { since: '2026-11-23T00:00:00.000Z', nativeSubagentCount: 0 }
+  const started = '2026-11-23T00:00:00.000Z'
+  const finished = '2026-11-23T00:01:00.000Z'
   runInAction(() =>
-    phases.set([
+    changes.set([
       {
-        sessionId: asSessionId('probe-session'),
-        previous: { ...base, agentState: { ...state, phase: 'working' } },
-        current: { ...base, agentState: { ...state, phase: 'idle', idle: { kind: 'done' } } },
+        sessionId: 'probe-session',
+        previous: feedAgent({ state: 'working', since: started }),
+        current: feedAgent({
+          state: 'idle',
+          since: finished,
+          outcome: 'done',
+          turnFinishedAt: finished,
+        }),
       },
     ]),
   )

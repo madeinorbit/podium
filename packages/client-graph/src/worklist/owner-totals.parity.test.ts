@@ -1,6 +1,7 @@
 import { motionPhase } from '@podium/client-core/values'
 import type { SeatSessionFacts } from '@podium/model/browser'
 import { describe, expect, it, vi } from 'vitest'
+import { reportAgents } from '../live-fixture'
 import { MobxPool } from '../pool'
 import type { SliceSession } from '../shared/slice-types'
 import { LOADING, roleVerdictOf, seatVerdictOf } from './rollup'
@@ -18,24 +19,24 @@ const session = (id: string, patch: object = {}) =>
     archived: false,
     createdAt: stamp,
     lastActiveAt: stamp,
-    agentState: { phase: 'idle', since: stamp, idle: { kind: 'done' }, workingMsTotal: 42 },
+    agentState: { state: 'idle', since: stamp, workingMsTotal: 42, outcome: 'done' },
     ...patch,
   }) as SliceSession
 const fixtures = [
   session('done'),
-  session('working', { agentState: { phase: 'working', since: stamp, workingMsTotal: 10 } }),
-  session('waiting', { agentState: { phase: 'needs_user', since: stamp } }),
+  session('working', { agentState: { state: 'working', since: stamp, workingMsTotal: 10 } }),
+  session('waiting', { agentState: { state: 'blocked', since: stamp } }),
   session('offer', { offer: { createdAt: '2026-10-09T06:00:00Z' } }),
   session('archived', { archived: true }),
   session('parked', {
     status: 'hibernated',
-    agentState: { phase: 'working', nativeSubagentCount: 3 },
+    agentState: { state: 'working', since: stamp },
   }),
-  session('errored', { agentState: { phase: 'errored', since: stamp, error: { class: 'auth' } } }),
-  session('exited', { status: 'exited', agentState: { phase: 'errored', since: stamp } }),
+  session('errored', { agentState: { state: 'error', since: stamp, error: { class: 'auth' } } }),
+  session('exited', { status: 'exited', agentState: { state: 'error', since: stamp } }),
   session('unknown', { agentState: undefined }),
   session('invalid-stamp', { lastActiveAt: 'invalid', agentState: undefined }),
-  session('zero-total', { agentState: { phase: 'ended', since: stamp, workingMsTotal: 0 } }),
+  session('zero-total', { agentState: { state: 'idle', since: stamp, workingMsTotal: 0 } }),
 ]
 const candidate = <T>(value: T): T | string =>
   process.env.POD5651_MUTATE === '1' ? '__wrong_answer__' : value
@@ -44,6 +45,7 @@ describe('shared session facts equal the old verdict on identical records', () =
   for (const row of fixtures)
     it(row.sessionId, () => {
       const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) })
+      reportAgents(pool)
       pool.apply({
         type: 'replace',
         rows: [{ kind: 'session', id: row.sessionId, value: row as never }],
@@ -81,6 +83,7 @@ describe('shared session facts equal the old verdict on identical records', () =
 it('finished and unfinished issue verdicts preserve attention and timestamps', () => {
   for (const row of fixtures) {
     const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) })
+    reportAgents(pool)
     pool.apply({
       type: 'replace',
       rows: [{ kind: 'session', id: row.sessionId, value: row as never }],

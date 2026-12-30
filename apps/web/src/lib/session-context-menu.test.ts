@@ -35,7 +35,7 @@ describe('sessionMenuEligibility', () => {
         meta({
           status: 'live',
           resumable: true,
-          agentState: { phase: 'working', since: 'x', nativeSubagentCount: 0 },
+          agentState: { state: 'working', since: 'x' },
         }),
       ).canHibernate,
     ).toBe(false)

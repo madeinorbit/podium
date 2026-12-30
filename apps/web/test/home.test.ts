@@ -7,6 +7,7 @@ import {
   relativeTime,
 } from '@podium/client-core/focus'
 import type { SessionView, SessionViewInput } from '@podium/client-core/session-values'
+import { type AgentPhase, type AgentRuntimeState, agentStateFromRuntime } from '@podium/model'
 
 import { describe, expect, it } from 'vitest'
 
@@ -25,13 +26,13 @@ const base = (over: Partial<SessionViewInput> = {}): SessionView =>
     ...over,
   }) as unknown as SessionView
 
-const state = (
-  phase: NonNullable<SessionView['agentState']>['phase'],
-  extra: Record<string, unknown> = {},
-) =>
-  ({ phase, since: '2026-06-12T08:00:00.000Z', nativeSubagentCount: 0, ...extra }) as NonNullable<
-    SessionView['agentState']
-  >
+const state = (phase: AgentPhase, extra: Partial<AgentRuntimeState> = {}) =>
+  agentStateFromRuntime({
+    phase,
+    since: '2026-06-12T08:00:00.000Z',
+    nativeSubagentCount: 0,
+    ...extra,
+  })
 
 describe('compareRecency with drafts', () => {
   const ids = (list: SessionView[]) => list.sort(compareRecency).map((s) => s.sessionId)
@@ -94,7 +95,7 @@ describe('attentionGroup', () => {
     expect(attentionGroup(base({ agentState: state('needs_user') }))).toBe('needsYou')
     expect(attentionGroup(base({ agentState: state('errored') }))).toBe('needsYou')
   })
-  it('idle verdicts, including text questions and plans, stay quiet', () => {
+  it('idle verdicts, including text questions, stay quiet; a plan to approve asks', () => {
     expect(attentionGroup(base({ agentState: state('idle', { idle: { kind: 'done' } }) }))).toBe(
       'idle',
     )
@@ -105,9 +106,12 @@ describe('attentionGroup', () => {
     expect(
       attentionGroup(base({ agentState: state('idle', { idle: { kind: 'open_todos' } }) })),
     ).toBe('idle')
-    for (const kind of ['question', 'approval'] as const) {
-      expect(attentionGroup(base({ agentState: state('idle', { idle: { kind } }) }))).toBe('idle')
-    }
+    expect(
+      attentionGroup(base({ agentState: state('idle', { idle: { kind: 'question' } }) })),
+    ).toBe('idle')
+    expect(
+      attentionGroup(base({ agentState: state('idle', { idle: { kind: 'approval' } }) })),
+    ).toBe('needsYou')
   })
   it('working/compacting run without us', () => {
     expect(attentionGroup(base({ agentState: state('working') }))).toBe('working')
@@ -129,8 +133,8 @@ describe('attentionSummary', () => {
     expect(
       attentionSummary(
         base({
-          agentState: state('idle', {
-            idle: { kind: 'question', summary: 'Use SQLite or Postgres?' },
+          agentState: state('needs_user', {
+            need: { kind: 'question', summary: 'Use SQLite or Postgres?' },
           }),
         }),
       ),

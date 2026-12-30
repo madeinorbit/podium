@@ -80,11 +80,7 @@ describe('TranscriptTail', () => {
     mount(
       { label: 'Sending', tone: 'idle', transient: 'just-sent' },
       '2024-01-01T00:00:00.000Z',
-      session({
-        phase: 'idle',
-        since: '2024-01-01T00:00:00.000Z',
-        nativeSubagentCount: 0,
-      }),
+      session({ state: 'idle', since: '2024-01-01T00:00:00.000Z', outcome: 'done' }),
     )
     // POD-993: the hand-off is already the turn as far as the reader is
     // concerned, so the mark moves the moment they press send — but nothing
@@ -96,12 +92,7 @@ describe('TranscriptTail', () => {
   })
 
   it('addresses the reader when the agent is waiting on them, and stays still', () => {
-    const row = session({
-      phase: 'needs_user',
-      need: { kind: 'question' },
-      since: ago(130_000),
-      nativeSubagentCount: 0,
-    })
+    const row = session({ state: 'blocked', need: { kind: 'question' }, since: ago(130_000) })
     mount(chatActivity(row, false), undefined, row)
     expect(tail()?.dataset.tail).toBe('waiting')
     expect(host.textContent).toContain('Waiting for your answer')
@@ -112,34 +103,24 @@ describe('TranscriptTail', () => {
   })
 
   it('names the approval a real permission prompt asks for', () => {
-    const row = session({
-      phase: 'needs_user',
-      need: { kind: 'permission' },
-      since: ago(1000),
-      nativeSubagentCount: 0,
-    })
+    const row = session({ state: 'blocked', need: { kind: 'permission' }, since: ago(1000) })
     mount(chatActivity(row, false), undefined, row)
     expect(host.textContent).toContain('Waiting for your approval')
   })
 
-  it('names a plan approval without making a bare plan verdict ask for anything', () => {
+  it('names a plan approval, reported as a plan or as a permission for its tool', () => {
     const row = session({
-      phase: 'needs_user',
+      state: 'blocked',
       need: { kind: 'permission', ask: { toolName: 'ExitPlanMode' } },
       since: ago(1000),
-      nativeSubagentCount: 0,
     })
     mount(chatActivity(row, false), undefined, row)
     expect(tail()?.dataset.tail).toBe('waiting')
     expect(host.textContent).toContain('Plan ready for your approval')
-    const quiet = session({
-      phase: 'idle',
-      idle: { kind: 'approval' },
-      since: ago(1000),
-      nativeSubagentCount: 0,
-    })
-    mount(chatActivity(quiet, false), undefined, quiet)
-    expect(tail()).toBeNull()
+    const plan = session({ state: 'blocked', since: ago(1000), need: { kind: 'plan' } })
+    mount(chatActivity(plan, false), undefined, plan)
+    expect(tail()?.dataset.tail).toBe('waiting')
+    expect(host.textContent).toContain('Plan ready for your approval')
   })
 
   it('names an unresolved shell dependency and holds the glyph still', () => {
@@ -147,7 +128,7 @@ describe('TranscriptTail', () => {
     mount(
       { label: 'Working…', tone: 'working' },
       undefined,
-      session({ phase: 'working', since: ago(180_000), nativeSubagentCount: 0 }),
+      session({ state: 'working', since: ago(180_000) }),
       toolRow({
         id: 'bash',
         role: 'tool',
@@ -171,10 +152,10 @@ describe('TranscriptTail', () => {
       { label: 'Working…', tone: 'working' },
       undefined,
       session({
-        phase: 'working',
+        state: 'idle',
         since: ago(200_000),
-        nativeSubagentCount: 2,
-        awaitingSubagents: true,
+        outcome: 'done',
+        waitingOn: { agents: 2, commands: 0, timers: 0 },
       }),
       toolRow({
         id: 'task',
@@ -196,7 +177,7 @@ describe('TranscriptTail', () => {
     mount(
       active,
       undefined,
-      session({ phase: 'working', since: ago(20_000), nativeSubagentCount: 0 }),
+      session({ state: 'working', since: ago(20_000) }),
       toolRow({ ...base, toolName: 'functions.exec_command', toolTitle: 'web tests' }),
     )
     expect(host.textContent).toContain('Waiting on shell')
@@ -204,19 +185,14 @@ describe('TranscriptTail', () => {
     mount(
       active,
       undefined,
-      session({ phase: 'working', since: ago(20_000), nativeSubagentCount: 1 }),
+      session({ state: 'working', since: ago(20_000) }),
       toolRow({ ...base, toolName: 'collaboration.wait_agent', toolTitle: 'visual audit' }),
     )
     expect(host.textContent).toContain('Waiting on 1 agent')
   })
 
   it('explains an interrupted turn and keeps the error reason and detail', () => {
-    const stopped = session({
-      phase: 'idle',
-      idle: { kind: 'interrupted' },
-      since: ago(30_000),
-      nativeSubagentCount: 0,
-    })
+    const stopped = session({ state: 'idle', since: ago(30_000), outcome: 'interrupted' })
     mount(chatActivity(stopped, false), undefined, stopped)
     expect(tail()?.dataset.tail).toBe('interrupted')
     expect(host.textContent).toContain('Interrupted by you')
@@ -225,10 +201,9 @@ describe('TranscriptTail', () => {
     mount(chatActivity(closed, false), undefined, closed)
     expect(tail()).toBeNull()
     const failed = session({
-      phase: 'errored',
+      state: 'error',
       error: { class: 'rate_limit', retryable: true, detail: 'Retry later' },
       since: ago(30_000),
-      nativeSubagentCount: 0,
     })
     mount(chatActivity(failed, false), undefined, failed)
     expect(tail()?.dataset.tail).toBe('error')

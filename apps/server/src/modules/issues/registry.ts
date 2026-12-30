@@ -19,6 +19,7 @@ import {
   actorAgent,
   actorSystem,
   actorUser,
+  agentStateOfRecord,
   asAgentIdentityId,
   asIssueId,
   asUserId,
@@ -149,6 +150,7 @@ async function sessionSummaries(
     state: countsAsWorking(
       sessionStanding({
         ...session,
+        agentState: agentStateOfRecord(session.agentState),
         machineOnline: session.machineId ? connected?.has(session.machineId) : undefined,
         messageWaiting: messageWaiting(session),
       }),
@@ -473,7 +475,11 @@ async function assertNoWorkingSessionsForAgentClose(
   if (!issue) return
   const working = (
     await ctx.deps.listSessionsForIssue(issue.worktreePath ?? null, issue.id)
-  ).filter((session) => sessionDoing(session).doing === 'working')
+  ).filter(
+    (session) =>
+      sessionDoing({ ...session, agentState: agentStateOfRecord(session.agentState) }).doing ===
+      'working',
+  )
   if (working.length === 0) return
   const self = ctx.caller.capability.actorSessionId
   const ownIncluded = working.some((session) => session.sessionId === self)

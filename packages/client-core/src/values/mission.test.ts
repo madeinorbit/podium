@@ -114,29 +114,22 @@ type AgentState = NonNullable<SessionViewInput['agentState']>
 const SINCE = '2026-07-01T01:00:00.000Z'
 
 /** An instrumented agent mid-turn — the only shape that reads as `working`. */
-const workingState: AgentState = { phase: 'working', since: SINCE, nativeSubagentCount: 0 }
+const workingState: AgentState = { state: 'working', since: SINCE }
 /** Stopped on a question: needs the human. */
 const needsUserState: AgentState = {
-  phase: 'needs_user',
+  state: 'blocked',
   since: SINCE,
-  nativeSubagentCount: 0,
   need: { kind: 'question', summary: 'which one?' },
 }
 // `network_error` is a class the harnesses really emit — the phrase table is an
 // allowlist, so a made-up class here would silently test the fallback instead.
 const erroredState = (retryable: boolean): AgentState => ({
-  phase: 'errored',
+  state: 'error',
   since: SINCE,
-  nativeSubagentCount: 0,
   error: { class: 'network_error', retryable },
 })
 /** Ran to a natural stop — quiet, not a request. */
-const finishedState: AgentState = {
-  phase: 'idle',
-  since: SINCE,
-  nativeSubagentCount: 0,
-  idle: { kind: 'done' },
-}
+const finishedState: AgentState = { state: 'idle', since: SINCE, outcome: 'done' }
 const offer: NonNullable<SessionViewInput['offer']> = {
   message: 'Ready to merge',
   actions: [],
@@ -2530,9 +2523,8 @@ describe('operationalState', () => {
     ['some_new_provider_code'],
   ])('falls back to a plain sentence for the %s class', (cls) => {
     const state = {
-      phase: 'errored',
+      state: 'error',
       since: SINCE,
-      nativeSubagentCount: 0,
       error: { class: cls, retryable: true },
     } as AgentState
     expect(operationalState(issue('i'), [sess('a', { agentState: state })]).label).toBe(
@@ -2544,9 +2536,8 @@ describe('operationalState', () => {
   // message, and `Error: overloaded` was never the way to say it.
   it('names an overloaded agent in words', () => {
     const overloaded = {
-      phase: 'errored',
+      state: 'error',
       since: SINCE,
-      nativeSubagentCount: 0,
       error: { class: 'overloaded', retryable: true },
     } as AgentState
     expect(operationalState(issue('i'), [sess('a', { agentState: overloaded })]).label).toBe(
@@ -3112,12 +3103,7 @@ describe('deckIssueState', () => {
   it('under a live coordinator, asks only through the coordinator and exceptions (POD-2171)', () => {
     const asking = sess('helper', {
       issueId: 'a',
-      agentState: {
-        phase: 'idle',
-        since: '2026-10-26T00:00:00Z',
-        nativeSubagentCount: 0,
-        idle: { kind: 'done' },
-      },
+      agentState: { state: 'idle', since: '2026-10-26T00:00:00Z', outcome: 'done' },
       offer,
     })
     const lead = sess('lead', { issueId: 'a', agentState: workingState })
@@ -3194,15 +3180,14 @@ describe('deckIssueState', () => {
  *  (it needed a catalog these fixtures do not pass). */
 function legacyDeckWord(target: IssueNavigationModel, sessions: readonly SessionView[]): string {
   const active = sessions.filter((session) => !session.archived && session.status !== 'exited')
-  const working = (session: SessionView) =>
-    session.agentState?.phase === 'working' || session.agentState?.phase === 'compacting'
+  const working = (session: SessionView) => session.agentState?.state === 'working'
   if (active.some((session) => session.handoffTarget)) return 'moved'
   if (active.some(working)) return 'working'
   const reason = target.closedReason
   if (reason && ['cancelled', 'duplicate', 'superseded', 'wontfix', "won't fix"].includes(reason))
     return 'cancelled'
   if (reason != null || target.stage === 'done') return 'done'
-  if (active.some((session) => session.agentState?.phase === 'errored')) return 'errored'
+  if (active.some((session) => session.agentState?.state === 'error')) return 'errored'
   if (target.blocked) return 'blocked'
   if (active.length === 0 && sessions.length > 0) return 'retired'
   if (active.length === 0) return target.stage === 'proposed' ? 'proposed' : 'next'
@@ -3212,17 +3197,12 @@ function legacyDeckWord(target: IssueNavigationModel, sessions: readonly Session
 /** `SessionModel.asking` as it was before POD-6110. */
 const legacyAsking = (session: SessionView): boolean =>
   !session.archived &&
-  (session.agentState?.phase === 'needs_user' ||
-    session.agentState?.phase === 'errored' ||
+  (session.agentState?.state === 'blocked' ||
+    session.agentState?.state === 'error' ||
     Boolean(session.offer))
 
 describe('state words against the deck they replace', () => {
-  const idleDone: AgentState = {
-    phase: 'idle',
-    since: SINCE,
-    nativeSubagentCount: 0,
-    idle: { kind: 'done' },
-  }
+  const idleDone: AgentState = { state: 'idle', since: SINCE, outcome: 'done' }
   const offer = {
     message: 'Ready to merge',
     actions: [],
@@ -3367,7 +3347,7 @@ describe('state words against the deck they replace', () => {
       'a textual question at idle',
       false,
       false,
-      sess('s', { agentState: { ...idleDone, idle: { kind: 'question' } } }),
+      sess('s', { agentState: idleDone }),
       issue('a'),
     ],
     ['a crash', false, true, exited({ stopReason: 'exited', exitCode: 1 }), issue('a')],

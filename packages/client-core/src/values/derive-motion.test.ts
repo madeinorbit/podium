@@ -1,4 +1,4 @@
-import type { AgentRuntimeState } from '@podium/model'
+import { type AgentRuntimeState, type AgentState, agentStateOfRecord } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import type { SessionView, SessionViewInput } from '../session-values'
 import type { IssueViewModel } from '../values/issue-type'
@@ -21,13 +21,14 @@ function sess(over: Partial<SessionViewInput> = {}): SessionView {
   } as unknown as SessionView
 }
 
-function agentState(over: Partial<AgentRuntimeState>): AgentRuntimeState {
-  return {
+/** What the old detection reported, read as every client reads a record. */
+function agentState(over: Partial<AgentRuntimeState>): AgentState | undefined {
+  return agentStateOfRecord({
     phase: 'unknown',
     since: new Date(NOW - 60_000).toISOString(),
     nativeSubagentCount: 0,
     ...over,
-  } as AgentRuntimeState
+  } as AgentRuntimeState)
 }
 
 describe('motionPhase — the four phases of the motion grammar', () => {
@@ -41,12 +42,11 @@ describe('motionPhase — the four phases of the motion grammar', () => {
     expect(motionPhase(sess({ agentState: agentState({ phase: 'errored' }) }))).toBe('waiting')
   })
 
-  it('text questions and approval verdicts without a request stay quiet', () => {
-    for (const kind of ['question', 'approval'] as const) {
-      expect(motionPhase(sess({ agentState: agentState({ phase: 'idle', idle: { kind } }) }))).toBe(
-        'queued',
-      )
-    }
+  it('a turn that ends on a question in plain text is finished; a plan to approve waits', () => {
+    const ended = (kind: 'question' | 'approval') =>
+      motionPhase(sess({ agentState: agentState({ phase: 'idle', idle: { kind } }) }))
+    expect(ended('question')).toBe('done')
+    expect(ended('approval')).toBe('waiting')
   })
 
   it('a turn that ended with open todos is done, not waiting (POD-415)', () => {
@@ -89,11 +89,10 @@ describe('motionPhase — the four phases of the motion grammar', () => {
     )
   })
 
-  it('a finished run (idle done / ended) is done', () => {
+  it('a finished turn is done', () => {
     expect(
       motionPhase(sess({ agentState: agentState({ phase: 'idle', idle: { kind: 'done' } }) })),
     ).toBe('done')
-    expect(motionPhase(sess({ agentState: agentState({ phase: 'ended' }) }))).toBe('done')
   })
 
   it('a hibernated session keeps its last phase (parked needs-input stays waiting)', () => {

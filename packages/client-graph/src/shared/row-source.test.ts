@@ -13,6 +13,7 @@ import { worklistGroups } from '../worklist/groups'
 import { type IssueSessionFacts, IssueSessionFactsIndex } from './issue-session-facts'
 import { fixedLocals } from './locals-source'
 import { createRowSource, type RowSourceOptions, type RowSourceReplica } from './row-source'
+import type { SliceSession } from './slice-types'
 import type { RowSourceEvent } from './source'
 
 function fixture(options: RowSourceOptions = { pending: EMPTY_PENDING }) {
@@ -934,4 +935,31 @@ it('does not let later snapshots swallow pending updates or inserts and replaces
   } finally {
     f.source.dispose()
   }
+})
+
+it('joins how a stopped session’s agent stood, and never the record’s old state', () => {
+  const f = fixture()
+  const since = '2026-10-01T00:00:00.000Z'
+  const own = {
+    cwd: '/synthetic',
+    agentKind: 'codex',
+    lastActiveAt: since,
+    agentState: { phase: 'working', since },
+  }
+  const finalState = { state: 'error', since, error: { class: 'rate_limit', retryable: true } }
+  f.put('sessions', 'stopped', { ...own, sessionId: 'stopped', status: 'exited', finalState })
+  f.put('sessions', 'quiet', { ...own, sessionId: 'quiet', status: 'hibernated' })
+  f.put('sessions', 'running', { ...own, sessionId: 'running', status: 'live', finalState })
+  f.replace()
+  f.source.flush()
+  const handle = createWorklistPool(
+    f.source.source,
+    fixedLocals({ selectedIssueId: null, coarseNow: Date.parse(since) }).source,
+  )
+  const state = (id: string) => (handle.pool.tables.session.get(id) as SliceSession).agentState
+  expect(state('stopped')).toEqual(finalState)
+  expect(state('quiet')).toBeUndefined()
+  expect(state('running')).toBeUndefined()
+  expect(handle.pool.sessionObject('stopped').standing.word).toBe('error')
+  handle.dispose()
 })

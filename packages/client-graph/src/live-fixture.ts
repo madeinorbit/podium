@@ -3,23 +3,28 @@
  * readings (POD-5798). Production readings come from the live feed; a fixture
  * writes them directly, through the same `applyTopic` the feed uses.
  */
+import { type FedSession, fixtureFeedEntries } from '@podium/client-core/demo'
 import {
   type ConnectionCondition,
   knownReading,
   LiveStore,
+  lastValue,
   type OutboxCondition,
   unknownReading,
 } from '@podium/client-core/live'
+import type { Replica } from '@podium/client-core/replica'
 import type { HostMetricsWire, MachineFacts } from '@podium/model'
 import type {
   AccountQuotaPayload,
   AccountUsagePayload,
+  ActivityFeedEntry,
   MachineConditionPayload,
   SessionActivityPayload,
   SessionConditionPayload,
   SessionTerminalStatePayload,
 } from '@podium/protocol'
-import { runInAction } from 'mobx'
+import { SideSet } from '@podium/sync/side-state'
+import { autorun, compareStructural, observable, observe, runInAction } from 'mobx'
 import type { HeaderRecord } from './header-schema'
 import type { MobxPool } from './pool'
 
@@ -123,7 +128,19 @@ export function liveFixture(pool: MobxPool, now: () => number = () => Date.now()
         ),
       ),
     sessionActivity: (sessionId, value, options = {}) =>
-      runInAction(() =>
+      runInAction(() => {
+        const entry = live.sessionActivityFeed.get(sessionId)
+        // The server says it on the feed too, for a session that has an entry there.
+        if (value && !options.lastKnown && entry?.known) {
+          const { activityAt, busy } = value
+          live.applyActivityFeed([
+            {
+              kind: 'update',
+              changed: [{ ...entry.value, id: sessionId, live: true, activityAt, busy }],
+              removed: [],
+            },
+          ])
+        }
         live.applyTopic(
           'session.activity',
           sessionId,
@@ -132,8 +149,8 @@ export function liveFixture(pool: MobxPool, now: () => number = () => Date.now()
             : options.lastKnown
               ? unknownReading(now(), value, options.at)
               : knownReading(value, now()),
-        ),
-      ),
+        )
+      }),
     sessionTerminalState: (sessionId, value) =>
       runInAction(() =>
         live.applyTopic(
@@ -159,6 +176,69 @@ export function liveFixture(pool: MobxPool, now: () => number = () => Date.now()
         live.applyTopic('account.usage', 'me', stale)
       }),
   }
+}
+
+/** The stored records of a fixture's sessions, and their changes. */
+type AgentRecords = Partial<Pick<Replica, 'row' | 'subscribeAddressedBatch'>>
+
+/**
+ * TESTS AND HARNESSES ONLY (POD-9450): the machines report what the agents of the pool's running
+ * sessions do. A fixture says it on each session's row, in the record's place; a real server sends
+ * it on the activity feed, which this does, now and after every row that changes. Without it a
+ * running session of a fixture reads Unknown, as it does before the feed answers. A fixture that
+ * feeds a replica passes it: the pool's row does not carry a running agent's state, nor moves
+ * with it.
+ */
+export function reportAgents(
+  pool: MobxPool,
+  now?: () => number,
+  replica?: AgentRecords,
+): LiveFixture {
+  const fixture = liveFixture(pool, now)
+  const { live } = fixture
+  const rows = pool.tables.session
+  const moved = new SideSet<string>('reportAgents.moved')
+  for (const id of rows.keys()) moved.add(id)
+  const batch = observable.box(0)
+  observe(rows, (change) => {
+    moved.add(change.name)
+    batch.set(batch.get() + 1)
+  })
+  replica?.subscribeAddressedBatch?.((change) => {
+    const ids =
+      change.type === 'update'
+        ? change.rows.flatMap((row) => (row.kind === 'sessions' ? [row.id] : []))
+        : [...rows.keys()]
+    for (const id of ids) moved.add(id)
+    if (ids.length > 0) runInAction(() => batch.set(batch.get() + 1))
+  })
+  const report = () => {
+    const changed: ActivityFeedEntry[] = []
+    const removed: string[] = []
+    for (const id of moved) {
+      const row = (rows.has(id) ? (replica?.row?.('sessions', id) ?? rows.get(id)) : undefined) as
+        | FedSession
+        | undefined
+      // A row the pool let go of says nothing: its agent runs on.
+      if (!row) continue
+      const held = lastValue(live.sessionActivityFeed.get(id))
+      const [entry] = fixtureFeedEntries([{ ...row, sessionId: id, lastActiveAt: null }])
+      if (!entry) {
+        if (held) removed.push(id)
+      } else if (!held || !compareStructural(held.agent, entry.agent))
+        // What a test set itself on an entry stands; only the agent follows the row.
+        changed.push({ ...entry, ...held, agent: entry.agent })
+    }
+    moved.clear()
+    if (changed.length + removed.length > 0)
+      live.applyActivityFeed([{ kind: 'update', changed, removed }])
+  }
+  // After the action that moved the rows, as a frame of the feed would come.
+  autorun(() => {
+    batch.get()
+    runInAction(report)
+  })
+  return fixture
 }
 
 /**

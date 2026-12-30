@@ -1,6 +1,6 @@
 import { autorun, runInAction } from 'mobx'
 import { afterEach, expect, it, vi } from 'vitest'
-import { liveFixture } from './live-fixture'
+import { reportAgents } from './live-fixture'
 import { omitGone } from './lookup'
 import { attachMobileScreens } from './mobile-screens'
 import type { MobileTasksOptions } from './mobile-screens-schema'
@@ -69,10 +69,10 @@ it('counts a quiet mobile worker until the machine goes offline', async () => {
     [{
       sessionId: 'worker', machineId:'machine', issueId: 'root', status: 'live', agentKind: 'codex',
       lastActiveAt: liveAt,
-      agentState: { phase: 'working', since: liveAt },
+      agentState: { state: 'working', since: liveAt },
     }],
   )
-  const live=liveFixture(pool, ()=>now)
+  const live=reportAgents(pool, ()=>now)
   live.online('machine', true)
   const board = new MobileTasksBoard(pool, options)
   const model = pool.issueObject('root')

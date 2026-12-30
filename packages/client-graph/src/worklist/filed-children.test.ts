@@ -1,5 +1,6 @@
 import { autorun, runInAction } from 'mobx'
 import { afterEach, expect, it, vi } from 'vitest'
+import { reportAgents } from '../live-fixture'
 import { MobxPool } from '../pool'
 import type { RowRecord } from '../shared/source'
 import { sidebarBelowOf, sidebarNested } from './sidebar'
@@ -35,6 +36,7 @@ function poolWith(rows: RowRecord[], demand = false): MobxPool {
     undefined,
     demand ? { worklist: 'demand', load: () => undefined, schedule: () => () => {} } : undefined,
   )
+  reportAgents(pool)
   pools.push(pool)
   pool.apply({ type: 'replace', rows })
   return pool
@@ -142,7 +144,7 @@ it('preserves nesting and order through hidden ancestors, cycles, moves, seats a
           status: 'live',
           archived: false,
           lastActiveAt: stamp,
-          agentState: { phase: 'needs_user', since: stamp },
+          agentState: { state: 'blocked', since: stamp },
         } as never,
       },
     ])

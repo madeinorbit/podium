@@ -25,18 +25,17 @@ function sess(id: string, over: Partial<SessionViewInput> = {}): SessionView {
 }
 
 describe('nativeSubagent helpers', () => {
-  it('reads nativeSubagentCount from agentState (0 when absent)', () => {
+  /** Its turn is over and three agents of its own still work. */
+  const agentState = {
+    state: 'idle' as const,
+    since: 't',
+    waitingOn: { agents: 3, commands: 0, timers: 0 },
+  }
+
+  it('counts the agents a finished turn left working (0 when absent)', () => {
     expect(nativeSubagentCountOf(sess('a'))).toBe(0)
-    expect(
-      nativeSubagentCountOf(
-        sess('b', { agentState: { phase: 'working', since: 't', nativeSubagentCount: 3 } }),
-      ),
-    ).toBe(3)
-    expect(
-      sessionHasNativeSubagents(
-        sess('c', { agentState: { phase: 'working', since: 't', nativeSubagentCount: 1 } }),
-      ),
-    ).toBe(true)
+    expect(nativeSubagentCountOf(sess('b', { agentState }))).toBe(3)
+    expect(sessionHasNativeSubagents(sess('c', { agentState }))).toBe(true)
     expect(sessionHasNativeSubagents(sess('d'))).toBe(false)
   })
 

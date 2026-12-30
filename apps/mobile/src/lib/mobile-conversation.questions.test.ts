@@ -113,7 +113,7 @@ it.each([
       expect(conversation.presentation.row(old.id)?.item.toolResult).toBe(result)
       const live =
         conversation.pendingQuestion ??
-        pendingAskFromState(state.need, 'live', state.phase, false, state.question)?.item
+        pendingAskFromState(state.need, 'live', false, state.question)?.item
       expect(live?.toolInputJson).toContain('New question?')
       runInAction(() =>
         conversation.transcript.merge([
@@ -128,7 +128,7 @@ it.each([
       })
       expect(conversation.graph.pendingQuestionId).toBeUndefined()
       expect(conversation.pendingQuestion).toBeNull()
-      expect(pendingAskFromState(state.need, 'live', state.phase, false, state.question)).toBeNull()
+      expect(pendingAskFromState(state.need, 'live', false, state.question)).toBeNull()
       expect([...conversation.presentation.keys]).toContain(old.id)
       expect(conversation.presentation.row(old.id)?.item.toolResult).toBe(result)
     } finally {

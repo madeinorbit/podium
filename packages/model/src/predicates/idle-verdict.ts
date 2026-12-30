@@ -1,10 +1,8 @@
 /**
- * What an {@link IdleVerdict} MEANS — the two questions every status surface
- * asks of a stopped agent, answered once.
- *
- * The state word reads only the second (POD-9385): however a turn ended, the
- * session is Idle, and a finished one shows it. The first is left for the
- * readers that still guess a request from the verdict, until they read the word.
+ * What an {@link IdleVerdict} of the old detection MEANS, for the readers that
+ * still guess a request from it. The state word does not (POD-9385): however a
+ * turn ended, the session is Idle, and `AgentState.outcome` says whether it
+ * finished (`agentStateFromRuntime`).
  *
  *   NEEDS THE HUMAN — the agent stopped and cannot go on without us: a question,
  *   a plan awaiting approval, or a turn the human aborted (it stopped mid-work;
@@ -18,7 +16,7 @@
  *   like `done` wherever completion is what is being asked: the ✓ motion phase,
  *   the finished-row decay, the terminal-verdict-beats-"paused" rule.
  *
- * Both are `Record<…, boolean>` rather than a switch or a `!== 'done'` test, so
+ * A `Record<…, boolean>` rather than a switch or a `!== 'done'` test, so
  * a NEW verdict kind is a compile error here and has to declare what it means.
  * That is the whole reason this module exists: `open_todos` shipped as a kind on
  * the wire in June with no producer, and six consumers had each spelled one of
@@ -38,22 +36,8 @@ const NEEDS_HUMAN: Record<IdleVerdict['kind'], boolean> = {
   open_todos: false,
 }
 
-const FINISHED_TURN: Record<IdleVerdict['kind'], boolean> = {
-  done: true,
-  open_todos: true,
-  question: false,
-  approval: false,
-  interrupted: false,
-}
-
 /** Is the human the blocker? `undefined` (idle with no verdict — an older daemon,
  *  or a Stop we could not classify) is NOT a request for attention. */
 export function idleVerdictNeedsHuman(kind: IdleVerdict['kind'] | undefined): boolean {
   return kind !== undefined && NEEDS_HUMAN[kind]
-}
-
-/** Did the turn reach a natural end? `undefined` stays false: an unclassified
- *  stop is not evidence of completion, and callers used to test `=== 'done'`. */
-export function idleVerdictFinishedTurn(kind: IdleVerdict['kind'] | undefined): boolean {
-  return kind !== undefined && FINISHED_TURN[kind]
 }

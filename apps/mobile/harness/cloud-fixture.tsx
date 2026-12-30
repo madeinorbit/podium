@@ -3,7 +3,7 @@
 import '@podium/client-graph/synced-models'
 import { cloudPicker } from '@podium/client-core/cloud-place'
 import { fullDevice } from '@podium/client-graph/full-device-fixture'
-import { liveFixture } from '@podium/client-graph/live-fixture'
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { MobxPool } from '@podium/client-graph/pool'
 import type { CloudPlace } from '@podium/model/browser'
 import { type ReactNode, useEffect } from 'react'
@@ -13,7 +13,7 @@ import { color } from '../src/theme/theme'
 
 export function sandboxFixture(scene: string) {
   const pool = fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: Date.now() }))
-  const live = liveFixture(pool)
+  const live = reportAgents(pool)
   const observed =
     scene === 'queued' || scene === 'host-full'
       ? 'provisioning'
@@ -36,7 +36,7 @@ export function sandboxFixture(scene: string) {
           ? 'live'
           : 'starting',
     startWait: ['cloning', 'signing-in', 'sign-in'].includes(scene) ? scene : undefined,
-    agentState: scene === 'running' ? { phase: 'working', since: createdAt } : undefined,
+    agentState: scene === 'running' ? { state: 'working', since: createdAt } : undefined,
   }
   const task = { id: 'parent', title: 'Export invoices', stage: 'in_progress', machineId: 'box' }
   pool.apply({
@@ -137,7 +137,7 @@ export function sandboxFixture(scene: string) {
               machineId: id,
               issueId: null,
               status: 'live',
-              agentState: id === 'work' ? { phase: 'working', since: createdAt } : undefined,
+              agentState: id === 'work' ? { state: 'working', since: createdAt } : undefined,
             } as never,
           },
         ],

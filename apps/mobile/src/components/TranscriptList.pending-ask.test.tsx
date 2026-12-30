@@ -193,7 +193,6 @@ const fromState = (): TranscriptItem => {
       },
     },
     'live',
-    'needs_user',
     false,
   )
   if (!ask) throw new Error('fixture: agent state should carry a pending ask')

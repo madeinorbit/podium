@@ -1,4 +1,4 @@
-import type { SessionView } from '@podium/client-core/session-values'
+import type { SessionFixture as SessionView } from '@podium/client-core/demo'
 import { asSessionId, type MessageRecordWire } from '@podium/model'
 import { PendingInteractionWire } from '@podium/protocol'
 import { claudeRecordToItems } from '../../../../packages/harness/src/adapters/claude-code/transcript'
@@ -535,10 +535,13 @@ describe('empty transcript mood', () => {
   it('promises the stream while the agent is computing', async () => {
     const working = {
       ...bare,
+      machineId: 'desk',
+      historyState: 'done',
       agentState: { phase: 'working', since: '2026-08-18T12:00:00.000Z' },
     } as unknown as SessionView
     await renderWithMobileStore(<SessionConversation session={working} issue={undefined} />, {
       sessions: [working],
+      machines: [{ id: 'desk', name: 'desk', online: true } as never],
     })
 
     await waitFor(() => expect(screen.getByTestId('transcript-empty')).toBeTruthy())

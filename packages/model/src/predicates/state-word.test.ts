@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import type { AgentState } from '../entities/agent-state'
 import { coordinatedSeat, messageWaiting, type SeatSessionFacts } from './seat-attention'
 import {
   coordinatedWord,
@@ -24,17 +25,19 @@ import {
   type WordTree,
 } from './state-word'
 
-const live = (phase: string, over: Partial<SessionWordFacts> = {}): SessionWordFacts => ({
+const live = (
+  state: AgentState['state'],
+  over: Partial<SessionWordFacts> = {},
+): SessionWordFacts => ({
   status: 'live',
   machineOnline: true,
-  agentState: { phase },
+  agentState: { state },
   ...over,
 })
 
 describe('sessionWord (D5)', () => {
-  it('Working: working, compacting, or starting for a message that waits', () => {
+  it('Working: working, or starting for a message that waits', () => {
     expect(sessionWord(live('working'))).toBe('working')
-    expect(sessionWord(live('compacting'))).toBe('working')
     expect(sessionWord({ status: 'starting', messageWaiting: true })).toBe('working')
     expect(sessionWord({ status: 'starting' })).toBe('idle')
   })
@@ -46,8 +49,23 @@ describe('sessionWord (D5)', () => {
     expect(messageWaiting({})).toBe(false)
     // It says something of a start only.
     expect(
-      sessionWord({ status: 'live', messageWaiting: true, agentState: { phase: 'idle' } }),
+      sessionWord({
+        status: 'live',
+        messageWaiting: true,
+        agentState: { state: 'idle', outcome: 'done' },
+      }),
     ).toBe('idle')
+  })
+
+  it('a state that is only the last thing heard is stale, whatever the link says', () => {
+    const heard = (state: AgentState['state'], over: Partial<SessionWordFacts> = {}) =>
+      sessionStanding(live(state, { agentStateLive: false, ...over }))
+    expect(heard('working')).toEqual({ word: 'working', stale: true })
+    expect(heard('idle')).toEqual({ word: 'idle', stale: false })
+    expect(heard('blocked')).toEqual({ word: 'needs-you', stale: false })
+    // Neither a start nor a shell says it through the agent's state.
+    expect(heard('unknown', { status: 'starting', messageWaiting: true }).stale).toBe(false)
+    expect(heard('unknown', { agentKind: 'shell', busy: true }).stale).toBe(false)
   })
 
   it('a lost link makes no work: Idle stays Idle, Working goes stale', () => {
@@ -68,7 +86,7 @@ describe('sessionWord (D5)', () => {
       sessionStanding({
         status: 'live',
         machineOnline,
-        agentState: { phase: 'idle', idle: { kind: 'done' }, waitingOn },
+        agentState: { state: 'idle', waitingOn, outcome: 'done' },
       })
     expect(left({ agents: 0, commands: 1, timers: 0 })).toEqual({ word: 'waiting', stale: false })
     expect(left({ agents: 0, commands: 0, timers: 1 }).word).toBe('waiting')
@@ -81,26 +99,28 @@ describe('sessionWord (D5)', () => {
     expect(
       sessionWord({
         status: 'hibernated',
-        agentState: { phase: 'idle', waitingOn: { commands: 1 } },
+        agentState: { state: 'idle', waitingOn: { commands: 1 }, outcome: 'done' },
       }),
     ).toBe('idle')
   })
 
-  it('a parked or exited process is never Working, however stale its phase', () => {
-    expect(sessionWord({ status: 'hibernated', agentState: { phase: 'working' } })).toBe('idle')
+  it('a parked or exited process is never Working, whatever its last state', () => {
+    expect(sessionWord({ status: 'hibernated', agentState: { state: 'working' } })).toBe('idle')
     expect(
-      sessionWord({ status: 'exited', stopReason: 'self', agentState: { phase: 'working' } }),
+      sessionWord({ status: 'exited', stopReason: 'self', agentState: { state: 'working' } }),
     ).toBe('done')
   })
 
   it('Idle: the turn finished and the process is alive or hibernated', () => {
+    expect(sessionWord(live('idle', { agentState: { state: 'idle', outcome: 'done' } }))).toBe(
+      'idle',
+    )
+    expect(sessionWord(live('idle', { agentState: { state: 'idle', outcome: 'done' } }))).toBe(
+      'idle',
+    )
     expect(
-      sessionWord(live('idle', { agentState: { phase: 'idle', idle: { kind: 'done' } } })),
+      sessionWord({ status: 'hibernated', agentState: { state: 'idle', outcome: 'done' } }),
     ).toBe('idle')
-    expect(
-      sessionWord(live('idle', { agentState: { phase: 'idle', idle: { kind: 'open_todos' } } })),
-    ).toBe('idle')
-    expect(sessionWord({ status: 'hibernated', agentState: { phase: 'idle' } })).toBe('idle')
   })
 
   it('a shell has no agent state: Working while it is busy, else Idle', () => {
@@ -118,30 +138,28 @@ describe('sessionWord (D5)', () => {
   })
 
   it('Needs you: a question dialog, a permission request, or a pending offer', () => {
-    expect(sessionWord(live('needs_user'))).toBe('needs-you')
+    expect(sessionWord(live('blocked'))).toBe('needs-you')
     // How a turn ended is no request (POD-9385).
-    for (const kind of ['question', 'approval', 'interrupted'] as const)
-      expect(sessionWord(live('idle', { agentState: { phase: 'idle', idle: { kind } } }))).toBe(
-        'idle',
-      )
+    for (const outcome of ['done', 'interrupted'] as const)
+      expect(sessionWord(live('idle', { agentState: { state: 'idle', outcome } }))).toBe('idle')
     expect(sessionWord(live('working', { offer: { message: 'merge?' } }))).toBe('needs-you')
     expect(sessionWord(live('idle'), { pendingInteractions: 1 })).toBe('needs-you')
-    expect(sessionWord({ status: 'hibernated', agentState: { phase: 'needs_user' } })).toBe(
+    expect(sessionWord({ status: 'hibernated', agentState: { state: 'blocked' } })).toBe(
       'needs-you',
     )
   })
 
-  it('an offer outlives the process; a question read from the phase does not', () => {
+  it('an offer outlives the process; a question read from the state does not', () => {
     expect(sessionWord({ status: 'exited', stopReason: 'self', offer: { message: 'x' } })).toBe(
       'needs-you',
     )
     expect(
-      sessionWord({ status: 'exited', stopReason: 'self', agentState: { phase: 'needs_user' } }),
+      sessionWord({ status: 'exited', stopReason: 'self', agentState: { state: 'blocked' } }),
     ).toBe('done')
   })
 
   it('Error: an agent error, a crash, out-of-memory, or a failed start', () => {
-    expect(sessionWord(live('errored'))).toBe('error')
+    expect(sessionWord(live('error'))).toBe('error')
     expect(sessionWord({ status: 'exited', stopReason: 'exited', exitCode: 137 })).toBe('error')
     expect(sessionWord({ status: 'exited', stopReason: 'oom', exitCode: 0 })).toBe('error')
     expect(sessionWord({ status: 'exited', exitCode: -1 })).toBe('error')
@@ -149,7 +167,7 @@ describe('sessionWord (D5)', () => {
   })
 
   it('Error outranks an offer: the session cannot act on it', () => {
-    expect(sessionWord(live('errored', { offer: { message: 'x' } }))).toBe('error')
+    expect(sessionWord(live('error', { offer: { message: 'x' } }))).toBe('error')
   })
 
   it('Done: stopped by itself, its parent or the user, whatever the exit code', () => {
@@ -157,13 +175,12 @@ describe('sessionWord (D5)', () => {
     expect(sessionWord({ status: 'exited', stopReason: 'parent', exitCode: 143 })).toBe('done')
     expect(sessionWord({ status: 'exited', stopReason: 'forced', exitCode: 143 })).toBe('done')
     expect(sessionWord({ status: 'exited', stopReason: 'exited', exitCode: 0 })).toBe('done')
-    expect(sessionWord(live('ended'))).toBe('done')
     expect(sessionWord({ ...live('working'), archived: true })).toBe('done')
   })
 
   it('closing the issue clears Error and Needs you', () => {
-    expect(sessionWord(live('errored'), { issueClosed: true })).toBe('done')
-    expect(sessionWord(live('needs_user', { offer: {} }), { issueClosed: true })).toBe('done')
+    expect(sessionWord(live('error'), { issueClosed: true })).toBe('done')
+    expect(sessionWord(live('blocked', { offer: {} }), { issueClosed: true })).toBe('done')
   })
 })
 
@@ -176,7 +193,7 @@ describe("a Concertmaster's open ask (POD-7536)", () => {
     expect(
       sessionWord(
         live('idle', {
-          agentState: { phase: 'idle', idle: { kind: 'done' } },
+          agentState: { state: 'idle', outcome: 'done' },
           concertmasterAskedAt: ASKED,
         }),
       ),
@@ -199,7 +216,7 @@ describe("a Concertmaster's open ask (POD-7536)", () => {
     const seat = coordinatedSeat(
       {
         status: 'live',
-        agentState: { phase: 'idle', since: '2026-12-02T11:00:00.000Z', idle: { kind: 'done' } },
+        agentState: { state: 'idle', since: '2026-12-02T11:00:00.000Z', outcome: 'done' },
         concertmasterAskedAt: ASKED,
       } satisfies SeatSessionFacts,
       'delegate',
@@ -408,13 +425,13 @@ describe('trees', () => {
 })
 
 describe('coordinated tasks (POD-2171)', () => {
-  const idleDone = live('idle', { agentState: { phase: 'idle', idle: { kind: 'done' } } })
-  const question = live('idle', { agentState: { phase: 'idle', idle: { kind: 'question' } } })
+  const idleDone = live('idle', { agentState: { state: 'idle', outcome: 'done' } })
+  const question = live('idle', { agentState: { state: 'idle', outcome: 'done' } })
   const offered = { ...idleDone, offer: { message: 'Ready' } }
   /** Anything a coordinator can answer: an offer. A plain question asks nobody. */
   const asking = offered
-  const permission = live('needs_user')
-  const errored = live('errored')
+  const permission = live('blocked')
+  const errored = live('error')
   const working = live('working')
 
   it('a delegate asks only when held at a prompt only a human can answer', () => {
@@ -561,7 +578,7 @@ describe('coordinatedSeat: one seat\u2019s whole verdict on a coordinated task (
     ({ status: 'live', archived: false, ...over }) as SeatSessionFacts
   it('reads work apart from an offer, and asks only as the coordinator', () => {
     const offered = s({
-      agentState: { phase: 'working', since: '2026-10-26T11:00:00Z' },
+      agentState: { state: 'working', since: '2026-10-26T11:00:00Z' },
       offer: { createdAt: '2026-10-26T10:00:00Z' },
     })
     expect(coordinatedSeat(offered, 'delegate')).toMatchObject({
@@ -577,13 +594,13 @@ describe('coordinatedSeat: one seat\u2019s whole verdict on a coordinated task (
   })
   it('times a pending interaction from when it was asked, a prompt from its state, a crash from its stop', () => {
     const idle = s({
-      agentState: { phase: 'idle', since: '2026-10-26T09:00:00Z', idle: { kind: 'done' } },
+      agentState: { state: 'idle', since: '2026-10-26T09:00:00Z', outcome: 'done' },
     })
     expect(
       coordinatedSeat(idle, 'delegate', { count: 1, since: at('2026-10-26T12:00:00Z') }),
     ).toMatchObject({ asks: true, asksSince: at('2026-10-26T12:00:00Z') })
     const prompt = s({
-      agentState: { phase: 'needs_user', since: '2026-10-26T12:00:00Z' },
+      agentState: { state: 'blocked', since: '2026-10-26T12:00:00Z' },
       offer: { createdAt: '2026-10-26T09:00:00Z' },
     })
     expect(coordinatedSeat(prompt, 'delegate').asksSince).toBe(at('2026-10-26T12:00:00Z'))
@@ -592,7 +609,7 @@ describe('coordinatedSeat: one seat\u2019s whole verdict on a coordinated task (
       stopReason: 'oom',
       exitCode: 137,
       stoppedAt: '2026-10-26T11:30:00Z',
-      agentState: { phase: 'working', since: '2026-10-26T08:00:00Z' },
+      agentState: { state: 'working', since: '2026-10-26T08:00:00Z' },
     })
     expect(coordinatedSeat(crash, 'delegate')).toMatchObject({
       asks: true,
@@ -611,7 +628,7 @@ describe('coordinatedSeat: one seat\u2019s whole verdict on a coordinated task (
   })
   it('a coordinator\u2019s offer asks, a delegate\u2019s does not, a plain question never', () => {
     const question = s({
-      agentState: { phase: 'idle', since: '2026-10-26T09:00:00Z', idle: { kind: 'question' } },
+      agentState: { state: 'idle', since: '2026-10-26T09:00:00Z', outcome: 'done' },
     })
     const offered = { ...question, offer: { createdAt: '2026-10-26T10:00:00Z' } }
     expect(coordinatedSeat(offered, 'coordinator').asks).toBe(true)
@@ -619,9 +636,9 @@ describe('coordinatedSeat: one seat\u2019s whole verdict on a coordinated task (
     expect(coordinatedSeat(question, 'coordinator').asks).toBe(false)
   })
   it('a question dialog or an open pending interaction asks in every role', () => {
-    const idle = s({ agentState: { phase: 'idle', idle: { kind: 'done' } } })
+    const idle = s({ agentState: { state: 'idle', outcome: 'done' } })
     for (const role of ['coordinator', 'delegate'] as const) {
-      expect(coordinatedSeat(s({ agentState: { phase: 'needs_user' } }), role).asks).toBe(true)
+      expect(coordinatedSeat(s({ agentState: { state: 'blocked' } }), role).asks).toBe(true)
       expect(coordinatedSeat(idle, role, { count: 1 }).asks).toBe(true)
     }
   })
@@ -629,13 +646,13 @@ describe('coordinatedSeat: one seat\u2019s whole verdict on a coordinated task (
 
 describe('the verdict is unambiguous (review round 3)', () => {
   const starting = [
-    { status: 'starting', agentState: { phase: 'idle', idle: { kind: 'open_todos' } } },
-    { status: 'starting', agentState: { phase: 'ended' } },
+    { status: 'starting', agentState: { state: 'idle', outcome: 'done' } },
+    { status: 'starting', agentState: { state: 'idle' } },
   ] as const
   const lost = {
     status: 'live',
     machineOnline: false,
-    agentState: { phase: 'idle', idle: { kind: 'done' } },
+    agentState: { state: 'idle', outcome: 'done' },
   } as const
   it('a seat that starts for nothing, or whose link is lost, is Idle whatever its last run left', () => {
     for (const session of [...starting, lost]) {

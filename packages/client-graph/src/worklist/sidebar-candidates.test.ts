@@ -78,7 +78,7 @@ const session = (id: string, issueId: string | null | undefined, patch: object =
     status: 'live',
     archived: false,
     lastActiveAt: stamp,
-    agentState: { phase: 'needs_user', since: stamp },
+    agentState: { state: 'blocked', since: stamp },
     ...patch,
   },
 })
@@ -171,7 +171,7 @@ describe('the declared candidates, by row', () => {
     // The ended phase dates the finish when no stop time is recorded.
     expect(
       sidebarKeeperOf(
-        value({ status: 'exited', agentState: { phase: 'ended', since: lastMonth } }),
+        value({ status: 'exited', agentState: { state: 'idle', since: lastMonth } }),
         now,
       ),
     ).toBeUndefined()
@@ -334,7 +334,7 @@ describe('the pool files only candidates', () => {
       status: 'exited',
       stoppedAt: at,
       lastActiveAt: at,
-      agentState: { phase: 'ended', since: at },
+      agentState: { state: 'idle', since: at },
     })
     const pool = poolWith([
       issue('open-1'),

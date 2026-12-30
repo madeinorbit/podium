@@ -1,5 +1,5 @@
+import type { SessionFixture as SessionView } from '@podium/client-core/demo'
 import type { IssueViewModel } from '@podium/client-core/replica'
-import type { SessionView } from '@podium/client-core/session-values'
 import { chatContextReadStats } from '@podium/client-graph/chat-context'
 import { omitGone } from '@podium/client-graph/lookup'
 import type { MobxPool } from '@podium/client-graph/pool'

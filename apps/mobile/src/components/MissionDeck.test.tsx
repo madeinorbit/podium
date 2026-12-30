@@ -1,8 +1,8 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import type { SessionFixture as SessionView } from '@podium/client-core/demo'
 import type { IssueViewModel } from '@podium/client-core/replica'
-import type { SessionView } from '@podium/client-core/session-values'
 import { asIssueId, asSessionId } from '@podium/model'
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import type { ComponentProps } from 'react'
@@ -111,6 +111,7 @@ const agent = (id: string, issueId: string, title: string, phase = 'idle') =>
   ({
     sessionId: asSessionId(id),
     issueId: asIssueId(issueId),
+    machineId: 'desk',
     agentKind: 'claude-code',
     title,
     name: title,
@@ -133,7 +134,7 @@ async function mount(
   const props = handlers()
   const view = await renderWithMobileStore(
     <Opened rootId={root.id} currentSessionId={currentSessionId} {...props} />,
-    { issues, sessions, fullDevice: true },
+    { issues, sessions, fullDevice: true, linkedMachines: ['desk'] },
   )
   return { ...view, props }
 }

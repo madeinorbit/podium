@@ -2,8 +2,10 @@ import {
   createDemoReplica,
   DEMO_MACHINES,
   DEMO_PRINCIPAL,
+  DEMO_SESSIONS,
   DEMO_TRANSCRIPTS,
   demoEnabled,
+  fixtureFeedEntries,
   publishDemoSlice,
 } from '@podium/client-core/demo'
 import { useSocketHub } from '@podium/client-core/react'
@@ -472,8 +474,8 @@ function DemoSlicePublisher({ replica }: { replica: ReturnType<typeof createDemo
       publishDemoSlice(replica)
     }
   }, [pool, replica])
-  // Online is a live reading, not a record. The demo has no socket, so its feed
-  // answers every machine unknown; this answers in its place, each time.
+  // Online and what an agent does are live readings, not records. The demo has no
+  // socket, so its feeds answer unknown; this answers in their place, each time.
   useEffect(() => {
     if (!pool) return
     return autorun(() => {
@@ -493,6 +495,10 @@ function DemoSlicePublisher({ replica }: { replica: ReturnType<typeof createDemo
         // for appearing, so the feed's later reset of its value went unseen.
         live.onlineOf(id)
       }
+      const changed = fixtureFeedEntries(DEMO_SESSIONS).filter(
+        ({ id }) => !live.sessionActivityOf(id)?.known,
+      )
+      if (changed.length > 0) live.applyActivityFeed([{ kind: 'update', changed, removed: [] }])
     })
   }, [pool])
   return null

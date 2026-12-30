@@ -75,9 +75,8 @@ describe('session card view model', () => {
         lastActiveAt: '2026-07-01T01:00:00.000Z',
         queuedMessageCount: 2,
         agentState: {
-          phase: 'needs_user',
+          state: 'blocked',
           since: '2026-07-01T01:00:00.000Z',
-          nativeSubagentCount: 0,
           need: { kind: 'question', summary: 'Pick the navigation model' },
         },
       }),

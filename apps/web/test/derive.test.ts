@@ -15,6 +15,9 @@ import {
   sortSessionsForSidebar,
 } from '@podium/client-core/values'
 import {
+  type AgentPhase,
+  type AgentRuntimeState,
+  agentStateFromRuntime,
   asSessionId,
   type GitRepositoryWire,
   isSnoozed,
@@ -313,13 +316,13 @@ describe('orderTabs', () => {
   })
 })
 
-const stateAt = (
-  phase: NonNullable<SessionView['agentState']>['phase'],
-  extra: Record<string, unknown> = {},
-) =>
-  ({ phase, since: '2026-06-12T10:00:00.000Z', nativeSubagentCount: 0, ...extra }) as NonNullable<
-    SessionView['agentState']
-  >
+const stateAt = (phase: AgentPhase, extra: Partial<AgentRuntimeState> = {}) =>
+  agentStateFromRuntime({
+    phase,
+    since: '2026-06-12T10:00:00.000Z',
+    nativeSubagentCount: 0,
+    ...extra,
+  })
 const sessionWithState = (agentState?: SessionView['agentState']): SessionView => ({
   ...session('/src/app'),
   ...(agentState ? { agentState } : {}),
@@ -380,7 +383,7 @@ describe('agentBadge', () => {
     ).toBe('idle')
     expect(
       agentBadge(sessionWithState(stateAt('idle', { idle: { kind: 'approval' } })))?.label,
-    ).toBe('Idle')
+    ).toBe('Needs you')
     // POD-415: visible on the row, and quiet — the same tone as 'interrupted',
     // so the dot stays blue and the session never reads as needing you.
     expect(agentBadge(sessionWithState(stateAt('idle', { idle: { kind: 'open_todos' } })))).toEqual(
@@ -439,8 +442,9 @@ describe('agentBadge', () => {
     expect(agentBadge(sessionWithState(stateAt('errored', error)))?.label).toBe('Error')
   })
 
-  it('ended is muted', () => {
-    expect(agentBadge(sessionWithState(stateAt('ended')))).toEqual({
+  it('an exited process is muted; the agent’s own state does not end a session', () => {
+    expect(agentBadge(sessionWithState(stateAt('ended')))?.label).toBe('Idle')
+    expect(agentBadge({ ...sessionWithState(stateAt('ended')), status: 'exited' })).toEqual({
       label: 'Done',
       tone: 'muted',
       showContinue: false,
@@ -479,31 +483,22 @@ describe('returnedFromSnooze', () => {
 
 describe('chatActivity', () => {
   it('shows Working while the agent phase is working', () => {
-    expect(
-      chatActivity(
-        base({ agentState: { phase: 'working', since: '', nativeSubagentCount: 0 } }),
-        false,
-      ),
-    ).toEqual({ label: 'Working', tone: 'working' })
+    expect(chatActivity(base({ agentState: { state: 'working', since: '' } }), false)).toEqual({
+      label: 'Working',
+      tone: 'working',
+    })
   })
   it('shows Working while compacting', () => {
-    expect(
-      chatActivity(
-        base({ agentState: { phase: 'compacting', since: '', nativeSubagentCount: 0 } }),
-        false,
-      ),
-    ).toEqual({ label: 'Working', tone: 'working' })
+    expect(chatActivity(base({ agentState: { state: 'working', since: '' } }), false)).toEqual({
+      label: 'Working',
+      tone: 'working',
+    })
   })
   it('surfaces attention states (needs answer)', () => {
     expect(
       chatActivity(
         base({
-          agentState: {
-            phase: 'needs_user',
-            since: '',
-            nativeSubagentCount: 0,
-            need: { kind: 'question' },
-          },
+          agentState: { state: 'blocked', since: '', need: { kind: 'question' } },
         }),
         false,
       ),
@@ -517,19 +512,13 @@ describe('chatActivity', () => {
   })
   it('shows a still Sending receipt right after submit, before any signal', () => {
     expect(
-      chatActivity(
-        base({ agentState: { phase: 'idle', since: '', nativeSubagentCount: 0 } }),
-        true,
-      ),
+      chatActivity(base({ agentState: { state: 'idle', since: '', outcome: 'done' } }), true),
     ).toEqual({ label: 'Sending', tone: 'idle', transient: 'just-sent' })
   })
   it('never shows Working for a parked session with a preserved working phase (#161)', () => {
     for (const status of ['hibernated', 'exited'] as const) {
       expect(
-        chatActivity(
-          base({ status, agentState: { phase: 'working', since: '', nativeSubagentCount: 0 } }),
-          false,
-        ),
+        chatActivity(base({ status, agentState: { state: 'working', since: '' } }), false),
       ).toBeNull()
     }
     // The PTY-busy fallback is parked-guarded too.
@@ -542,12 +531,7 @@ describe('chatActivity', () => {
       chatActivity(
         base({
           status: 'hibernated',
-          agentState: {
-            phase: 'needs_user',
-            since: '',
-            nativeSubagentCount: 0,
-            need: { kind: 'question' },
-          },
+          agentState: { state: 'blocked', since: '', need: { kind: 'question' } },
         }),
         false,
       ),
@@ -555,10 +539,7 @@ describe('chatActivity', () => {
   })
   it('shows nothing when idle and not just-sent', () => {
     expect(
-      chatActivity(
-        base({ agentState: { phase: 'idle', since: '', nativeSubagentCount: 0 } }),
-        false,
-      ),
+      chatActivity(base({ agentState: { state: 'idle', since: '', outcome: 'done' } }), false),
     ).toBeNull()
     expect(chatActivity(undefined, false)).toBeNull()
   })
@@ -582,7 +563,7 @@ describe('chatActivity', () => {
             actions: [{ label: 'Merge', prompt: 'merge it' }],
             createdAt: '2026-08-24T10:00:00.000Z',
           },
-          agentState: { phase: 'idle', since: '', nativeSubagentCount: 0 },
+          agentState: { state: 'idle', since: '', outcome: 'done' },
         }),
       ).toEqual(SENDING)
     })
@@ -590,30 +571,19 @@ describe('chatActivity', () => {
     it('beats a question, a plan, an error and an open todo list', () => {
       expect(
         sent({
-          agentState: {
-            phase: 'needs_user',
-            since: '',
-            nativeSubagentCount: 0,
-            need: { kind: 'question' },
-          },
+          agentState: { state: 'blocked', since: '', need: { kind: 'question' } },
+        }),
+      ).toEqual(SENDING)
+      expect(
+        sent({
+          agentState: { state: 'blocked', since: '', need: { kind: 'plan' } },
         }),
       ).toEqual(SENDING)
       expect(
         sent({
           agentState: {
-            phase: 'idle',
+            state: 'error',
             since: '',
-            nativeSubagentCount: 0,
-            idle: { kind: 'approval' },
-          },
-        }),
-      ).toEqual(SENDING)
-      expect(
-        sent({
-          agentState: {
-            phase: 'errored',
-            since: '',
-            nativeSubagentCount: 0,
             error: { class: 'rate_limit', retryable: true },
           },
         }),
@@ -621,19 +591,21 @@ describe('chatActivity', () => {
       for (const kind of ['open_todos', 'interrupted'] as const) {
         expect(
           sent({
-            agentState: { phase: 'idle', since: '', nativeSubagentCount: 0, idle: { kind } },
+            agentState: stateAt('idle', { idle: { kind } }),
           }),
         ).toEqual(SENDING)
       }
     })
 
     it('does NOT beat work happening now — the agent already picked the turn up', () => {
-      expect(sent({ agentState: { phase: 'working', since: '', nativeSubagentCount: 0 } })).toEqual(
-        { label: 'Working', tone: 'working' },
-      )
-      expect(
-        sent({ agentState: { phase: 'compacting', since: '', nativeSubagentCount: 0 } }),
-      ).toEqual({ label: 'Working', tone: 'working' })
+      expect(sent({ agentState: { state: 'working', since: '' } })).toEqual({
+        label: 'Working',
+        tone: 'working',
+      })
+      expect(sent({ agentState: { state: 'working', since: '' } })).toEqual({
+        label: 'Working',
+        tone: 'working',
+      })
       // Uninstrumented kinds have no phase to report; the PTY's own busy flag is
       // still a live observation and still outranks the optimistic row.
       expect(sent({ agentKind: 'shell', busy: true })).toEqual({
@@ -676,23 +648,16 @@ describe('chatActivity', () => {
 
 describe('sessionDotTone', () => {
   it('maps live phases to semantic tones', () => {
-    expect(
-      sessionDotTone(base({ agentState: { phase: 'working', since: '', nativeSubagentCount: 0 } })),
-    ).toBe('working')
+    expect(sessionDotTone(base({ agentState: { state: 'working', since: '' } }))).toBe('working')
     expect(
       sessionDotTone(
         base({
-          agentState: {
-            phase: 'needs_user',
-            since: '',
-            nativeSubagentCount: 0,
-            need: { kind: 'question' },
-          },
+          agentState: { state: 'blocked', since: '', need: { kind: 'question' } },
         }),
       ),
     ).toBe('attention')
     expect(
-      sessionDotTone(base({ agentState: { phase: 'idle', since: '', nativeSubagentCount: 0 } })),
+      sessionDotTone(base({ agentState: { state: 'idle', since: '', outcome: 'done' } })),
     ).toBe('ready')
   })
 
@@ -703,12 +668,7 @@ describe('sessionDotTone', () => {
       sessionDotTone(
         base({
           status: 'hibernated',
-          agentState: {
-            phase: 'needs_user',
-            since: '',
-            nativeSubagentCount: 0,
-            need: { kind: 'question' },
-          },
+          agentState: { state: 'blocked', since: '', need: { kind: 'question' } },
         }),
       ),
     ).toBe('attention')
@@ -719,7 +679,7 @@ describe('sessionDotTone', () => {
       sessionDotTone(
         base({
           status: 'hibernated',
-          agentState: { phase: 'working', since: '', nativeSubagentCount: 0 },
+          agentState: { state: 'working', since: '' },
         }),
       ),
     ).toBe('ready')
@@ -727,7 +687,7 @@ describe('sessionDotTone', () => {
       sessionDotTone(
         base({
           status: 'hibernated',
-          agentState: { phase: 'compacting', since: '', nativeSubagentCount: 0 },
+          agentState: { state: 'working', since: '' },
         }),
       ),
     ).toBe('ready')
@@ -740,9 +700,7 @@ describe('sessionDotTone', () => {
 
 describe('sessionDotClass', () => {
   it('keeps a live working dot static with the live tone', () => {
-    const working = sessionDotClass(
-      base({ agentState: { phase: 'working', since: '', nativeSubagentCount: 0 } }),
-    )
+    const working = sessionDotClass(base({ agentState: { state: 'working', since: '' } }))
     expect(working).not.toContain('dot-working')
     expect(working).toContain('bg-live')
   })
@@ -751,7 +709,7 @@ describe('sessionDotClass', () => {
     const cls = sessionDotClass(
       base({
         status: 'hibernated',
-        agentState: { phase: 'working', since: '', nativeSubagentCount: 0 },
+        agentState: { state: 'working', since: '' },
       }),
     )
     expect(cls).toContain('parked')
@@ -760,7 +718,7 @@ describe('sessionDotClass', () => {
 
   it('does not animate non-working tones', () => {
     expect(
-      sessionDotClass(base({ agentState: { phase: 'idle', since: '', nativeSubagentCount: 0 } })),
+      sessionDotClass(base({ agentState: { state: 'idle', since: '', outcome: 'done' } })),
     ).not.toContain('dot-working')
   })
 })
@@ -768,16 +726,16 @@ describe('sessionDotClass', () => {
 const NOW = Date.parse('2026-06-19T12:00:00.000Z')
 const withState = (
   s: SessionView,
-  phase: NonNullable<SessionView['agentState']>['phase'],
-  extra: Record<string, unknown> = {},
+  phase: AgentPhase,
+  extra: Partial<AgentRuntimeState> = {},
 ): SessionView => ({
   ...s,
-  agentState: {
+  agentState: agentStateFromRuntime({
     phase,
     since: '2026-06-19T00:00:00.000Z',
     nativeSubagentCount: 0,
     ...extra,
-  } as NonNullable<SessionView['agentState']>,
+  }),
 })
 
 describe('isSnoozed', () => {

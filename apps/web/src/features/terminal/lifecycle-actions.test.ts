@@ -95,18 +95,14 @@ describe('hibernateAction', () => {
     // own home and owes the explanation. Same eligibility, different affordance.
     const a = hibernateAction(
       meta({
-        agentState: { phase: 'working', since: '2026-06-03T00:00:00.000Z', nativeSubagentCount: 0 },
+        agentState: { state: 'working', since: '2026-06-03T00:00:00.000Z' },
       }),
     )
     expect(a?.disabledReason).toBe('Agent is working — hibernate once it reaches idle')
     expect(
       hibernateAction(
         meta({
-          agentState: {
-            phase: 'compacting',
-            since: '2026-06-03T00:00:00.000Z',
-            nativeSubagentCount: 0,
-          },
+          agentState: { state: 'working', since: '2026-06-03T00:00:00.000Z' },
         }),
       )?.disabledReason,
     ).toBe('Agent is working — hibernate once it reaches idle')

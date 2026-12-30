@@ -29,6 +29,7 @@ import type { MobxPool } from './pool'
 import { createQueryResult, mapQueryResult } from './query-result'
 import { firstResidentChildMatch } from './resident-child-match'
 import { RowWindow } from './row-window'
+import { sessionRow } from './session-row'
 import { LOADING, type Loaded } from './worklist/rollup'
 import { worklistView } from './worklist/view-model'
 
@@ -116,8 +117,8 @@ class BoardTask {
     const sessions = [
       ...this.board.pool.graph.subset('issue', this.id, 'sessions', 'unarchived'),
     ].flatMap((id) => {
-      const session = requireRow(omitGone(this.board.pool.row('session', id)))
-      return session ? [session as unknown as SessionView] : []
+      const session = requireRow(sessionRow(this.board.pool, id))
+      return session ? [session] : []
     })
     if (issueNeedsHuman(this.issue as unknown as IssueNavigationModel, sessions)) return 'needs'
     return this.stage === 'in_progress' ? 'working' : 'resting'

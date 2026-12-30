@@ -350,14 +350,14 @@ describe('readAgentConcurrencyHistory against the real event log', () => {
 })
 
 describe('workingAgentCount', () => {
-  it('counts a start for a waiting message and excludes offers, shells and background commands', () => {
+  it('counts a start for a waiting message and excludes offers, shells and idle agents', () => {
     expect(
       workingAgentCount(
         [
           { ...live('idle'), status: 'starting', queuedMessageCount: 1 },
           { ...live('working'), offer: {} },
           { ...live('working'), agentKind: 'shell', busy: true },
-          { ...live('idle'), agentState: { ...state('idle'), waitingOn: { commands: 1 } } },
+          live('idle'),
         ],
         () => true,
       ),

@@ -10,11 +10,11 @@ import { expect, it, vi } from 'vitest'
 import { EMPTY_PENDING } from '../../../tests/worklist/shared/src/row-source'
 import { pendingApprovals } from './approval-effects'
 import { createWorklistPool } from './create'
-import { liveFixture } from './live-fixture'
+import { liveFixture, reportAgents } from './live-fixture'
 import { requireHere } from './lookup'
 import type { EffectModel, IssueModel, SessionModel } from './models'
 import { fixedLocals } from './shared/locals-source'
-import { createRowSource } from './shared/row-source'
+import { createRowSource, type RowSourceReplica } from './shared/row-source'
 
 const stamp = '2026-11-05T12:00:00.000Z'
 const later = '2026-11-05T12:00:05.000Z'
@@ -69,23 +69,26 @@ function fixture(effects: readonly Readonly<Record<string, unknown>>[]) {
     ['issueProjections', new Map([['task', issueRow]])],
     ['effects', new Map(effects.map((row) => [row.id as string, row]))],
   ])
-  let addressed: (batch: ReplicaAddressedBatch) => void = () => {}
-  const feed = createRowSource(
-    { principal: { userId: 'operator' } },
-    {
-      rows: vi.fn((kind: ReplicaKind) => [...(rows.get(kind)?.values() ?? [])]),
-      row: (kind, id) => rows.get(kind)?.get(id),
-      subscribeAddressedBatch(listener) {
-        addressed = listener
-        return () => {}
-      },
+  const listeners = new Set<(batch: ReplicaAddressedBatch) => void>()
+  const addressed = (batch: ReplicaAddressedBatch) => {
+    for (const listener of listeners) listener(batch)
+  }
+  const replica: RowSourceReplica = {
+    rows: vi.fn((kind: ReplicaKind) => [...(rows.get(kind)?.values() ?? [])]),
+    row: (kind, id) => rows.get(kind)?.get(id),
+    subscribeAddressedBatch(listener) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
     },
-    { pending: EMPTY_PENDING },
-  )
+  }
+  const feed = createRowSource({ principal: { userId: 'operator' } }, replica, {
+    pending: EMPTY_PENDING,
+  })
   const handle = createWorklistPool(
     feed.source,
     fixedLocals({ selectedIssueId: null, coarseNow: Date.parse(stamp) }).source,
   )
+  reportAgents(handle.pool, undefined, replica as never)
   return {
     pool: handle.pool,
     publish(id: string, value: Readonly<Record<string, unknown>> | undefined) {

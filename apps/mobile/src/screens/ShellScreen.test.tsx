@@ -1,6 +1,7 @@
 /** The phone's shell: the server's one shell per person and folder (POD-9209). */
+
+import type { SessionFixture as SessionView } from '@podium/client-core/demo'
 import type { IssueViewModel } from '@podium/client-core/replica'
-import type { SessionView } from '@podium/client-core/session-values'
 import { asIssueId, asMachineId, asSessionId, type MachineWire } from '@podium/model'
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   AgentState,
+  agentStateAtStop,
   agentStateFromRuntime,
   stillAtWork,
   turnOpen,
@@ -18,6 +19,39 @@ const need = {
 } as const
 const error = { class: 'rate_limit', retryable: true, detail: 'Try again later' }
 const waitingOn = { agents: 2, commands: 0, timers: 0 }
+
+describe('agentStateAtStop', () => {
+  it('takes a stopped session from its final values, whatever its status', () => {
+    const finalState = { state: 'blocked', since, need } as const
+    for (const status of ['exited', 'hibernated', undefined])
+      expect(agentStateAtStop({ status, finalState, finalTurnFinishedAt: start })).toEqual({
+        ...finalState,
+        turnFinishedAt: start,
+      })
+    expect(
+      agentStateAtStop({ status: 'exited', finalState: { state: 'error', since, error } }),
+    ).toEqual({ state: 'error', since, error })
+  })
+  it('reads a finished turn as Idle after it, and nothing else as nothing known', () => {
+    expect(agentStateAtStop({ status: 'hibernated', finalTurnFinishedAt: since })).toEqual({
+      state: 'idle',
+      since,
+      outcome: 'done',
+      turnFinishedAt: since,
+    })
+    expect(agentStateAtStop({ status: 'exited' })).toBeUndefined()
+  })
+  it('says nothing of a running session: its final values are of the run before', () => {
+    for (const status of ['live', 'starting'])
+      expect(
+        agentStateAtStop({
+          status,
+          finalState: { state: 'error', since },
+          finalTurnFinishedAt: since,
+        }),
+      ).toBeUndefined()
+  })
+})
 
 describe('AgentState', () => {
   it('keeps the complete state, request content and turn times, dropping runtime fields', () => {

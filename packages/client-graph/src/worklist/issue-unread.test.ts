@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { reportAgents } from '../live-fixture'
 import { MobxPool } from '../pool'
 
 const stamp = '2026-10-08T12:00:00Z'
@@ -6,10 +7,11 @@ const issue = (id: string, patch: object = {}) => ({ id, seq: 1, title: id,
   stage: 'planning', audience: 'human', repoPath: '/synthetic', createdAt: stamp, updatedAt: stamp, ...patch })
 const session = (id: string, owner: string, patch: object = {}) => ({ sessionId: id, issueId: owner,
   cwd: '/synthetic', agentKind: 'codex', status: 'live', archived: false, lastActiveAt: stamp,
-  agentState: { phase: 'working', since: stamp }, ...patch })
+  agentState: { state: 'working', since: stamp }, ...patch })
 
 it('an until-next-message issue is deferred and is not ready on the shared model', () => {
   const pool = new MobxPool({ selectedIssueId: 'root', coarseNow: Date.parse(stamp) })
+  reportAgents(pool)
   pool.apply({ type: 'replace', rows: [
     { kind: 'issue', id: 'root', value: issue('root', { deferUntil: 'next-message' }) as never },
     { kind: 'session', id: 'seat', value: session('seat', 'root') as never },
@@ -35,6 +37,7 @@ describe('the shared replica unread answer', () => {
   ] as const) it(name, () => {
     const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) }, undefined,
       name === 'cold read' ? { load: () => undefined, schedule: () => () => {} } : undefined)
+    reportAgents(pool)
     if (name === 'member without replica timestamp') {
       const fact = pool.issueSessionFact.bind(pool)
       Object.defineProperty(pool, 'issueSessionFact', { value: (id: string, key: Parameters<typeof fact>[1]) =>

@@ -1,4 +1,5 @@
 import {
+  agentStateOfRecord,
   coordinatorLive,
   countedWord,
   counterChildren,
@@ -329,7 +330,12 @@ export async function readDecks(
     const coordinator = row.coordinatorSessionId === s.sessionId
     const machineOnline = s.machineId ? connected?.has(s.machineId) : undefined
     const standings = seatStandings(
-      { ...s, machineOnline, messageWaiting: messageWaiting(s) },
+      {
+        ...s,
+        agentState: agentStateOfRecord(s.agentState),
+        machineOnline,
+        messageWaiting: messageWaiting(s),
+      },
       { issueClosed: store.isClosed(row), pendingInteractions: pending.get(s.sessionId) ?? 0 },
       coordinator,
     )

@@ -30,22 +30,24 @@ import { describe, expect, it } from 'vitest'
  * THE ONE RULE OVER EVERY INPUT (POD-9385): each combination of process status,
  * machine link, agent state and waiting message, against a table written by hand.
  */
-type AgentState = NonNullable<SessionWordFacts['agentState']> | undefined
+const left = (agents: number, commands: number, timers: number) =>
+  ({ state: 'idle', outcome: 'done', waitingOn: { agents, commands, timers } }) as const
 const STATES = {
   none: undefined,
-  unknown: { phase: 'unknown' },
-  working: { phase: 'working' },
-  compacting: { phase: 'compacting' },
-  idle: { phase: 'idle' },
-  done: { phase: 'idle', idle: { kind: 'done' } },
-  openTodos: { phase: 'idle', idle: { kind: 'open_todos' } },
-  question: { phase: 'idle', idle: { kind: 'question' } },
-  approval: { phase: 'idle', idle: { kind: 'approval' } },
-  interrupted: { phase: 'idle', idle: { kind: 'interrupted' } },
-  needsUser: { phase: 'needs_user' },
-  errored: { phase: 'errored' },
-  ended: { phase: 'ended' },
-} as const satisfies Record<string, AgentState>
+  unknown: { state: 'unknown' },
+  working: { state: 'working' },
+  blocked: { state: 'blocked' },
+  error: { state: 'error', error: { class: 'rate_limit' } },
+  idle: { state: 'idle' },
+  done: { state: 'idle', outcome: 'done' },
+  interrupted: { state: 'idle', outcome: 'interrupted' },
+  // The turn is over and these still run.
+  nothingLeft: left(0, 0, 0),
+  command: left(0, 1, 0),
+  timer: left(0, 0, 1),
+  helper: left(1, 0, 0),
+  helperAndCommand: left(1, 1, 0),
+} as const satisfies Record<string, SessionWordFacts['agentState']>
 type StateName = keyof typeof STATES
 const NAMES = Object.keys(STATES) as StateName[]
 
@@ -64,15 +66,17 @@ const WORDS = {
     none: 'unknown',
     unknown: 'unknown',
     working: 'working',
-    compacting: 'working',
-    needsUser: 'needs-you',
-    errored: 'error',
-    ended: 'done',
+    blocked: 'needs-you',
+    error: 'error',
+    command: 'waiting',
+    timer: 'waiting',
+    helper: 'working',
+    helperAndCommand: 'working',
   }),
-  hibernated: all('idle', { needsUser: 'needs-you', errored: 'error', ended: 'done' }),
-  exited: all('done', { errored: 'error' }),
-  starting: all('idle', { needsUser: 'needs-you', errored: 'error' }),
-  startingForMessage: all('working', { needsUser: 'needs-you', errored: 'error' }),
+  hibernated: all('idle', { blocked: 'needs-you', error: 'error' }),
+  exited: all('done', { error: 'error' }),
+  starting: all('idle', { blocked: 'needs-you', error: 'error' }),
+  startingForMessage: all('working', { blocked: 'needs-you', error: 'error' }),
 }
 
 /** Group, dot tone and motion phase: the table of the plan. */
@@ -106,8 +110,13 @@ const rows = (['live', 'hibernated', 'exited', 'starting'] as const).flatMap((st
           name: `${status}, link ${machineOnline}, ${state}, message ${messageWaiting}`,
           facts: { status, machineOnline, messageWaiting, agentState: STATES[state] },
           word,
-          stale: word === 'working' && machineOnline !== true,
-          finished: status !== 'starting' && (state === 'done' || state === 'openTodos'),
+          stale: (word === 'working' || word === 'waiting') && machineOnline !== true,
+          finished:
+            status !== 'starting' &&
+            (state === 'done' ||
+              state === 'nothingLeft' ||
+              // A parked process runs nothing any more, whatever its turn left behind.
+              (status !== 'live' && STATES[state] !== undefined && 'waitingOn' in STATES[state])),
         }
       }),
     ),
@@ -155,19 +164,20 @@ describe('the state word, every input', () => {
     )
   })
 
-  it('gives Waiting its look, which no agent state of today can say', () => {
-    const facts = (machineOnline: boolean) => ({
-      status: 'live',
-      machineOnline,
-      agentState: { phase: 'idle', idle: { kind: 'done' as const }, waitingOn: { commands: 1 } },
-    })
-    for (const online of [true, false]) {
-      const standing = sessionStanding(facts(online))
-      expect(standing).toEqual({ word: 'waiting', stale: !online })
-      expectScreens(facts(online), standing, false)
-      expect(looks(standing, sessionTurnFinished(facts(online)))).toEqual(
-        LOOK[lookKey('waiting', !online, false)],
-      )
+  it('marks what was only heard as old, though the link is up', () => {
+    for (const [state, word] of [
+      ['working', 'working'],
+      ['command', 'waiting'],
+    ] as const) {
+      const facts = {
+        status: 'live',
+        machineOnline: true,
+        agentStateLive: false,
+        agentState: STATES[state],
+      }
+      const standing = sessionStanding(facts)
+      expect(standing).toEqual({ word, stale: true })
+      expectScreens(facts, standing, false)
     }
   })
 
@@ -188,7 +198,7 @@ describe('the state word, every input', () => {
   })
 
   it('holds each assertion of the plan', () => {
-    const { idle, working, interrupted, question: plainTextQuestion } = STATES
+    const { idle, working, interrupted } = STATES
     expect(sessionStanding({ status: 'live', machineOnline: false, agentState: idle })).toEqual({
       word: 'idle',
       stale: false,
@@ -207,9 +217,6 @@ describe('the state word, every input', () => {
     expect(sessionStanding({ status: 'starting', messageWaiting: true }).word).toBe('working')
     expect(
       sessionStanding({ status: 'live', machineOnline: true, agentState: interrupted }).word,
-    ).toBe('idle')
-    expect(
-      sessionStanding({ status: 'live', machineOnline: true, agentState: plainTextQuestion }).word,
     ).toBe('idle')
     expect(sessionStanding({ status: 'hibernated', agentState: working }).word).toBe('idle')
   })

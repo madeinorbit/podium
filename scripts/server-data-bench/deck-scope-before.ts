@@ -4,6 +4,7 @@
  * in the server imports it. Only the import paths and the name differ.
  */
 import {
+  agentStateOfRecord,
   coordinatorLive,
   countedWord,
   counterChildren,
@@ -230,7 +231,12 @@ export async function readDeckBefore(
     const coordinator = row.coordinatorSessionId === s.sessionId
     const machineOnline = s.machineId ? connected?.has(s.machineId) : undefined
     const words = seatStandings(
-      { ...s, machineOnline, messageWaiting: messageWaiting(s) },
+      {
+        ...s,
+        agentState: agentStateOfRecord(s.agentState),
+        machineOnline,
+        messageWaiting: messageWaiting(s),
+      },
       { issueClosed: store.isClosed(row), pendingInteractions: pending.get(s.sessionId) ?? 0 },
       coordinator,
     )

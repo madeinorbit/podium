@@ -1,6 +1,5 @@
-import { useCommands } from '@podium/client-core/react'
 import { Tooltip as TooltipPrimitive } from '@base-ui/react/tooltip'
-import { useRequestClient } from '@podium/client-core/react'
+import { useCommands, useRequestClient } from '@podium/client-core/react'
 import type { SessionView } from '@podium/client-core/session-values'
 import {
   FLIGHT_DECK_WATERFALL_ROW_ZOOM_KEY,
@@ -547,7 +546,7 @@ const WaterfallSessionBar = observer(function WaterfallSessionBar({
   const renameSession = useCommands<Trpc>().sessions.rename
   const startMs = fact.startMs
   const endMs = fact.historyEndMs
-  const phase = fact.phase
+  const agentState = fact.agentState
   const settled = fact.settled
 
   const state = (() => {
@@ -571,7 +570,7 @@ const WaterfallSessionBar = observer(function WaterfallSessionBar({
   useEffect(() => {
     const content = laneRef.current?.querySelector<HTMLElement>('[data-waterfall-bar]')
     if (content && !content.hidden) fact.load()
-  }, [fact, phase, settled, frame, geometry.visible])
+  }, [fact, agentState, settled, frame, geometry.visible])
   const segments = useMemo(() => {
     return foldWaterfallSegments(fact.segments, frame.msPerPx)
   }, [fact.segments, frame.msPerPx])

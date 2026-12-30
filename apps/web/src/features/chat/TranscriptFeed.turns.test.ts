@@ -91,7 +91,7 @@ describe('turnClass', () => {
 
 describe('queuedDeliveryLabel', () => {
   const blocked = (error: AgentError): SessionView =>
-    ({ agentState: { phase: 'errored', error } }) as SessionView
+    ({ agentState: { state: 'error', error } }) as SessionView
 
   it('says a quota-held message waits for an explicit resume', () => {
     const label = queuedDeliveryLabel(

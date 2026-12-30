@@ -1,3 +1,4 @@
+import type { AgentNow } from '@podium/client-core/live'
 import { type MissionTaskBucket, missionTaskBucket } from '@podium/client-core/values'
 import { LOADING } from '../loading'
 import type { IssueSessionFactReader } from '../shared/issue-session-facts'
@@ -167,6 +168,8 @@ export interface VisibleInputs {
   loadedSession(id: string): Loaded<SliceSession>
   /** Only a positive machine reading can confirm work. */
   sessionMachineOnline?(id:string):boolean|undefined
+  /** What its agent does now (`SessionModel.agentNow`); absent, the row's own state stands. */
+  sessionAgentNow?(id: string): AgentNow
   /** Whether a session is writing to its terminal now: its model's live reading
    *  (POD-6764). Rows never carry it. Absent or unknown: not busy. */
   sessionBusy?(id: string): boolean
@@ -477,33 +480,35 @@ export interface SessionVisibility {
 }
 
 /**
- * THE ROW AS A ROLL-UP READS IT, WITH ITS ONE LIVE READING (POD-6764).
+ * THE ROW AS A ROLL-UP READS IT, WITH ITS LIVE READINGS (POD-6764).
  *
- * A resident row has neither the link nor the shell's live busy flag.
- * Join them only for this read. No agent needs a per-session busy subscription.
+ * A running session's row has neither the link, nor what its agent does, nor the shell's live
+ * busy flag. Join them only for this read. No agent needs a per-session busy subscription.
  */
-export function withLiveBusy<T extends SliceSession>(
-  input: Pick<VisibleInputs, 'sessionBusy'|'sessionMachineOnline'>,
+export function withLiveReadings<T extends SliceSession>(
+  input: Pick<VisibleInputs, 'sessionBusy'|'sessionMachineOnline'|'sessionAgentNow'>,
   id: string,
   row: T,
 ): T {
   if (row.status !== 'live' && row.status !== 'starting') return row
   const machineOnline=input.sessionMachineOnline?.(id)
   const busy = row.agentKind === 'shell' && input.sessionBusy?.(id)
-  return machineOnline === undefined && !busy ? row : { ...row, machineOnline, ...(busy ? {busy:true} : {}) }
+  const now = input.sessionAgentNow?.(id)
+  return machineOnline === undefined && !busy && now === undefined ? row : { ...row, machineOnline,
+    ...(now ? { agentState: now.state, agentStateLive: now.live } : {}), ...(busy ? {busy:true} : {}) }
 }
 
 /** A seat's verdict from the resident row. */
 export function verdictPartOf(
   input: Pick<
     VisibleInputs,
-    'loadedSession' | 'openInteractions' | 'issueRow' | 'sessionMachineOnline' | 'sessionBusy'
+    'loadedSession' | 'openInteractions' | 'issueRow' | 'sessionMachineOnline' | 'sessionAgentNow' | 'sessionBusy'
   >,
   id: string,
 ): Loaded<SeatVerdict> {
   const stored = input.loadedSession(id)
   if (stored === undefined || typeof stored === 'symbol') return stored
-  const row = withLiveBusy(input, id, stored)
+  const row = withLiveReadings(input, id, stored)
   const task = row.issueId ? input.issueRow(row.issueId) : undefined
   return seatVerdictOf(
     row,
@@ -521,13 +526,14 @@ export function directSessionVisibility(
     | 'openInteractions'
     | 'issueRow'
     | 'sessionMachineOnline'
+    | 'sessionAgentNow'
     | 'sessionBusy'
   >,
   id: string,
 ): SessionVisibility {
   const row = input.sessionRow(id)
   return {
-    retention: retentionOf(row),
+    retention: retentionOf(row && withLiveReadings(input, id, row)),
     // A row holds no reading: its activity time is its record's time.
     recordActivityMs: activityMsOf(row),
     activityTimeMs: activityMsOf(row),
@@ -602,7 +608,7 @@ export function rollupInputsOf(input: VisibleInputs): RollupInputs {
           working ||= Boolean(
             session &&
               countsAsWorking(sessionStanding(
-                withLiveBusy(input, sessionId, session) as SeatSessionFacts,
+                withLiveReadings(input, sessionId, session) as SeatSessionFacts,
                 {issueClosed: isFinished(issue), pendingInteractions:input.openInteractions?.(sessionId)?.count}
               )),
           )

@@ -1,6 +1,6 @@
 import { autorun } from 'mobx'
 import { describe, expect, it, vi } from 'vitest'
-import { liveFixture } from '../live-fixture'
+import { reportAgents } from '../live-fixture'
 import { MobxPool } from '../pool'
 import { WorklistIssue } from './issue'
 import { worklistView } from './view-model'
@@ -19,7 +19,7 @@ const base: RowVoiceInput = {
 describe('Work voice projections', () => {
   it('shows the same word and tone on a staffed sidebar and phone work row across a lost link', () => {
     const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.now() })
-    const link = liveFixture(pool)
+    const link = reportAgents(pool)
     const stamp = new Date(Date.now() - 12 * 60_000).toISOString()
     const issue = {
       id: 'task',
@@ -51,18 +51,18 @@ describe('Work voice projections', () => {
       type: 'replace',
       rows: [
         { kind: 'issue', id: 'task', value: issue },
-        session({ phase: 'idle', waitingOn: { commands: 1 } }),
+        session({ state: 'idle', waitingOn: { agents: 0, commands: 1, timers: 0 } }),
       ] as never,
     })
     try {
       const row = worklistView(pool).knownRow('task')
       if (!row) throw new Error('Missing fixture task')
       expect(row.voice).toMatchObject({ word: 'Waiting', tone: 'active' })
-      pool.apply({ type: 'update', rows: [session({ phase: 'working' })] as never })
+      pool.apply({ type: 'update', rows: [session({ state: 'working' })] as never })
       expect(row.voice).toMatchObject({ word: 'Working', tone: 'working' })
       link.online('m', false)
       expect(row.voice).toMatchObject({ word: 'was working, 12 min ago', tone: 'idle' })
-      pool.apply({ type: 'update', rows: [session({ phase: 'errored' })] as never })
+      pool.apply({ type: 'update', rows: [session({ state: 'error' })] as never })
       expect(row.voice).toMatchObject({ word: 'Error', tone: 'error' })
     } finally {
       pool.dispose()

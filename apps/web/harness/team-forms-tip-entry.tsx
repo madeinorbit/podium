@@ -49,7 +49,7 @@ state.sessions = [
     name: 'Checkout coordinator',
     title: 'Checkout coordinator',
     createdAt: ago(60),
-    agentState: { phase: 'working', since: ago(5) },
+    agentState: { state: 'working', since: ago(5) },
   }),
   ...(leadOnly
     ? []
@@ -62,7 +62,7 @@ state.sessions = [
           createdAt: ago(20),
           // A sub-task that needs the user opens by default, so its row is drawn.
           agentState: {
-            phase: 'needs_user',
+            state: 'blocked',
             since: ago(3),
             need: { kind: 'question', summary: 'Charge idempotency key format?' },
           },

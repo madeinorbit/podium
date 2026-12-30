@@ -1,4 +1,4 @@
-import type { LiveStore } from '@podium/client-core/live'
+import type { LiveStore, Reading } from '@podium/client-core/live'
 import type { NavigationTopologyDelta } from '@podium/client-core/ui'
 import type { IssueCloseMemberCounts } from '@podium/client-core/values'
 import { createDemandAtoms } from '@podium/mobx-helpers'
@@ -22,11 +22,14 @@ import {
 import type { ModelSchema } from './shared/schema'
 import {
   type SessionActivityQuestion,
+  type SessionActivityTime,
   sessionActivityAtOf,
   sessionActivityRoots,
+  withAgentNow,
 } from './shared/session-activity'
 import type { SessionQuestionFacts, SessionQuestions } from './shared/session-questions'
 import { directSessionReferenceKey, referenceKey } from './shared/session-reference'
+import type { SliceSession } from './shared/slice-types'
 import type { RowSourceEvent } from './shared/source'
 import { createWorktreeQuestions } from './shared/worktree-questions'
 import type { LOADING, Loaded } from './worklist/rollup'
@@ -251,13 +254,19 @@ export class ReaderQueries {
     // A link change can move a session between working and idle without a row write.
     this.stopTables.push(
       observe(live.machineConditions, (change) => {
-        const before = change.type !== 'add' && change.oldValue.known && change.oldValue.value.online
-        const after = change.type !== 'delete' && change.newValue.known && change.newValue.value.online
+        const before =
+          change.type !== 'add' && change.oldValue.known && change.oldValue.value.online
+        const after =
+          change.type !== 'delete' && change.newValue.known && change.newValue.value.online
         if (before === after) return
         for (const id of this.index().relations.members('machine', change.name, 'sessions')) {
-          const row = this.pool.tables.session.get(id) as Readonly<Record<string, unknown>> | undefined
+          const row = this.pool.tables.session.get(id) as
+            | Readonly<Record<string, unknown>>
+            | undefined
           if (row)
-            this.changeSessionFacts(id, (questions) => questions.set(id, this.filedSession(id, row)))
+            this.changeSessionFacts(id, (questions) =>
+              questions.set(id, this.filedSession(id, row)),
+            )
         }
         if (!this.publishing) this.publishQueries()
       }),
@@ -287,9 +296,10 @@ export class ReaderQueries {
   /**
    * A resident session row as the session questions file it (POD-8048): its `lastActiveAt` is the
    * session model's derived `activityAt` (the newer of the record and its activity reading, the
-   * one rule every order reads). The questions are a maintained index that files rows on row
+   * one rule every order reads), and while the session runs its agent state is the feed's
+   * (`withAgentNow`). The questions are a maintained index that files rows on row
    * events and cannot observe a model field, so the row is filed as a shallow copy for this one
-   * filing (as `withLiveBusy` reads `busy`), and `bindActivity` re-files it when the reading
+   * filing (as `withLiveReadings` reads `busy`), and `bindActivity` re-files it when the reading
    * moves. The stored row is never written; unread never reads the copy.
    */
   private filedSession(
@@ -299,16 +309,21 @@ export class ReaderQueries {
     if (!row) return row
     const live = this.pool.live
     if (!live) return row
-    let reading = live.sessionActivityFeed.get(id)
+    const entry = live.sessionActivityFeed.get(id)
+    let reading: Reading<SessionActivityTime> | undefined = entry
     if (!reading?.known) {
       const topic = live.readingsOf('session.activity').get(id)
       if (topic?.known) reading = topic
     }
     const lastActiveAt = typeof row.lastActiveAt === 'string' ? row.lastActiveAt : null
     const activityAt = sessionActivityAtOf(lastActiveAt, reading)
-    const machineOnline = typeof row.machineId === 'string' ? live.onlineOf(row.machineId) : undefined
-    return (activityAt && activityAt !== row.lastActiveAt) || machineOnline !== undefined
-      ? { ...row, machineOnline, lastActiveAt: activityAt || row.lastActiveAt }
+    const machineOnline =
+      typeof row.machineId === 'string' ? live.onlineOf(row.machineId) : undefined
+    const now = withAgentNow(row as unknown as SliceSession, entry)
+    return now !== (row as unknown) ||
+      (activityAt && activityAt !== row.lastActiveAt) ||
+      machineOnline !== undefined
+      ? { ...now, machineOnline, lastActiveAt: activityAt || row.lastActiveAt }
       : row
   }
   private changeWorktree(id: string, row: Readonly<Record<string, unknown>> | undefined): void {

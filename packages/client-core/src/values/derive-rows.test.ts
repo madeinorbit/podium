@@ -1,4 +1,4 @@
-import type { AgentRuntimeState } from '@podium/model'
+import { type AgentRuntimeState, type AgentState, agentStateOfRecord } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import type { SessionView, SessionViewInput } from '../session-values'
 import {
@@ -22,6 +22,7 @@ function sess(over: Partial<SessionViewInput> = {}): SessionView {
     lastActiveAt: new Date(NOW - 3_600_000).toISOString(),
     agentKind: 'claude-code',
     status: 'live',
+    machineOnline: true,
     busy: false,
     archived: false,
     title: 'some title',
@@ -29,13 +30,14 @@ function sess(over: Partial<SessionViewInput> = {}): SessionView {
   } as unknown as SessionView
 }
 
-function agentState(over: Partial<AgentRuntimeState>): AgentRuntimeState {
-  return {
+/** What the old detection reported, read as every client reads a record. */
+function agentState(over: Partial<AgentRuntimeState>): AgentState | undefined {
+  return agentStateOfRecord({
     phase: 'unknown',
     since: new Date(NOW - 60_000).toISOString(),
     nativeSubagentCount: 0,
     ...over,
-  } as AgentRuntimeState
+  } as AgentRuntimeState)
 }
 
 const working = (over: Partial<AgentRuntimeState> = {}) =>
@@ -330,22 +332,13 @@ describe('rowStatusLine — task status, separate from agent activity', () => {
       missionRollup: { progress, fromChildren: true },
     })
     expect(
-      rowStatusLine(
-        container({ total: 3, done: 1, working: 1, waiting: 0, todo: 1 }),
-        NOW,
-      ),
+      rowStatusLine(container({ total: 3, done: 1, working: 1, waiting: 0, todo: 1 }), NOW),
     ).toBe('1/3 subtasks done · 1 working')
     expect(
-      rowStatusLine(
-        container({ total: 2, done: 0, working: 0, waiting: 1, todo: 1 }),
-        NOW,
-      ),
+      rowStatusLine(container({ total: 2, done: 0, working: 0, waiting: 1, todo: 1 }), NOW),
     ).toBe('0/2 subtasks done · 1 waiting')
     expect(
-      rowStatusLine(
-        container({ total: 2, done: 2, working: 0, waiting: 0, todo: 0 }),
-        NOW,
-      ),
+      rowStatusLine(container({ total: 2, done: 2, working: 0, waiting: 0, todo: 0 }), NOW),
     ).toBe('2/2 subtasks done')
   })
 
@@ -469,7 +462,6 @@ describe('rowMotionTiming — the line-2 timer inputs', () => {
     expect(t.sinceMs).toBe(NOW - 120_000)
   })
 })
-
 
 it('does not treat a slash title as cwd boot noise for a POSIX filesystem root', () => {
   expect(isUnstartedSession(sess({ cwd: '/', title: '/' }))).toBe(false)

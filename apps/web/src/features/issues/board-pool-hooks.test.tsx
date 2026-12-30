@@ -177,9 +177,9 @@ it('uses addressed pool sessions for a close guard and leaves a loading roster p
       agentKind: 'codex',
       status: 'live',
       archived: false,
-      agentState: { phase: 'working' },
+      agentState: { state: 'working' },
     },
-  ] as SessionView[]
+  ] as unknown as SessionView[]
   const { result } = renderHook(() => useIssueStatusApply([], () => seats))
   act(() => result.current.pick(issue, 'close:done'))
   expect(result.current.dialog).not.toBeNull()

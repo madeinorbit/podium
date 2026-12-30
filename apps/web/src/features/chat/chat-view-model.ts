@@ -185,7 +185,6 @@ export class ChatViewModel {
     return pendingAskFromState(
       this.session?.agentNeed,
       this.session?.status,
-      this.session?.agentPhase,
       this.livePendingAskIndex >= 0,
       this.question,
     )

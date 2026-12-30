@@ -1,4 +1,4 @@
-import type { AgentRuntimeState, SessionId } from '@podium/model'
+import type { AgentState, SessionId } from '@podium/model'
 import { asSessionId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import {
@@ -10,18 +10,13 @@ import {
 } from './focus'
 import type { SessionView, SessionViewInput } from './session-values'
 
-const needsUser = (since: string): AgentRuntimeState => ({
-  phase: 'needs_user',
+const needsUser = (since: string): AgentState => ({
+  state: 'blocked',
   since,
-  nativeSubagentCount: 0,
   need: { kind: 'question', summary: 'Need a decision' },
 })
 
-const working = (since: string): AgentRuntimeState => ({
-  phase: 'working',
-  since,
-  nativeSubagentCount: 0,
-})
+const working = (since: string): AgentState => ({ state: 'working', since })
 
 function meta(over: Partial<SessionView> & { sessionId: SessionId }): SessionView {
   const { sessionId, ...rest } = over

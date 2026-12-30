@@ -20,19 +20,16 @@ export function costRefresh(pool: MobxPool | null, root: string | null): AnswerS
     }
     const stop = pool
       ? reaction(
-          () => [pool.sessionPhaseChanges.get(), pool.issueStageChanges] as const,
-          ([phases, stages], previous) => {
+          () => [pool.sessionAgentChanges, pool.issueStageChanges] as const,
+          ([agents, stages], previous) => {
             if (stages !== previous[1] && stages.some((id) => related(id))) {
               changed()
               return
             }
             if (
-              phases !== previous[0] &&
-              phases.some((change) => {
-                if (
-                  change.previous?.agentState?.phase !== 'working' ||
-                  change.current?.agentState?.phase === 'working'
-                )
+              agents !== previous[0] &&
+              agents.some((change) => {
+                if (change.previous?.state !== 'working' || change.current?.state === 'working')
                   return false
                 const issue = here(pool.row('session', change.sessionId))?.issueId
                 return related(issue)

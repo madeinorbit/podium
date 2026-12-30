@@ -11,7 +11,7 @@
 import '@podium/client-graph/synced-models'
 import { autorun } from 'mobx'
 import { describe, expect, it } from 'vitest'
-import { liveFixture } from './live-fixture'
+import { reportAgents } from './live-fixture'
 import { MobxPool } from './pool'
 import { verdictPartOf } from './worklist/visible'
 
@@ -25,7 +25,7 @@ const session = (id: string, machineId: string) => ({
   cwd: `/w/${id}`,
   machineId,
   lastActiveAt: at,
-  agentState: { phase: 'idle', since: at, nativeSubagentCount: 0, idle: { kind: 'done' } },
+  agentState: { state: 'idle', since: at, outcome: 'done' },
 })
 
 function fixture() {
@@ -37,7 +37,7 @@ function fixture() {
       { kind: 'session', id: 'b', value: session('b', 'm-b') as never },
     ],
   })
-  const live = liveFixture(pool, () => NOW)
+  const live = reportAgents(pool, () => NOW)
   live.online('m-a', true)
   live.online('m-b', true)
   return { pool, live }

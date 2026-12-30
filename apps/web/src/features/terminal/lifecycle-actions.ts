@@ -26,6 +26,7 @@ import type { SessionView } from '@podium/client-core/session-values'
  */
 import type { ExitedAction } from '@podium/client-core/values'
 
+import { sessionDoing } from '@podium/model/browser'
 import { sessionMenuEligibility } from '@/lib/session-context-menu'
 
 /** What the action does, not what it is called — the label is presentation. */
@@ -140,8 +141,7 @@ export function recoveryAction(kind: 'parked' | 'ended', action: ExitedAction): 
 export function hibernateAction(session: SessionView | undefined): LifecycleAction | null {
   if (!session) return null
   const { canHibernate } = sessionMenuEligibility(session)
-  const phase = session.agentState?.phase
-  const working = phase === 'working' || phase === 'compacting'
+  const working = sessionDoing(session).doing === 'working'
   const blockedByTurn = working && session.status === 'live' && session.resumable === true
   if (!canHibernate && !blockedByTurn) return null
   return {

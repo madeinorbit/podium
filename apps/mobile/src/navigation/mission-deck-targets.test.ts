@@ -1,4 +1,4 @@
-import type { SessionView } from '@podium/client-core/session-values'
+import type { SessionFixture as SessionView } from '@podium/client-core/demo'
 import type { IssueNavigationModel } from '@podium/client-core/values'
 import { asIssueId, asSessionId } from '@podium/model'
 import { expect, it } from 'vitest'

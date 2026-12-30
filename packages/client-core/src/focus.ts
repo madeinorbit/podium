@@ -36,17 +36,17 @@ export function attentionGroup(s: StandingSource): AttentionGroup {
 /**
  * The one line under a session card: the agent's *actual* question when the
  * instrumentation captured one — far higher signal than a generic badge. A
- * needs-you card quotes it; a quiet card (an idle session that stopped with open
- * todos) prints it dim, which is the whole of what that verdict earns (POD-415).
+ * quiet card has none: how a turn ended is no request (POD-9385).
  */
 export function attentionSummary(s: SessionView): string | null {
   const state = s.agentState
   if (!state) return null
   const { word } = viewStanding(s)
   if (word === 'needs-you' && state.need) {
-    if (state.need?.summary) return state.need.summary
-    return state.need?.kind === 'question'
-      ? 'Asked you a question.'
+    if (state.need.summary) return state.need.summary
+    if (state.need.kind === 'question') return 'Asked you a question.'
+    return state.need.kind === 'plan'
+      ? 'Waiting for approval of its plan.'
       : 'Waiting for permission to continue.'
   }
   if (word === 'error') {
@@ -54,18 +54,6 @@ export function attentionSummary(s: SessionView): string | null {
     return state.error?.retryable
       ? `Stopped on a retryable error (${cls}).`
       : `Stopped on an error (${cls}).`
-  }
-  if (word === 'idle') {
-    switch (state.idle?.kind) {
-      case 'question':
-        return state.idle.summary ?? 'Ended its turn on a question.'
-      case 'approval':
-        return state.idle.summary ?? null
-      case 'open_todos':
-        return state.idle.summary ?? 'Stopped with unfinished todos.'
-      default:
-        return null
-    }
   }
   return null
 }

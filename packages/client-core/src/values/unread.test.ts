@@ -69,7 +69,9 @@ describe('sessionUnreadEmphasized', () => {
   const sess = (over: Partial<SessionView>): SessionView =>
     ({
       unread: true,
-      agentState: { phase: 'idle', since: BEFORE, nativeSubagentCount: 0 },
+      status: 'live',
+      machineOnline: true,
+      agentState: { state: 'idle', since: BEFORE, outcome: 'done' },
       ...over,
     }) as SessionView
 
@@ -78,7 +80,7 @@ describe('sessionUnreadEmphasized', () => {
     expect(
       sessionUnreadEmphasized(
         sess({
-          agentState: { phase: 'working', since: AFTER, nativeSubagentCount: 0 },
+          agentState: { state: 'working', since: AFTER },
         }),
       ),
     ).toBe(false)

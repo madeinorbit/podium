@@ -1,7 +1,7 @@
 import type { SessionView } from '@podium/client-core/session-values'
 import { createHostSessionAggregatesSelector, occupiedRootsFromKey } from '@podium/client-core/values'
 import {
-  countsAsWorking,
+  type AgentPhase, type AgentState, agentStateFromRuntime, countsAsWorking,
   type MachineId, sessionStanding,
 } from '@podium/model/browser'
 import { autorun, observe, runInAction } from 'mobx'
@@ -13,7 +13,8 @@ import { attachHeaderRequests, type HeaderRequestsApi } from './header-requests'
 import { EMPTY_HOST_AGGREGATE } from './header-session'
 import { HeaderSessions } from './header-sessions'
 import { headerView } from './header-views'
-import { liveFixture } from './live-fixture'
+import { feedAgent } from '@podium/client-core/demo'
+import { liveFixture, reportAgents } from './live-fixture'
 import { omitGone } from './lookup'
 import { MobxPool } from './pool'
 
@@ -23,10 +24,8 @@ const NOW = Date.parse('2026-10-03T00:00:00Z')
 const HOSTS = ['header-host-a', 'header-host-b'] as MachineId[]
 const REF_REPO = 'header-references'
 const stamp = (ms = NOW) => new Date(ms).toISOString()
-const state = (
-  phase: NonNullable<SessionView['agentState']>['phase'],
-  at = NOW,
-): NonNullable<SessionView['agentState']> => ({ phase, since: stamp(at), nativeSubagentCount: 0 })
+const state = (phase: AgentPhase, at = NOW): AgentState =>
+  agentStateFromRuntime({ phase, since: stamp(at), nativeSubagentCount: 0 })
 function session(id: string, patch: Partial<SessionView> = {}): SessionView {
   const refSeq = Number(id.match(/\d+$/)?.[0] ?? 0) + 1
   return {
@@ -72,7 +71,7 @@ function fixture(coldCount = 0, options: { offDevice?: boolean } = {}) {
     schedule: () => () => {},
     ...(options.offDevice ? { loader: () => history.port } : {}),
   })
-  const link=liveFixture(pool, ()=>NOW)
+  const link=reportAgents(pool, ()=>NOW)
   for(const id of HOSTS) link.online(id, true)
   const apply = (id: string, value: SessionView | undefined) => {
     if (value) rows.set(id, value)
@@ -313,6 +312,9 @@ describe('incremental header sessions', () => {
 
   it('reads resident and cold contributions inside the applying action', () => {
     const f = fixture(1)
+    const { live } = liveFixture(f.pool)
+    const report = (id: string) => live.applyActivityFeed([{ kind: 'update', removed: [],
+      changed: [{ id, activityAt: null, busy: false, live: true, agent: feedAgent(state('working')) }] }])
     const stop = autorun(() => {
       headerView(f.pool).working()
       headerView(f.pool).workingCount()
@@ -320,11 +322,12 @@ describe('incremental header sessions', () => {
     })
     try {
       runInAction(() => {
-        f.change('resident-0', { agentState: state('working') })
+        report('resident-0')
         expect(headerView(f.pool).workingCount()).toBe(1)
         expect(headerView(f.pool).working().map((row) => row.sessionId)).toEqual(['resident-0'])
         expect(headerView(f.pool).aggregate(HOSTS[0]).phases.working).toBe(1)
-        f.change('cold-0', { status: 'live', agentState: state('working') })
+        f.change('cold-0', { status: 'live' })
+        report('cold-0')
         expect(headerView(f.pool).workingCount()).toBe(2)
         expect(headerView(f.pool).working().map((row) => row.sessionId)).toEqual(['cold-0', 'resident-0'])
         expect(headerView(f.pool).aggregate(HOSTS[0]).phases.working).toBe(2)
@@ -334,7 +337,7 @@ describe('incremental header sessions', () => {
 
   it('stops counting a working session while its machine is read offline, resident or cold (ADR 12 D1)', () => {
     const f = fixture(1)
-    const live = liveFixture(f.pool, () => NOW)
+    const live = reportAgents(f.pool, () => NOW)
     const stop = autorun(() => { headerView(f.pool).workingCount() })
     try {
       runInAction(() => {

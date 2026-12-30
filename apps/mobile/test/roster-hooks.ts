@@ -9,6 +9,7 @@ import type { SessionView } from '@podium/client-core/session-values'
 import { chatMentionIssues } from '@podium/client-graph/chat-context'
 import { omitGone } from '@podium/client-graph/lookup'
 import type { MobxPool } from '@podium/client-graph/pool'
+import { sessionRow } from '@podium/client-graph/session-row'
 import { dedupeSessionsByResume } from '@podium/model'
 import { useMobilePoolProjection } from '../src/client/mobile-pool'
 
@@ -28,7 +29,7 @@ function sessionsOf(pool: MobxPool): SessionView[] {
   const present = new Set(known)
   const sessions: SessionView[] = []
   for (const id of new Set([...order.ids.filter((id) => present.has(id)), ...known])) {
-    const row = omitGone(pool.row('session', id)) as SessionView | symbol | undefined
+    const row = sessionRow(pool, id)
     if (row && typeof row !== 'symbol') sessions.push(row)
   }
   return dedupeSessionsByResume(sessions)

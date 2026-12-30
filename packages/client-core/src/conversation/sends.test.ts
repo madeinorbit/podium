@@ -907,7 +907,7 @@ describe('MobX sends contract', () => {
       dismissOffer: vi.fn(async () => {}),
     })
     controller.start()
-    controller.updateContext({ canInterrupt: true, offer: offer(), agentPhase: 'idle' })
+    controller.updateContext({ canInterrupt: true, offer: offer(), agentStateName: 'idle' })
     controller.setDraft('edited')
     await controller.submit({
       text: 'look',
@@ -965,7 +965,7 @@ describe('MobX sends contract', () => {
     controller.updateContext({
       canInterrupt: true,
       latestOperatorPrompt: 'last prompt',
-      agentPhase: 'working',
+      agentStateName: 'working',
       agentSince: 't1',
     })
     expect(await controller.interrupt('')).toBe(false)
@@ -983,7 +983,7 @@ describe('MobX sends contract', () => {
   it.each([
     'working',
     'idle',
-  ])('clears a local Stop refusal when the agent is seen %s again', async (phase) => {
+  ] as const)('clears a local Stop refusal when the agent is seen %s again', async (state) => {
     const controller = createSendsFixture({
       sessionId: asSessionId('s1'),
       transcript: transcript().port,
@@ -994,10 +994,10 @@ describe('MobX sends contract', () => {
       }),
     })
     controller.start()
-    controller.updateContext({ canInterrupt: true, agentPhase: 'working', agentSince: 't1' })
+    controller.updateContext({ canInterrupt: true, agentStateName: 'working', agentSince: 't1' })
     await controller.interrupt('')
     expect(controller.getSnapshot().interruptError).toBe('stop unavailable')
-    controller.updateContext({ canInterrupt: true, agentPhase: phase, agentSince: 't2' })
+    controller.updateContext({ canInterrupt: true, agentStateName: state, agentSince: 't2' })
     expect(controller.getSnapshot().interruptError).toBeNull()
     controller.dispose()
   })
@@ -1012,9 +1012,9 @@ describe('MobX sends contract', () => {
       interrupt: () => request.promise,
     })
     controller.start()
-    controller.updateContext({ canInterrupt: true, agentPhase: 'working', agentSince: 't1' })
+    controller.updateContext({ canInterrupt: true, agentStateName: 'working', agentSince: 't1' })
     const stop = controller.interrupt('')
-    controller.updateContext({ canInterrupt: true, agentPhase: 'working', agentSince: 't2' })
+    controller.updateContext({ canInterrupt: true, agentStateName: 'working', agentSince: 't2' })
     request.reject(new Error('old stop failed'))
     await stop
     expect(controller.getSnapshot().interruptError).toBeNull()
@@ -1034,7 +1034,7 @@ describe('MobX sends contract', () => {
     controller.start()
     const working = {
       canInterrupt: true,
-      agentPhase: 'working',
+      agentStateName: 'working' as const,
       agentSince: 't1',
       agentActivityAt: 'a1',
     }
@@ -1060,7 +1060,7 @@ describe('MobX sends contract', () => {
     controller.updateContext({
       canInterrupt: true,
       latestOperatorPrompt: 'the long prompt that already arrived',
-      agentPhase: 'working',
+      agentStateName: 'working',
       agentSince: 't1',
     })
     expect(await controller.interrupt('', { restore: false })).toBe(true)
@@ -1080,7 +1080,7 @@ describe('MobX sends contract', () => {
       interrupt,
     })
     controller.start()
-    controller.updateContext({ canInterrupt: true, agentPhase: 'working' })
+    controller.updateContext({ canInterrupt: true, agentStateName: 'working' })
     await controller.submit({ text: 'stop this' })
     expect(controller.getSnapshot().interruptMessageId).toBe('msg-1')
     expect(await controller.interrupt()).toBe(true)
@@ -1112,7 +1112,7 @@ describe('MobX sends contract', () => {
       },
     })
     controller.start()
-    controller.updateContext({ canInterrupt: true, agentPhase: 'idle', agentSince: 't0' })
+    controller.updateContext({ canInterrupt: true, agentStateName: 'idle', agentSince: 't0' })
     await controller.submit({ text: 'Write the numbers from 1 to 400' })
     expect(controller.getSnapshot().justSent).toBe(true)
 
@@ -1139,7 +1139,7 @@ describe('MobX sends contract', () => {
       },
     })
     controller.start()
-    controller.updateContext({ canInterrupt: true, agentPhase: 'idle', agentSince: 't0' })
+    controller.updateContext({ canInterrupt: true, agentStateName: 'idle', agentSince: 't0' })
     await controller.submit({ text: 'Write the numbers from 1 to 400' })
 
     expect(await controller.interrupt()).toBe(false)

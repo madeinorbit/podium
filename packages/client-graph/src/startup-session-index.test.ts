@@ -27,7 +27,7 @@ const row = (n: number): Row => ({
   createdAt: stamp,
   archived: n % 13 === 0,
   snoozedUntil: n % 7 === 0 ? '2026-10-04T12:00:00Z' : '',
-  agentState: { phase: n % 3 === 0 ? 'needs_user' : 'working' },
+  agentState: { state: n % 3 === 0 ? 'blocked' : 'working' },
   offer: n % 5 === 0 ? { message: 'Ready' } : undefined,
 })
 

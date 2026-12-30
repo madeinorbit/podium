@@ -71,7 +71,7 @@ export class Sends {
   /** The observation a local Stop refusal belongs to, not a second session state. */
   private interruptErrorContext: Pick<
     ConversationContext,
-    'agentSince' | 'agentPhase' | 'agentActivityAt'
+    'agentSince' | 'agentStateName' | 'agentActivityAt'
   > = {}
   private openSend: OpenSend | null = null
   private readonly seenUserIds = observable.set<string>([], { deep: false })
@@ -198,7 +198,7 @@ export class Sends {
       reaction(
         () => [
           this.context.agentSince,
-          this.context.agentPhase,
+          this.context.agentStateName,
           this.context.agentError,
           this.interruptError !== null ? this.context.agentActivityAt : undefined,
           this.context.offer,
@@ -249,7 +249,7 @@ export class Sends {
       this.interruptError !== null &&
       (!context.canInterrupt ||
         context.agentSince !== this.interruptErrorContext.agentSince ||
-        context.agentPhase !== this.interruptErrorContext.agentPhase ||
+        context.agentStateName !== this.interruptErrorContext.agentStateName ||
         context.agentActivityAt !== this.interruptErrorContext.agentActivityAt)
     )
       this.patch({ interruptError: null })
@@ -263,7 +263,7 @@ export class Sends {
    */
   private applyTerminalAgentError(context: ConversationContext): void {
     const error =
-      context.agentPhase === 'errored' && context.agentError?.retryable === false
+      context.agentStateName === 'error' && context.agentError?.retryable === false
         ? context.agentError
         : undefined
     if (!error) return
@@ -462,7 +462,7 @@ export class Sends {
     const attempt = ++this.interruptAttempt
     const requestedContext = {
       agentSince: this.context.agentSince,
-      agentPhase: this.context.agentPhase,
+      agentStateName: this.context.agentStateName,
       agentActivityAt: this.context.agentActivityAt,
     }
     this.patch({ interruptError: null })
@@ -1013,8 +1013,7 @@ export class Sends {
     this.openSend = {
       seq,
       since: this.context.agentSince ?? null,
-      queuedBehindTurn:
-        this.context.agentPhase === 'working' || this.context.agentPhase === 'compacting',
+      queuedBehindTurn: this.context.agentStateName === 'working',
     }
     this.patch({ justSent: true })
     this.armSendTimer()
@@ -1025,7 +1024,7 @@ export class Sends {
     const open = this.openSend
     if (!open) return
     if ((this.context.agentSince ?? null) !== open.since) {
-      if (open.queuedBehindTurn && this.context.agentPhase === 'idle') {
+      if (open.queuedBehindTurn && this.context.agentStateName === 'idle') {
         this.openSend = {
           ...open,
           since: this.context.agentSince ?? null,
@@ -1060,10 +1059,7 @@ export class Sends {
     this.clearSendTimer()
     const open = this.openSend
     if (!open) return
-    if (
-      open.queuedBehindTurn &&
-      (this.context.agentPhase === 'working' || this.context.agentPhase === 'compacting')
-    ) {
+    if (open.queuedBehindTurn && this.context.agentStateName === 'working') {
       return
     }
     const seq = open.seq

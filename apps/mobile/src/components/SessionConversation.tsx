@@ -693,12 +693,11 @@ const SessionConversationBody = observer(function SessionConversationBody({
     : transcriptStatus
   const transcriptQuestion = transcript.pendingQuestion
   const need = conversation.session?.agentNeed
-  const phase = conversation.session?.agentPhase
   const pendingAsk = useMemo(
     () =>
-      pendingAskFromState(need, session.status, phase, transcriptQuestion !== null, currentQuestion)
+      pendingAskFromState(need, session.status, transcriptQuestion !== null, currentQuestion)
         ?.item ?? null,
-    [need, session.status, phase, transcriptQuestion, currentQuestion],
+    [need, session.status, transcriptQuestion, currentQuestion],
   )
   const pendingQuestion = transcriptQuestion ?? pendingAsk
   const askAnswerable = session.status === 'live' || session.status === 'starting'
@@ -783,7 +782,13 @@ const SessionConversationBody = observer(function SessionConversationBody({
       since: conversation.tailSince,
       waking: activity?.transient === 'waking',
     }),
-    [activity, tailLabel, conversation.session?.standingLabel, conversation.tailSince, session.status],
+    [
+      activity,
+      tailLabel,
+      conversation.session?.standingLabel,
+      conversation.tailSince,
+      session.status,
+    ],
   )
   // Flips when the first streamed text starts or the last ends, not per frame.
   const previewText = model.hasPreviewText

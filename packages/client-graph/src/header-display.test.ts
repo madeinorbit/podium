@@ -6,7 +6,7 @@ import { headerEntities } from './header-entities'
 import { headerWorkingSession } from './header-session'
 import { HeaderSessions } from './header-sessions'
 import { headerView } from './header-views'
-import { liveFixture } from './live-fixture'
+import { reportAgents } from './live-fixture'
 import { here, omitGone, requireHere } from './lookup'
 import { MobxPool } from './pool'
 import { LOADING } from './worklist/rollup'
@@ -19,7 +19,7 @@ const issue = (id: string, seq: number) => ({ id, seq, title: `Task ${id}`, stag
 const session = (id: string, patch: Partial<SessionView> = {}): SessionView => ({
   sessionId: id, title: `Agent ${id}`, name: `Name ${id}`, status: 'live', cwd: '/header',
   machineId:'machine', agentKind: 'codex', lastActiveAt: stamp(), refRepoId: 'repo', refSeq: 1, refLetter: 'A',
-  agentState: { phase: 'working', since: stamp(), nativeSubagentCount: 0 }, ...patch,
+  agentState: { state: 'working', since: stamp() }, ...patch,
 } as SessionView)
 
 function fixture() {
@@ -27,7 +27,7 @@ function fixture() {
     ? { status: 'exited', stoppedAt: stamp(NOW - 30 * 86_400_000) } : {})]))
   const pool = new MobxPool({ selectedIssueId: 'one', coarseNow: NOW }, undefined,
     { load: (_kind, id) => rows.get(id), schedule: () => () => {} })
-  liveFixture(pool, ()=>NOW).online('machine', true)
+  reportAgents(pool, ()=>NOW).online('machine', true)
   pool.apply({ type: 'replace', rows: [
     { kind: 'repo', id: 'repo', value: { id: 'repo', prefix: 'HEAD', repoPath: '/header' } as never },
     ...['one', 'two'].map((id, i) => ({ kind: 'issue' as const, id, value: issue(id, i + 1) })),
@@ -73,9 +73,7 @@ describe('header display answers', () => {
     try {
       const before = ids
       for (const id of ['a', 'cold']) {
-        f.change(id, { lastActiveAt: stamp(NOW + 1000), agentState: {
-          phase: 'working', since: stamp(), nativeSubagentCount: 0,
-        } })
+        f.change(id, { lastActiveAt: stamp(NOW + 1000), agentState: { state: 'working', since: stamp() } })
         expect(ids).toBe(before)
         expect(count).toBe(3)
         expect(runs).toBe(1)
@@ -124,7 +122,7 @@ describe('header display answers', () => {
       parity()
       f.change('z', { archived: true })
       parity()
-      f.change('a', { agentState: { phase: 'needs_user', since: stamp(), nativeSubagentCount: 0 } })
+      f.change('a', { agentState: { state: 'blocked', since: stamp() } })
       parity()
       f.pool.apply({ type: 'update', rows: [{ kind: 'issue', id: 'one', value: { ...issue('one', 1), title: 'Renamed task' } }] })
       parity()

@@ -1,4 +1,4 @@
-import type { SessionView } from '@podium/client-core/session-values'
+import type { SessionFixture as SessionView } from '@podium/client-core/demo'
 /**
  * THE PHONE HANDS A LIVE-SESSION SEND TO THE SERVER AT ONCE (POD-4688).
  *

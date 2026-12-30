@@ -345,9 +345,8 @@ describe('composer, queue, offer and activity', () => {
   it('disables chat sends while a provider failure needs recovery', () => {
     const blocked = session({
       agentState: {
-        phase: 'errored',
+        state: 'error',
         since: '2026-08-22T10:00:00.000Z',
-        nativeSubagentCount: 0,
         error: { class: 'usage_limit', retryable: false, detail: 'API quota exhausted' },
       },
     } as Partial<SessionView>)
@@ -379,9 +378,8 @@ describe('composer, queue, offer and activity', () => {
   it('names the login action instead of promising a resume for auth failures', () => {
     const blocked = session({
       agentState: {
-        phase: 'errored',
+        state: 'error',
         since: '2026-08-22T10:00:00.000Z',
-        nativeSubagentCount: 0,
         error: { class: 'authentication', retryable: false, detail: 'token expired' },
       },
     } as Partial<SessionView>)
@@ -497,7 +495,7 @@ describe('composer, queue, offer and activity', () => {
         status: 'hibernated',
         queuedMessageCount: 1,
         agentState: {
-          phase: 'errored',
+          state: 'error',
           since: '2026-11-13T06:00:00Z',
           error: { class: 'auth', retryable: false, detail: 'token expired' },
         },
@@ -537,7 +535,7 @@ describe('composer, queue, offer and activity', () => {
     expect(
       chatActivityState({
         session: session({
-          agentState: { phase: 'idle', idle: { kind: 'interrupted' } },
+          agentState: { state: 'idle', outcome: 'interrupted' },
         } as Partial<SessionView>),
         justSent: false,
       }),
@@ -545,7 +543,7 @@ describe('composer, queue, offer and activity', () => {
     expect(
       chatActivityState({
         session: session({
-          agentState: { phase: 'errored', error: { class: 'rate_limit', retryable: true } },
+          agentState: { state: 'error', error: { class: 'rate_limit', retryable: true } },
         } as Partial<SessionView>),
         justSent: false,
       }),

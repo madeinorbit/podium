@@ -14,7 +14,12 @@
  * halves: it survives well past the old ceiling in silence, and it yields the
  * instant the daemon speaks — whatever the daemon says.
  */
-import { asSessionId, type MessageRecordWire, type TranscriptItem } from '@podium/model'
+import {
+  type AgentState,
+  asSessionId,
+  type MessageRecordWire,
+  type TranscriptItem,
+} from '@podium/model'
 import { renderHook } from '@testing-library/react'
 import { act, createElement, StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -76,7 +81,7 @@ function StrictModeProbe({ options }: { options: ModelSendOptions }) {
 function opts(
   since: string | undefined,
   offer?: { createdAt: string },
-  phase = 'idle',
+  state: AgentState['state'] = 'idle',
 ): ModelSendOptions {
   return {
     sessionId: asSessionId('s-1'),
@@ -99,7 +104,7 @@ function opts(
     composer: { sendable: true, canResume: false },
     blocks: [],
     session: {
-      agentState: { phase, since },
+      agentState: { state, since },
       ...(offer ? { offer: { message: 'Choose', actions: [], ...offer } } : {}),
     },
     canInterrupt: false,
@@ -384,7 +389,7 @@ describe('useModelSend optimistic window', () => {
     await act(async () => {
       rerender({
         ...asked,
-        session: { agentState: { phase: 'needs_user', since: '2026-08-24T10:00:03.000Z' } },
+        session: { agentState: { state: 'blocked', since: '2026-08-24T10:00:03.000Z' } },
       })
     })
     expect(result.current.justSent).toBe(false)
@@ -547,7 +552,7 @@ describe('useModelSend optimistic window', () => {
     // The RUNNING turn asks for approval. That is not it ending, and it is news
     // the operator needs far more than they need our receipt.
     await act(async () => {
-      rerender(opts('2026-08-24T10:00:05.000Z', undefined, 'needs_user'))
+      rerender(opts('2026-08-24T10:00:05.000Z', undefined, 'blocked'))
     })
     expect(result.current.justSent).toBe(false)
   })

@@ -2,6 +2,7 @@ import { autorun, runInAction } from 'mobx'
 import { expect, it, vi } from 'vitest'
 import { insideReader, measureWork } from '../../../tests/worklist/harness/src/work-meter'
 import { issuePages } from './issue-page'
+import { reportAgents } from './live-fixture'
 import { MobxPool } from './pool'
 import type { RowRecord, RowSourceEvent } from './shared/source'
 import { LOADING } from './worklist/rollup'
@@ -34,6 +35,7 @@ const session = (id: string, patch: object = {}): RowRecord =>
     id,
     value: {
       sessionId: id,
+      machineId: 'host',
       issueId: 'target',
       title: id,
       agentKind: 'codex',
@@ -42,7 +44,7 @@ const session = (id: string, patch: object = {}): RowRecord =>
       createdAt: old,
       lastActiveAt: old,
       archived: false,
-      agentState: { phase: 'working', since: old },
+      agentState: { state: 'working', since: old },
       ...patch,
     },
   }) as RowRecord
@@ -57,6 +59,7 @@ function fixture(rows: RowRecord[]) {
       schedule: () => () => {},
     },
   )
+  reportAgents(pool).online('host', true)
   pool.apply({ type: 'replace', rows })
   return {
     pool,
@@ -108,7 +111,9 @@ it('maintains canonical web session concerns without counting archives, shells o
 })
 
 it('publishes only affected owners across moves, optimism, rollback, deletion and replacement', () => {
-  const f = fixture([issue('target'), issue('other'), session('seat')])
+  // An offer counts whether or not the pool holds the row; work only with the live feed beside it.
+  const offered = { offer: { message: 'Choose', actions: [], createdAt: old } }
+  const f = fixture([issue('target'), issue('other'), session('seat', offered)])
   let runs = 0,
     seen: unknown
   const stop = autorun(() => {
@@ -116,18 +121,18 @@ it('publishes only affected owners across moves, optimism, rollback, deletion an
     seen = f.pool.queries.issueCloseCounts('target')
   })
   try {
-    expect(seen).toEqual({ offers: 0, working: 1 })
-    f.publish({ type: 'update', rows: [session('seat', { title: 'Renamed' })] })
+    expect(seen).toEqual({ offers: 1, working: 0 })
+    f.publish({ type: 'update', rows: [session('seat', { ...offered, title: 'Renamed' })] })
     expect(runs).toBe(1)
     f.publish({ type: 'update', rows: [session('foreign', { issueId: 'other' })] })
     expect(runs).toBe(1)
     runInAction(() =>
-      f.pool.tables.session.set('seat', session('seat', { issueId: 'other' }).value as never),
+      f.pool.tables.session.set('seat', session('seat', { ...offered, issueId: 'other' }).value as never),
     )
     expect(seen).toEqual({ offers: 0, working: 0 })
     runInAction(() => f.pool.tables.session.delete('seat'))
-    expect(seen).toEqual({ offers: 0, working: 1 })
-    f.publish({ type: 'update', rows: [session('seat', { issueId: 'other' })] })
+    expect(seen).toEqual({ offers: 1, working: 0 })
+    f.publish({ type: 'update', rows: [session('seat', { ...offered, issueId: 'other' })] })
     expect(seen).toEqual({ offers: 0, working: 0 })
     f.publish({ type: 'update', rows: [{ kind: 'session', id: 'seat', value: undefined }] })
     expect(seen).toEqual({ offers: 0, working: 0 })

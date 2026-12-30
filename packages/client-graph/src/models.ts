@@ -1,5 +1,5 @@
-import type { Reading, SessionCondition, SessionFeedActivity } from '@podium/client-core/live'
-import { type LiveStore, lastObservedAt, lastValue } from '@podium/client-core/live'
+import type { AgentNow, Reading, SessionCondition } from '@podium/client-core/live'
+import { agentNowOf, type LiveStore, lastObservedAt, lastValue } from '@podium/client-core/live'
 import {
   type IssueNavigationModel,
   issuePendingDecision,
@@ -68,7 +68,11 @@ import { here, isGone, type Lookup, omitGone } from './lookup'
 import type { MessageModel, PendingInteractionModel } from './message-models'
 import { ReadObservation } from './read-observation'
 import type { CredentialModel, DeviceModel, MemberModel, RepositoryModel } from './requested-models'
-import { sessionActivityAtOf, sessionActivityTimeMs } from './shared/session-activity'
+import {
+  type SessionActivityTime,
+  sessionActivityAtOf,
+  sessionActivityTimeMs,
+} from './shared/session-activity'
 import type { AutomationModel, AutomationRunModel, MachineModel } from './synced-models'
 
 export type { AutomationModel, AutomationRunModel, MachineModel } from './synced-models'
@@ -113,7 +117,6 @@ import {
   isExcluded,
   isFinished,
   isSessionReconnecting,
-  isTurnOpen,
   messageWaiting,
   NO_INTERACTIONS,
   readEffectStatus,
@@ -128,6 +131,7 @@ import {
   standingGroup,
   standingMotion,
   standingText,
+  turnOpen,
   wordWantsAttention,
 } from '@podium/model/browser'
 import type { ReaderQueries } from './reader-queries'
@@ -1463,6 +1467,7 @@ export class SessionModel extends EntityModel {
     'messageDraft',
     'concertmasterAskedAt',
     'concertmasterAskCount',
+    'agentState',
   ])
 
   constructor(id: string, host: ModelHost) {
@@ -1525,8 +1530,34 @@ export class SessionModel extends EntityModel {
     if (!machine.onlineKnown) return undefined
     return isMachineOfflineForLiveTerminal(machine) ? 'machine-offline' : 'loading'
   }
-  @lazy get agentPhase() {
-    return this.agentState?.phase
+  /**
+   * WHAT ITS AGENT DOES NOW (POD-9450): the activity feed's entry while the session runs, live or
+   * as last heard, and its record once it stopped (`agentNowOf`). With {@link standing} and
+   * {@link turnFinishedAt}, the only answers taken from the feed's state; every other field and
+   * screen reads one of them. A tracked read holds the feed, one subscription for every session.
+   */
+  @lazy({ equals: compareStructural }) get agentNow(): AgentNow {
+    const { status } = this
+    const runs = status === 'live' || status === 'starting'
+    return agentNowOf(
+      { status, agentState: this.storedField('agentState') as SessionView['agentState'] },
+      runs ? this.liveReadings?.sessionActivityOf(this.id) : undefined,
+    )
+  }
+  /** {@link agentNow}'s state, under the name the shared rules read it by. */
+  get agentState(): SessionView['agentState'] {
+    return this.agentNow.state
+  }
+  /** Whether {@link agentState} is current, or only the last thing heard. */
+  @lazy get agentStateLive(): boolean {
+    return this.agentNow.live
+  }
+  /** When its last turn ended by itself or failed (ISO 8601); never one the person stopped. */
+  @lazy get turnFinishedAt(): string | null {
+    return this.agentNow.state?.turnFinishedAt ?? null
+  }
+  @lazy get agentStateName() {
+    return this.agentState?.state
   }
   @lazy get agentSince(): string | undefined {
     return this.agentState?.since
@@ -1537,8 +1568,9 @@ export class SessionModel extends EntityModel {
   @lazy({ equals: compareStructural }) get agentNeed() {
     return this.agentState?.need
   }
-  @lazy get agentNativeSubagentCount(): number {
-    return this.agentState?.nativeSubagentCount ?? this.agentState?.nativeSubagents?.length ?? 1
+  /** The agents of its own that still work after its turn ended; 0 while a turn runs. */
+  @lazy get agentHelperCount(): number {
+    return this.agentState?.waitingOn?.agents ?? 0
   }
   /** The turn the agent state belongs to, as the daemon marked it (POD-6397). */
   @lazy get turnStartedAt(): string | undefined {
@@ -1578,7 +1610,7 @@ export class SessionModel extends EntityModel {
       stop === undefined ||
       !stop.unsuccessful ||
       (this.status !== 'live' && this.status !== 'starting') ||
-      !isTurnOpen(this.agentState)
+      !turnOpen(this.agentState)
     )
       return false
     const turn = (stop.input as { turn?: unknown } | null | undefined)?.turn
@@ -1587,7 +1619,7 @@ export class SessionModel extends EntityModel {
     // These are times of observed work, including last-known activity: losing
     // the connection does not make an older failure relevant again.
     if (
-      (this.agentPhase === 'working' && Date.parse(this.agentSince ?? '') > outcomeAt) ||
+      (this.agentStateName === 'working' && Date.parse(this.agentSince ?? '') > outcomeAt) ||
       (this.activityTimeMs ?? 0) > outcomeAt
     )
       return false
@@ -1734,12 +1766,12 @@ export class SessionModel extends EntityModel {
    * `session.activity` reading when something else watches it (read without adding demand). A
    * known one wins over an unknown one. Undefined while nothing has arrived.
    */
-  @lazy get activityReading(): Reading<SessionFeedActivity> | undefined {
+  @lazy get activityReading(): Reading<SessionActivityTime> | undefined {
     const live = this.liveReadings
     if (!live) return undefined
     const feed = live.sessionActivityOf(this.id)
     if (feed?.known) return feed
-    const topic: Reading<SessionFeedActivity> | undefined = live
+    const topic: Reading<SessionActivityTime> | undefined = live
       .readingsOf('session.activity')
       .get(this.id)
     if (topic?.known) return topic
@@ -1968,7 +2000,7 @@ export class SessionModel extends EntityModel {
   }
   /** A turn is open: compacting now would race it, so the driver refuses. */
   @lazy get compactWaitsForTurn(): boolean {
-    return isTurnOpen(this.agentState)
+    return turnOpen(this.agentState)
   }
   @lazy get contextDetailLevel(): ContextCapability['detail'] {
     return this.contextProvenance === 'normalized' &&
@@ -2199,11 +2231,6 @@ export class SessionModel extends EntityModel {
   }
 
   // History: one scalar per question, shared by navigation and every mission.
-  @lazy
-  get phase(): string {
-    return this.exists ? (this.agentState?.phase ?? 'unknown') : 'unknown'
-  }
-
   @lazy
   get moved(): boolean {
     return Boolean(this.handoffTarget)

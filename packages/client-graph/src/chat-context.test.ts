@@ -9,6 +9,7 @@ import {
 } from './chat-context'
 import { CHAT_CONTEXT_SUMMARIES } from './chat-context-schema'
 import { omitGone } from './lookup'
+import { reportAgents } from './live-fixture'
 import { MobxPool } from './pool'
 
 const pools: MobxPool[] = []
@@ -56,6 +57,7 @@ function fixture(size = 2, resident = false) {
       schedule: () => () => {},
     },
   )
+  reportAgents(pool)
   pools.push(pool)
   pool.apply({
     type: 'replace',
@@ -131,7 +133,7 @@ it.each([
         })
       for (let n = 1; n <= 10; n++)
         publish({
-          agentState: { phase: 'working', since: '2026-10-03T00:00:00Z', workingMsTotal: n },
+          agentState: { state: 'working', since: '2026-10-03T00:00:00Z', workingMsTotal: n },
           queuedMessageCount: n,
           lastInputAt: `background-${n}`,
           resume: { ...sessions[0]!.resume },

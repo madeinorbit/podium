@@ -1,33 +1,19 @@
-/** Only the state predicates interpret the harness phase. Every remaining reader
- * belongs to a migration task. Delete its entry with the last read (POD-9461). */
+/** Two rules about what an agent does.
+ *
+ * 1. Only the state predicates interpret the harness phase. Every remaining reader
+ *    belongs to a migration task. Delete its entry with the last read (POD-9461).
+ * 2. A client app takes the state from one join of the activity feed and the record
+ *    (`agentNowOf`, POD-9450) and reads it as `agentNow`, `standing` or `turnFinishedAt` of the
+ *    session model. {@link CLIENT_SOURCES} names what that join is made of and the only files
+ *    that may touch each part. */
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 
-type Inventory = Readonly<Record<string, readonly [count: number, owner: 'POD-9450' | 'POD-9453']>>
+type Inventory = Readonly<Record<string, readonly [count: number, owner: 'POD-9453']>>
 export const remaining: Inventory = {
-  'apps/mobile/src/components/AgentOutcomeHaptics.tsx': [1, 'POD-9450'],
-  'apps/mobile/src/components/InboxSessionRow.tsx': [3, 'POD-9450'],
-  'apps/mobile/src/components/SessionConversation.tsx': [1, 'POD-9450'],
-  'apps/mobile/src/screens/SessionScreen.tsx': [1, 'POD-9450'],
-  'apps/web/harness/ask-anything-entry.tsx': [1, 'POD-9450'],
-  'apps/web/src/app/flight-deck-waterfall.ts': [2, 'POD-9450'],
-  'apps/web/src/app/waterfall-activity.ts': [1, 'POD-9450'],
-  'apps/web/src/app/waterfall-view.ts': [2, 'POD-9450'],
-  'apps/web/src/features/chat/TranscriptFeed.tsx': [3, 'POD-9450'],
-  'apps/web/src/features/chat/ask-anything-tip.tsx': [2, 'POD-9450'],
-  'apps/web/src/features/chat/chat-view-model.ts': [1, 'POD-9450'],
-  'apps/web/src/features/terminal/lifecycle-actions.ts': [3, 'POD-9450'],
-  'apps/web/src/lib/session-context-menu.ts': [3, 'POD-9450'],
-  'packages/client-core/src/conversation/model.ts': [3, 'POD-9450'],
-  'packages/client-core/src/conversation/sends.ts': [10, 'POD-9450'],
-  'packages/client-core/src/sound/notification-sounds.ts': [3, 'POD-9450'],
-  'packages/client-core/src/values/ask-question.ts': [1, 'POD-9450'],
-  'packages/client-graph/src/cost-refresh.ts': [2, 'POD-9450'],
-  'packages/client-graph/src/models.ts': [3, 'POD-9450'],
-  'packages/client-graph/src/pool.ts': [2, 'POD-9450'],
   'apps/cli/src/session-cli.ts': [4, 'POD-9453'],
   'apps/server/src/issue-util.ts': [1, 'POD-9453'],
   'apps/server/src/live/relay.ts': [6, 'POD-9453'],
@@ -46,9 +32,73 @@ export const remaining: Inventory = {
   'apps/server/src/modules/sessions/session-teardown.ts': [3, 'POD-9453'],
   'apps/server/src/modules/sessions/settings-refresh.ts': [1, 'POD-9453'],
   'packages/issue-client/src/commands.ts': [3, 'POD-9453'],
-  'packages/model/src/entities/agent-state.ts': [6, 'POD-9453'],
+  'packages/model/src/entities/agent-state.ts': [7, 'POD-9453'],
   'packages/model/src/entities/session.ts': [6, 'POD-9453'],
   'packages/model/src/projections/session-read.ts': [1, 'POD-9453'],
+}
+
+/** The parts of the clients' join, and the files that may name each. */
+export const CLIENT_SOURCES: Readonly<Record<string, readonly string[]>> = {
+  // The join itself: the model, and the rows a maintained index files.
+  agentNowOf: [
+    'packages/client-core/src/live/agent-now.ts',
+    'packages/client-graph/src/models.ts',
+    'packages/client-graph/src/session-row.ts',
+    'packages/client-graph/src/shared/session-activity.ts',
+  ],
+  agentStateOfLive: ['packages/client-core/src/live/agent-now.ts'],
+  // The record's final values, where a row is joined.
+  agentStateAtStop: [
+    'packages/client-core/src/session-values.ts',
+    'packages/client-graph/src/shared/row-source.ts',
+  ],
+  // The record's old form: fixtures alone. Goes with the field (POD-9453).
+  agentStateOfRecord: ['packages/client-core/src/demo/agent-feed.ts'],
+  agentStateFromRuntime: [],
+  // One session's entry; reading it holds the feed.
+  sessionActivityOf: [
+    'apps/mobile/src/client/MobileClientProvider.tsx',
+    'packages/client-core/src/live/live-store.ts',
+    'packages/client-graph/src/models.ts',
+    'packages/client-graph/src/session-row.ts',
+  ],
+  // The whole map, for maintenance that follows its changes.
+  sessionActivityFeed: [
+    'packages/client-core/src/live/live-store.ts',
+    'packages/client-core/src/runtime-root/services/reading-cache-service.ts',
+    'packages/client-graph/src/live-fixture.ts',
+    'packages/client-graph/src/pool.ts',
+    'packages/client-graph/src/reader-queries.ts',
+  ],
+  // The changes, for what acts on an event: sounds, and costs at a turn's end.
+  sessionAgentChanges: [
+    'packages/client-core/src/live/live-store.ts',
+    'packages/client-graph/src/cost-refresh.ts',
+    'packages/client-graph/src/pool.ts',
+    'packages/client-graph/src/runtime-pool.ts',
+  ],
+}
+const client = /^(?:apps\/(?:web|mobile)|packages\/(?:client-core|client-graph))\/src\//
+
+/** Where a client file names a part of the join it may not, as `line: name`. */
+export function sourceReads(path: string, source: string): { line: number; name: string }[] {
+  if (!client.test(path) || outside.test(path)) return []
+  const names = Object.keys(CLIENT_SOURCES).filter(
+    (name) => source.includes(name) && !CLIENT_SOURCES[name]?.includes(path),
+  )
+  if (names.length === 0) return []
+  const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true)
+  const reads: { line: number; name: string }[] = []
+  const visit = (node: ts.Node): void => {
+    if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && names.includes(node.text))
+      reads.push({
+        line: file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1,
+        name: node.text,
+      })
+    ts.forEachChild(node, visit)
+  }
+  visit(file)
+  return reads
 }
 
 const rawWords = new Set([
@@ -203,6 +253,8 @@ export function findings(
   const errors: string[] = []
   for (const [path, source] of files) {
     missing.delete(path)
+    for (const { line, name } of sourceReads(path, source))
+      errors.push(`${path}:${line}: reads ${name}. Read agentNow, standing or turnFinishedAt.`)
     const lines = phaseReads(path, source)
     const [count, owner] = inventory[path] ?? [0, undefined]
     if (lines.length === count) continue

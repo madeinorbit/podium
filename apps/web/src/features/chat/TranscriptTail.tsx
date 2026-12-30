@@ -136,12 +136,7 @@ export function transcriptTailState(
         return { mode: 'wait', label: 'Waiting on shell', detail: subject, since: item.ts }
       }
       if (unresolved && dependency === 'agent') {
-        const count =
-          session && 'agentNativeSubagentCount' in session
-            ? session.agentNativeSubagentCount
-            : (session?.agentState?.nativeSubagentCount ??
-              session?.agentState?.nativeSubagents?.length ??
-              1)
+        const count = Math.max(1, session?.agentState?.waitingOn?.agents ?? 0)
         return {
           mode: 'wait',
           label: count === 1 ? 'Waiting on 1 agent' : `Waiting on ${count} agents`,

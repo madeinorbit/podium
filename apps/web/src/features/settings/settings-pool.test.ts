@@ -24,7 +24,7 @@ const session = (id: string, agent: string, cold = false): SliceSession => ({
   cwd: '/project/subdir',
   lastActiveAt: stamp,
   status: cold ? 'exited' : 'live',
-  ...(cold ? { stoppedAt: stamp, agentState: { phase: 'ended', since: stamp } } : {}),
+  ...(cold ? { stoppedAt: stamp, agentState: { state: 'idle', since: stamp } } : {}),
 })
 function fixture(sessions: SliceSession[] = []) {
   const values = new Map<string, string>()

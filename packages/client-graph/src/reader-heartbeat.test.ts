@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { autorun } from 'mobx'
 import { expect, it, vi } from 'vitest'
+import { reportAgents } from './live-fixture'
 import { MobxPool } from './pool'
 import { createReaderIndex, questionEntity, type ReaderQuestion } from './shared/reader-questions'
 import { createSessionQuestions } from './shared/session-questions'
@@ -11,6 +12,7 @@ it('evaluates only activity-reading resident questions on a heartbeat', () => {
     load: () => undefined,
     schedule: () => () => {},
   })
+  reportAgents(pool)
   const row = {
     sessionId: 'active',
     cwd: '/repo/nested',
@@ -118,7 +120,7 @@ it('matches complete question rebuilds across individual field edits, visibility
     { agentKind: 'shell', busy: true },
     { agentKind: 'claude-code' },
     { status: 'exited' },
-    { agentState: { phase: 'needs_user' } },
+    { agentState: { state: 'blocked' } },
     { offer: { message: 'Decide' } },
     { cwd: '/elsewhere' },
     { issueId: 'two' },
@@ -266,6 +268,7 @@ it.each([
       schedule: () => () => {},
     },
   )
+  reportAgents(pool)
   const questions: ReaderQuestion[] = [
     { kind: 'commandSessions' },
     { kind: 'pausedSessions' },
@@ -385,6 +388,7 @@ it.each([
 
 it('routes projected membership once per changed key and retains both projections on replacement', () => {
   const pool = new MobxPool({ selectedIssueId: null, coarseNow: 0 })
+  reportAgents(pool)
   const session = (patch: object = {}): RowRecord =>
     ({
       kind: 'session',

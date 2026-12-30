@@ -499,7 +499,7 @@ export function expectMobileScreens(
       crew: row.sessions.map((session) => ({
         id: session.sessionId,
         home: session.issueId,
-        phase: session.agentState?.phase,
+        agentState: session.agentState?.state,
         status: session.status,
         archived: session.archived,
         offer: Boolean(session.offer),
@@ -533,7 +533,7 @@ export function expectMobileScreens(
               crew: child.sessions.map((session) => ({
                 id: session.sessionId,
                 issueId: session.issueId,
-                phase: session.agentState?.phase,
+                agentState: session.agentState?.state,
                 status: session.status,
                 archived: session.archived,
               })),

@@ -16,6 +16,7 @@ import {
 import { omitGone } from './lookup'
 import type { MobxPool } from './pool'
 import { createQueryResult } from './query-result'
+import { sessionRow } from './session-row'
 import { isClosed, isFinished } from './shared/predicates'
 import { defineSource, type PoolSource } from './source-registry'
 import { LOADING, type Loaded } from './worklist/rollup'
@@ -104,7 +105,7 @@ export function createIssueBoardSource(
         read: (sid) =>
           pool.graph.isCollapsed('session', sid)
             ? undefined
-            : (omitGone(pool.row('session', sid)) as Loaded<SessionView>),
+            : sessionRow(pool, sid),
         subscribe: (changed) => pool.queries.onMembers('issue', id, 'sessions', changed),
         released: () => rosters.delete(id),
       })

@@ -214,7 +214,7 @@ export function fleetOf(sessions: readonly SliceSession[],
   }
   return { total: present.length, tiles,
     parkedCount: present.filter(s => s.status === 'hibernated').length,
-    nativeCount: present.reduce((count, s) => count + (s.status === 'hibernated' ? 0 : s.agentState?.nativeSubagentCount ?? 0), 0) }
+    nativeCount: present.reduce((count, s) => count + (s.status === 'hibernated' ? 0 : s.agentState?.waitingOn?.agents ?? 0), 0) }
 }
 
 /** The session facts a clock-only row redraw needs, composed in the existing

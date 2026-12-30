@@ -35,6 +35,7 @@ import {
 import type { EntityRecord } from '@podium/sync/replica'
 import { memoryStorage } from '../replica/contract'
 import { createKernelReplica, createSideCache, type KernelBackedReplica } from '../replica/kernel'
+import { storedSession } from './agent-feed'
 import {
   DEMO_ISSUES,
   DEMO_MACHINES,
@@ -85,7 +86,7 @@ function put(
 export function buildDemoEntityRecords(userId: UserId = DEMO_PRINCIPAL): EntityRecord[] {
   const records = new Map<string, EntityRecord>()
   for (const session of DEMO_SESSIONS) {
-    put(records, 'session', session.sessionId, { ...session })
+    put(records, 'session', session.sessionId, { ...storedSession(session) })
   }
   let panelId = 0
   const repos = new Map<string, { id: string; repoPath: string; prefix?: string; name: string }>()

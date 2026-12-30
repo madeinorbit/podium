@@ -1,7 +1,7 @@
 /** What `sessions.resurrect` answers, as the hibernated-chat seam sees it. */
 type SessionResurrectionResult = { ok: true } | { ok: false; reason?: string; detail?: string }
 
-import type { SessionView } from '@podium/client-core/session-values'
+import type { SessionFixture as SessionView } from '@podium/client-core/demo'
 import type { TranscriptItem } from '@podium/model'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { act, type ReactNode } from 'react'

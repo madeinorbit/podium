@@ -64,7 +64,7 @@ export const SESSION_ABSENCE: Record<ReferentState, SessionAbsence> = {
  */
 export function sessionAbsence(
   sessionId: SessionId | undefined,
-  session: SessionMeta | undefined,
+  session: Pick<SessionMeta, 'sessionId'> | undefined,
   exitOf: (id: string) => 'removed' | 'evicted' | undefined,
 ): SessionAbsence {
   const resolution = resolveReferent(sessionId, () => session, exitOf)

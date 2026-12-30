@@ -1,3 +1,4 @@
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { DraftStore } from '@podium/client-core/conversation'
 import { fixtureRoot } from '@podium/client-core/test-support/command-hooks'
 import { fixtureUi } from '@podium/client-core/test-support/ui'
@@ -21,6 +22,7 @@ function fixture() {
   vi.stubGlobal('Worker', undefined)
   const id = asSessionId('shown')
   const pool = new MobxPool({ coarseNow: 0, selectedIssueId: null })
+  reportAgents(pool)
   const session = (title: string, status = 'live', details = {}) => ({
     kind: 'session' as const,
     id,
@@ -134,7 +136,6 @@ function oldAnswers(f: ReturnType<typeof fixture>) {
     pendingAsk: pendingAskFromState(
       session?.agentState?.need,
       session?.status,
-      session?.agentState?.phase,
       pendingIndex >= 0,
     ),
     turnActive:
@@ -171,7 +172,7 @@ it('keeps Stop available when the working turn also has an open offer', () => {
   try {
     const row = f.session('Review', 'live', {
       offer: { message: 'Review', actions: [], createdAt: '2026-10-10T10:00:00Z' },
-      agentState: { phase: 'working' },
+      agentState: { state: 'working' },
     })
     f.pool.apply({ type: 'update', rows: [row] })
     expect(f.view.activity?.tone).toBe('attention')

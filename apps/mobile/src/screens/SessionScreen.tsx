@@ -454,7 +454,7 @@ function sessionMenuFacts(session: SessionView, issue: IssueViewModel | undefine
     hasFolder: Boolean(session.cwd),
     workState: session.workState ?? null,
     snoozed: sessionValues(session).snoozedUntil !== undefined,
-    errored: session.agentState?.phase === 'errored',
+    errored: session.agentState?.state === 'error',
     live:
       // A reconnecting session is a live or starting one (isSessionReconnecting).
       session.status === 'live' || session.status === 'starting',

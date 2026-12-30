@@ -8,7 +8,7 @@ import { issueBoardStats } from '../../../tests/worklist/harness/src/perf/issue-
 import { boardCards } from './issue-board-cards'
 import type { BoardOptions } from './issue-board-schema'
 import { createIssueBoardSource } from './issue-board-source'
-import { liveFixture } from './live-fixture'
+import { reportAgents } from './live-fixture'
 import { MobxPool } from './pool'
 import { LOADING } from './worklist/rollup'
 
@@ -306,12 +306,12 @@ it('counts a quiet descendant worker until its machine connection drops', () => 
           status: 'live',
           agentKind: 'codex',
           lastActiveAt: new Date(now).toISOString(),
-          agentState: { phase: 'working', since: new Date(now).toISOString() },
+          agentState: { state: 'working', since: new Date(now).toISOString() },
         },
       },
     ],
   })
-  const link=liveFixture(f.pool, ()=>now)
+  const link=reportAgents(f.pool, ()=>now)
   link.online('machine', true)
   let progress: unknown,
     runs = 0
@@ -350,7 +350,7 @@ it('keeps a drawn card flat through archived session history while preserving un
         agentKind: 'codex',
         archived: true,
         lastActiveAt: new Date(now).toISOString(),
-        agentState: { phase: 'ended' },
+        agentState: { state: 'idle' },
       },
     }))
     f.pool.apply({
@@ -366,7 +366,7 @@ it('keeps a drawn card flat through archived session history while preserving un
             status: 'live',
             agentKind: 'codex',
             lastActiveAt: readAt,
-            agentState: { phase: 'idle' },
+            agentState: { state: 'idle', outcome: 'done' },
           },
         },
         ...archived,

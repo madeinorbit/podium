@@ -1,3 +1,4 @@
+import { joinedSession } from '@podium/client-core/demo'
 // Machines are read as machine models (POD-6644): their classes load with the fixture.
 import '@podium/client-graph/synced-models'
 import { isDeepStrictEqual } from 'node:util'
@@ -222,10 +223,7 @@ function fixtureSidebarRow(
     return missionTaskBucket(
       child,
       sessions.length > 0,
-      sessions.some(
-        (session) =>
-          countsAsWorking(sessionStanding(session as SeatSessionFacts)),
-      ),
+      sessions.some((session) => countsAsWorking(sessionStanding(session as SeatSessionFacts))),
     )
   }
   const buckets = descendantModels.map(bucketOf)
@@ -471,7 +469,7 @@ function useFixturePool(): MobxPool {
         } as never,
         true,
       )
-    const sessions = () => current().sessions ?? []
+    const sessions = () => (current().sessions ?? []).map(joinedSession)
     const machines = () => current().machines ?? []
     // Warm conversations keep their first pool. Publish message replacements
     // through the shared fixture signal so their observers see later receipts.

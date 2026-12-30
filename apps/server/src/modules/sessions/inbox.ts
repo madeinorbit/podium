@@ -30,6 +30,7 @@ import {
   actorAgent,
   actorSystem,
   actorUser,
+  agentStateOfRecord,
   asAgentIdentityId,
   asMutationId,
   asUserId,
@@ -818,7 +819,13 @@ export class SessionInbox {
    */
   private abortKeyFor(session: Session): string | undefined {
     const abort = this.deps.harnessInterrupt(session.agentKind)
-    if (abort.quitsWhenIdle && sessionDoing(session).doing !== 'working') return undefined
+    if (!abort.quitsWhenIdle) return abort.bytes
+    const { doing } = sessionDoing({
+      status: session.status,
+      agentKind: session.agentKind,
+      agentState: agentStateOfRecord(session.agentState),
+    })
+    if (doing !== 'working') return undefined
     return abort.bytes
   }
 

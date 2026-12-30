@@ -1,5 +1,10 @@
-import type { LiveStore } from '@podium/client-core/live'
-import type { NotificationSession, SessionPhaseChange } from '@podium/client-core/sound'
+import {
+  type LiveStore,
+  lastValue,
+  type Reading,
+  type SessionAgentChange,
+  type SessionFeedActivity,
+} from '@podium/client-core/live'
 import type { UiStore } from '@podium/client-core/ui'
 import { createDemandAtoms, lazy } from '@podium/mobx-helpers'
 import {
@@ -144,6 +149,7 @@ import type {
   SliceSession,
   SliceWorktree,
 } from './shared/slice-types'
+import { withAgentNow } from './shared/session-activity'
 import type { CollectionLoaderPort, LoaderInstance, RowSourceEvent } from './shared/source'
 import {
   createObservableTables,
@@ -340,6 +346,8 @@ export interface LazyMembers {
   readonly pending: number
 }
 
+const NO_AGENT_CHANGES: readonly SessionAgentChange[] = Object.freeze([])
+
 export class MobxPool {
   @observableRef private accessor layoutPort:
     | {
@@ -403,7 +411,18 @@ export class MobxPool {
     if (this.live === live) return
     this.live = live
     this.queries.bindActivity(live)
+    // A finished turn's seat decays with its issue: judged again when what its agent does moves.
+    this.stopLive = observe(live.sessionActivityFeed, (change) => {
+      const agentOf = (reading: Reading<SessionFeedActivity> | undefined) =>
+        lastValue(reading)?.agent
+      const before = change.type === 'add' ? undefined : agentOf(change.oldValue)
+      const after = change.type === 'delete' ? undefined : agentOf(change.newValue)
+      if (compareStructural(before, after)) return
+      this.seatVerdicts.queueSession(change.name)
+      this.seatVerdicts.flush()
+    })
   }
+  private stopLive: (() => void) | undefined
   @observableRef accessor sessionDrafts: import('./models').SessionDrafts | undefined = undefined
   @action bindSessionDrafts(drafts: import('./models').SessionDrafts): void {
     if (this.sessionDrafts && this.sessionDrafts !== drafts)
@@ -435,9 +454,12 @@ export class MobxPool {
   /** The device index's undeleted issue count, published with each batch. */
   private readonly issueCount = observable.box(0)
   readonly tables: PoolTables
-  /** The last addressed phase batch. Replacements are silent; no history scan. */
+  /** The last addressed stage batch. Replacements are silent; no history scan. */
   @observableRef accessor issueStageChanges: readonly string[] = []
-  readonly sessionPhaseChanges = observable.box<readonly SessionPhaseChange[]>([], { deep: false })
+  /** The agents the activity feed's last batch moved; a tracked read holds the feed (POD-9450). */
+  get sessionAgentChanges(): readonly SessionAgentChange[] {
+    return this.live?.sessionAgentChanges() ?? NO_AGENT_CHANGES
+  }
   readonly queries: ReaderQueries
   readonly relations: RelationReader
   /** The relation engine itself. */
@@ -632,9 +654,15 @@ export class MobxPool {
     this.seatVerdicts = new SeatVerdicts({
       // untracked-read: seat-membership-maintenance
       seats: (id) => untracked(() => this.graph.members('issue', id, 'sessions')),
-      session: (id) =>
+      session: (id) => {
         // untracked-read: seat-session-maintenance
-        untracked(() => omitGone(this.row('session', id, 'peek'))) as SliceSession | undefined,
+        const row = untracked(() => omitGone(this.row('session', id, 'peek'))) as
+          | SliceSession
+          | undefined
+        // untracked-read: seat-session-reading
+        const reading = untracked(() => this.live?.sessionActivityFeed.get(id))
+        return row && withAgentNow(row, reading)
+      },
       issue: (id) =>
         // untracked-read: seat-issue-maintenance
         untracked(() => omitGone(this.row('issue', id, 'peek'))) as SliceIssue | undefined,
@@ -696,6 +724,8 @@ export class MobxPool {
       loadedSession: (id) => omitGone(this.row('session', id)) as Loaded<SliceSession>,
       // The model's @lazy fact (ADR 12 D1): rows stay as stored (frontend-data rules 1, 3).
       sessionMachineOnline: (id) => this.sessionObject(id).machineOnline,
+      // The model's join of the feed and the record (POD-9450).
+      sessionAgentNow: (id) => this.sessionObject(id).agentNow,
       // The model's live reading (POD-6764): the LiveStore, never the row.
       sessionBusy: (id) => this.sessionObject(id).busy === true,
       openInteractions: (id) => this.sessionOpenInteractions(id),
@@ -1163,23 +1193,6 @@ export class MobxPool {
           const current = record.value as SliceIssue | undefined
           if (previous && current && previous.stage !== current.stage) stages.push(record.id)
         }
-      const phases: SessionPhaseChange[] = []
-      if (event.type === 'update')
-        for (const record of event.rows) {
-          if (record.kind !== 'session') continue
-          const previous = this.tables.session.get(record.id) as NotificationSession | undefined
-          const current = record.value as NotificationSession | undefined
-          if (!previous || !current) continue
-          if (
-            previous.agentState?.phase === current.agentState?.phase &&
-            previous.agentState?.idle?.kind === current.agentState?.idle?.kind &&
-            previous.agentState?.need?.kind === current.agentState?.need?.kind &&
-            previous.agentKind === current.agentKind &&
-            previous.archived === current.archived
-          )
-            continue
-          phases.push({ sessionId: asSessionId(record.id), previous, current })
-        }
       if (this.sessionFactsIndex) {
         if (event.type === 'replace') this.sessionFactsIndex.clear()
         for (const record of event.rows)
@@ -1237,7 +1250,6 @@ export class MobxPool {
       for (const record of machineRows)
         if (record.value === undefined) this.release('machine', record.id)
       if (stages.length || event.type === 'replace') this.issueStageChanges = stages
-      if (phases.length || event.type === 'replace') this.sessionPhaseChanges.set(phases)
     })
     for (const [entity, id] of out.removed) this.release(entity, id)
   }
@@ -1314,6 +1326,7 @@ export class MobxPool {
     this.queries.dispose()
     this.collections.dispose()
     this.disposed = true
+    this.stopLive?.()
     this.sessionFactsIndex?.clear()
     runInAction(() => {
       this.worklist.clear()

@@ -172,7 +172,7 @@ const badgeTones = {
 
 /** The badge and chat use their existing palette for the standing's dot tone. */
 export function agentBadge(
-  meta: StandingSource & Pick<SessionView, 'agentState' | 'offer' | 'concertmasterAskedAt'>,
+  meta: StandingSource & Pick<SessionView, 'agentState'>,
   issue?: Pick<IssueProjection, 'stage' | 'closedReason'>,
 ): AgentBadge {
   const standing = viewStanding(meta, issue !== undefined && isFinished(issue))
@@ -253,7 +253,11 @@ export function sessionWaking(meta: SessionWakeFields | undefined, justSent = fa
  * into waking. A non-retryable error or a failed wake (`null`) ends it.
  */
 export function phoneSessionWaking(
-  meta: Pick<SessionView, 'status' | 'queuedMessageCount' | 'stoppedAt' | 'agentState'> | undefined,
+  meta:
+    | (Pick<SessionView, 'status' | 'queuedMessageCount' | 'agentState'> & {
+        readonly stoppedAt?: string | null
+      })
+    | undefined,
   justSent = false,
   wakeRequestedAt?: number | null,
 ): boolean {
@@ -297,9 +301,7 @@ export function chatActivity(
 
 /** The phone has its own wake token. The standing and optimistic send are shared. */
 export function phoneChatActivity(
-  meta:
-    | (Pick<SessionView, 'status' | 'queuedMessageCount' | 'stoppedAt'> & ChatSession)
-    | undefined,
+  meta: (Pick<SessionView, 'status' | 'queuedMessageCount'> & ChatSession) | undefined,
   justSent: boolean,
   wakeRequestedAt?: number | null,
 ): ChatActivity | null {
@@ -335,8 +337,7 @@ export function sessionErrorLine(s: StandingSource): string | null {
 
 /**
  * Transcript wording for a request or a stop. The standing owns the tone.
- * A plain idle verdict cannot ask for approval. An interrupted Idle can
- * still explain how the turn ended without turning into a request.
+ * An interrupted Idle can still explain how the turn ended without turning into a request.
  */
 export function chatTailText(
   activity: ChatActivity | null,
@@ -349,12 +350,9 @@ export function chatTailText(
 } | null {
   if (activity?.tone === 'attention') {
     const need = session?.agentState?.need
-    const kind: string | undefined = need?.kind
-    if (
-      kind === 'plan' ||
-      need?.ask?.toolName === 'ExitPlanMode' ||
-      (!need && session?.agentState?.idle?.kind === 'approval')
-    )
+    const kind = need?.kind
+    // The old detection reports the plan dialog as a permission for its tool.
+    if (kind === 'plan' || need?.ask?.toolName === 'ExitPlanMode')
       return { mode: 'waiting', label: 'Plan ready for your approval', shortLabel: 'plan ready' }
     if (kind === 'question')
       return { mode: 'waiting', label: 'Waiting for your answer', shortLabel: 'needs answer' }
@@ -363,6 +361,7 @@ export function chatTailText(
     return { mode: 'waiting', label: activity.label, shortLabel: activity.label }
   }
   if (activity?.tone === 'error') {
+    // The class; the provider's own words only where the state still carries them.
     const reason = session && sessionErrorLine(session)
     const detail = session?.agentState?.error?.detail
     const message = reason && detail ? `${reason}: ${detail}` : reason
@@ -377,7 +376,7 @@ export function chatTailText(
     !activity &&
     session &&
     viewStanding(session).word === 'idle' &&
-    session.agentState?.idle?.kind === 'interrupted'
+    session.agentState?.outcome === 'interrupted'
   )
     return { mode: 'interrupted', label: 'Interrupted by you', shortLabel: 'interrupted' }
   return null
@@ -492,9 +491,9 @@ export function isConsumedChild(s: SessionView): boolean {
   return s.status === 'exited'
 }
 
-/** Live native (in-process Task) subagent count on a session, or 0 if absent. */
+/** The agents of its own that still work after its turn ended, or 0. */
 export function nativeSubagentCountOf(s: SessionView): number {
-  return s.agentState?.nativeSubagentCount ?? 0
+  return s.agentState?.waitingOn?.agents ?? 0
 }
 
 /** True when the session currently has one or more native subagents running. */

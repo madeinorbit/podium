@@ -41,9 +41,16 @@
  * sub-task's asks bubble up as they always did.
  */
 
-import type { IdleVerdict } from '../entities/session'
-import { idleVerdictFinishedTurn } from './idle-verdict'
+import type { AgentState } from '../entities/agent-state'
 import type { MachineOnline } from './session-reconnecting'
+
+/** The parts of an {@link AgentState} the rules read. */
+export interface AgentStateFacts extends Pick<AgentState, 'state'> {
+  readonly since?: string | null
+  readonly outcome?: AgentState['outcome'] | null
+  readonly waitingOn?: Partial<NonNullable<AgentState['waitingOn']>> | null
+  readonly error?: { readonly class?: string | null } | null
+}
 
 /** The session facts the seat facts read; a stored row, a wire view and a model all fit. */
 export interface SeatSessionFacts {
@@ -70,18 +77,12 @@ export interface SeatSessionFacts {
   readonly startWait?: string | null
   /** When a Concertmaster's oldest open ask was opened (POD-7536); absent = none open. */
   readonly concertmasterAskedAt?: string | null
-  readonly agentState?: {
-    readonly phase?: string | null
-    readonly since?: string | null
-    readonly idle?: { readonly kind?: IdleVerdict['kind'] | null } | null
-    /** What still runs although no turn does. */
-    readonly waitingOn?: {
-      readonly agents?: number
-      readonly commands?: number
-      readonly timers?: number
-    } | null
-    readonly error?: { readonly class?: string | null } | null
-  } | null
+  /** What the agent does ({@link AgentState}): the activity feed's while the session runs, the
+   *  record's once it stopped. The reader supplies it; no rule here knows where it is from. */
+  readonly agentState?: AgentStateFacts | null
+  /** False: that state is only the last thing heard (kept by this app, or its machine's link is
+   *  down for the server). Absent: `machineOnline` alone decides. */
+  readonly agentStateLive?: boolean | undefined
 }
 
 /** A seat's open pending interactions: how many, and when the earliest was asked (ms). */
@@ -97,7 +98,7 @@ export interface SeatAttention {
   /** An error ({@link sessionErrorFact}): an agent error, a crash, out-of-memory, a failed start. */
   readonly error: boolean
   /**
-   * Held at a prompt only a human can answer: `needs_user` while the process
+   * Held at a prompt only a human can answer: `blocked` while the process
    * lives (a tool permission prompt, or a native question menu such as
    * AskUserQuestion or a trust dialog), or an open pending interaction row
    * (the same asks as the server stores them; they outlive the process). The
@@ -109,8 +110,8 @@ export interface SeatAttention {
   /**
    * Any other request to a human: a standing offer, which outlives the
    * process. A coordinator can answer it by mail. How a turn ended is no
-   * request (POD-9385): a question in plain text, a finished answer in plan
-   * mode and a turn the human stopped are all Idle.
+   * request (POD-9385): a question in plain text and a turn the human stopped
+   * are both Idle.
    */
   readonly ask: boolean
 }
@@ -118,13 +119,13 @@ export interface SeatAttention {
 /**
  * Error (D5): any agent error, a crash, out-of-memory, or a failed start.
  *
- * The `errored` phase stays until the next turn replaces it, which is the "a new
+ * The `error` state stays until the next turn replaces it, which is the "a new
  * turn clears Error" rule; nothing here needs to remember it. A crash is an exit
  * nobody asked for (`stopReason: 'exited'`) with a non-zero code: a requested
  * stop (`self`, `parent`, `forced`) is Done whatever code the process returned.
  */
 export function sessionErrorFact(session: SeatSessionFacts): boolean {
-  if (session.agentState?.phase === 'errored') return true
+  if (session.agentState?.state === 'error') return true
   if (session.status !== 'exited') return false
   if (session.stopReason === 'oom') return true
   if (session.exitCode === -1 || session.spawnFailure) return true
@@ -138,16 +139,16 @@ export function sessionErrorFact(session: SeatSessionFacts): boolean {
  *    a message that waits for it.
  *  - `waiting`: no turn runs, but a command or a timer it left behind does.
  *  - `unknown`: it runs and its agent has reported nothing.
- *  - `idle`: nothing runs. Also a parked process, however stale its last phase
+ *  - `idle`: nothing runs. Also a parked process, whatever its last state said
  *    (a harness killed mid-turn freezes `working`), and a start for no message.
- *  - `ended`: the process or the agent is gone.
+ *  - `ended`: the process is gone.
  */
 export interface SessionDoing {
   readonly doing: 'working' | 'waiting' | 'unknown' | 'idle' | 'ended'
   /**
-   * There is no live link to its machine, so `working` or `waiting` is only the
-   * last thing heard. A link that is not known counts as none. Never true of
-   * the others: they stay true until something happens.
+   * There is no live link to its machine, or the state is not current, so `working`
+   * or `waiting` is only the last thing heard. A link that is not known counts as
+   * none. Never true of the others: they stay true until something happens.
    */
   readonly stale: boolean
 }
@@ -164,55 +165,53 @@ export function messageWaiting(
 export function sessionDoing(session: SeatSessionFacts): SessionDoing {
   const doing = activityOf(session)
   const moves = doing === 'working' || doing === 'waiting'
-  return { doing, stale: moves && session.machineOnline !== true }
+  // A start and a shell say what they do without the agent's state.
+  const heard = session.status === 'live' && session.agentKind !== 'shell'
+  return {
+    doing,
+    stale: moves && (session.machineOnline !== true || (heard && session.agentStateLive === false)),
+  }
 }
 
 function activityOf(session: SeatSessionFacts): SessionDoing['doing'] {
   const { status, agentState: state } = session
   if (status === 'exited') return 'ended'
-  // The phase of a starting session is its earlier run's.
+  // The state of a starting session is its earlier run's.
   if (status === 'starting')
     return (session.messageWaiting ?? messageWaiting(session)) ? 'working' : 'idle'
-  if (state?.phase === 'ended') return 'ended'
   if (status !== 'live') return 'idle'
   if (session.agentKind === 'shell') return session.busy ? 'working' : 'idle'
-  switch (state?.phase) {
+  switch (state?.state) {
     case 'working':
-    case 'compacting':
       return 'working'
     case 'idle': {
       const left = state.waitingOn
       if ((left?.agents ?? 0) > 0) return 'working'
       return (left?.commands ?? 0) + (left?.timers ?? 0) > 0 ? 'waiting' : 'idle'
     }
-    case 'needs_user':
-    case 'errored':
+    case 'blocked':
+    case 'error':
       return 'idle'
     default:
       return 'unknown'
   }
 }
 
-/** Its turn reached a natural end, or the agent ended, and nothing of it runs. */
+/** Its last turn ended by itself, and nothing of it runs. */
 export function sessionTurnFinished(session: SeatSessionFacts): boolean {
   const { doing } = sessionDoing(session)
   if (session.status === 'starting' || doing === 'working' || doing === 'waiting') return false
-  const state = session.agentState
-  return (
-    state?.phase === 'ended' ||
-    (state?.phase === 'idle' && idleVerdictFinishedTurn(state.idle?.kind ?? undefined))
-  )
+  return session.agentState?.state === 'idle' && session.agentState.outcome === 'done'
 }
 
 /** One seat's {@link SeatAttention}; `pendingInteractions` counts its open interaction rows. */
 export function seatAttention(session: SeatSessionFacts, pendingInteractions = 0): SeatAttention {
   const alive = session.status !== 'exited'
-  const phase = session.agentState?.phase
   return {
     error: sessionErrorFact(session),
     humanOnly:
       pendingInteractions > 0 ||
-      (alive && phase === 'needs_user') ||
+      (alive && session.agentState?.state === 'blocked') ||
       // Nobody is signed in to its harness in its sandbox (POD-9336): only its person can.
       session.startWait === 'sign-in' ||
       Boolean(session.concertmasterAskedAt),
@@ -244,7 +243,7 @@ export interface CoordinatedSeat {
   /** When the earliest want it counts began (ms): an error at its state change (a crash at its
    *  stop), a prompt at its state change or the earliest open interaction, an offer when posted. */
   readonly asksSince: number | null
-  /** Its error's class: the harness's for an `errored` phase, else `oom`, `spawn_failed` or `crashed`. */
+  /** Its error's class: the harness's for the `error` state, else `oom`, `spawn_failed` or `crashed`. */
   readonly errorClass: string | null
   /** What it does, read apart from any ask, and whether that is stale. */
   readonly activity: SessionDoing
@@ -252,7 +251,7 @@ export interface CoordinatedSeat {
   readonly working: boolean
   /** {@link sessionTurnFinished}: never true together with `working`. */
   readonly done: boolean
-  /** Its process is gone: exited, or the agent ended. The session word's Done. */
+  /** Its process is gone. The session word's Done. */
   readonly stopped: boolean
 }
 
@@ -269,7 +268,7 @@ const earliest = (...at: (number | null | undefined)[]): number | null => {
 /** The class of a seat's error, or null: the harness's own, or what kind of exit it was. */
 export function seatErrorClass(session: SeatSessionFacts): string | null {
   if (!sessionErrorFact(session)) return null
-  if (session.agentState?.phase === 'errored') return session.agentState.error?.class ?? 'unknown'
+  if (session.agentState?.state === 'error') return session.agentState.error?.class ?? 'unknown'
   if (session.stopReason === 'oom') return 'oom'
   if (session.exitCode === -1 || session.spawnFailure) return 'spawn_failed'
   return 'crashed'
@@ -303,7 +302,7 @@ export function coordinatedSeat(
     asksSince: asks
       ? earliest(
           error ? (alive ? stateSince : (ms(session.stoppedAt) ?? stateSince)) : null,
-          attention.humanOnly && alive && state?.phase === 'needs_user' ? stateSince : null,
+          attention.humanOnly && alive && state?.state === 'blocked' ? stateSince : null,
           interactions.count > 0 ? interactions.since : null,
           ms(session.concertmasterAskedAt),
           !delegate && attention.ask

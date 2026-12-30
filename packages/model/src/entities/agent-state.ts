@@ -1,7 +1,13 @@
 import { z } from 'zod'
 import { toInstant } from '../clock'
 import { assertUnreachable } from '../exhaustive'
-import { AgentError, AgentNeed, AgentRuntimeState } from './session'
+import {
+  AgentError,
+  AgentNeed,
+  AgentPhase,
+  AgentRuntimeState,
+  type SessionFinalState,
+} from './session'
 
 const count = z.number().int().nonnegative()
 
@@ -133,4 +139,43 @@ export function agentStateFromRuntime(runtime: AgentRuntimeState, prev?: AgentSt
     ...(turnStartedAt !== undefined && { turnStartedAt }),
     ...(workingMsTotal !== undefined && { workingMsTotal }),
   })
+}
+
+/** The final values of a session record (POD-9451) and the status that says whether they hold. */
+export interface SessionFinalFacts {
+  readonly status?: string | null
+  readonly finalState?: SessionFinalState | null
+  readonly finalTurnFinishedAt?: string | null
+}
+
+/**
+ * HOW A STOPPED SESSION'S AGENT STANDS, from its record alone: what it still asks for or failed
+ * with, else idle after the last turn it finished. Undefined when the record tells neither (it
+ * then reads idle by its status), and for a running session: only the activity feed knows one.
+ */
+export function agentStateAtStop(record: SessionFinalFacts): AgentState | undefined {
+  const { status, finalState, finalTurnFinishedAt } = record
+  if (status === 'live' || status === 'starting') return undefined
+  const finished = finalTurnFinishedAt ? { turnFinishedAt: finalTurnFinishedAt } : undefined
+  if (finalState) return { ...finalState, ...finished }
+  return finished && { state: 'idle', since: finished.turnFinishedAt, outcome: 'done', ...finished }
+}
+
+const recordStates = new WeakMap<object, AgentState>()
+
+/**
+ * The record's old `agentState` in the new form, for the server's readers and for fixtures; a
+ * client app reads {@link agentStateAtStop} and the activity feed. One object per stored value. A
+ * stored value this build cannot read says nothing. Goes with the field (POD-9453).
+ */
+export function agentStateOfRecord(
+  runtime: AgentRuntimeState | null | undefined,
+): AgentState | undefined {
+  if (!runtime || !AgentPhase.safeParse(runtime.phase).success) return undefined
+  let state = recordStates.get(runtime)
+  if (state === undefined) {
+    state = agentStateFromRuntime(runtime)
+    recordStates.set(runtime, state)
+  }
+  return state
 }

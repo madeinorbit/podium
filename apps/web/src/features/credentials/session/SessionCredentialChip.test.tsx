@@ -104,7 +104,7 @@ describe('acceptance 3: switch credential', () => {
 
   it('during a turn it asks to wait or interrupt, and sends the answer', async () => {
     const turn = {
-      agentState: { phase: 'working', turnStartedAt: '2026-11-17T10:00:00.000Z' },
+      agentState: { state: 'working', turnStartedAt: '2026-11-17T10:00:00.000Z' },
     } as Partial<ChipSession>
     const onSwitch = renderChip(session(turn))
     fireEvent.click(chip())
@@ -117,7 +117,7 @@ describe('acceptance 3: switch credential', () => {
 
   it('during a turn, waiting is the other answer', async () => {
     const turn = {
-      agentState: { phase: 'working', turnStartedAt: '2026-11-17T10:00:00.000Z' },
+      agentState: { state: 'working', turnStartedAt: '2026-11-17T10:00:00.000Z' },
     } as Partial<ChipSession>
     const onSwitch = renderChip(session(turn))
     fireEvent.click(chip())

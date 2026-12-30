@@ -58,7 +58,7 @@ afterEach(() => {
 })
 it('preserves guard decisions with pool sessions and zero store subscriptions', async () => {
   const id = asSessionId('guard-session')
-  f.sessions = [{ sessionId: id, status: 'live', agentState: { phase: 'working' } } as SessionView]
+  f.sessions = [{ sessionId: id, status: 'live', agentState: { state: 'working' } } as SessionView]
   const supplied = f.sessions
   f.selectors = 0
   vi.clearAllMocks()
@@ -83,9 +83,9 @@ it('asks before ending a turn with an open offer even when the link is unknown',
   const session = {
     sessionId: id,
     status: 'live',
-    agentState: { phase: 'working' },
+    agentState: { state: 'working' },
     offer: { message: 'Review', actions: [], createdAt: '2026-10-10T10:00:00Z' },
-  } as SessionView
+  } as unknown as SessionView
   const hook = renderHook(() => useSessionGuard(id, undefined, [session]))
   f.confirm.mockResolvedValueOnce(false)
   await hook.result.current.guardedEnd(id)
@@ -111,7 +111,7 @@ it('ends with one edit, leaves a refusal to the session bar, and keeps cancellat
 
 it('reads one supplied neighbourhood per click at 1x and 4x without reading the old roster', async () => {
   const id = asSessionId('guard-session')
-  const row = { sessionId: id, status: 'live', agentState: { phase: 'working' } } as SessionView
+  const row = { sessionId: id, status: 'live', agentState: { state: 'working' } } as SessionView
   const reads: number[] = []
   const derivations: number[] = []
   for (const scale of [1, 4]) {

@@ -57,6 +57,7 @@ export const UNTRACKED_READS: Readonly<Record<string, string>> = {
   'pool-seat-seed': 'Seed retained seat identities during residency maintenance; relation publications maintain them.',
   'seat-membership-maintenance': 'Read seat membership during verdict maintenance; publication queues refresh the maintained summary.',
   'seat-session-maintenance': 'Read an addressed session without loading or observing it; publication queues refresh seat verdicts.',
+  'seat-session-reading': 'Read what a session’s agent does without observing the feed; the pool’s feed observer refreshes the seat verdict.',
   'seat-issue-maintenance': 'Read an addressed issue without loading or observing it; publication queues refresh seat verdicts.',
   'visibility-issue-peek': 'Read a visibility row without starting a load; the row reader tracks its table slot.',
   'visibility-session-peek': 'Read a visibility session without starting a load; the row reader tracks its table slot.',

@@ -11,6 +11,7 @@ import { autorun } from 'mobx'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { here, requireHere } from './lookup'
 import { missionView, settled } from './mission-view'
+import { reportAgents } from './live-fixture'
 import { MobxPool } from './pool'
 import { LOADING } from './worklist/rollup'
 
@@ -45,7 +46,7 @@ const sessionRow = (patch: object = {}) =>
     archived: false,
     createdAt: stamp,
     lastActiveAt: stamp,
-    agentState: { phase: 'idle' },
+    agentState: { state: 'idle', outcome: 'done' },
     ...patch,
   }) as SessionView
 function open(issue: object = issueRow(), sessions: SessionView[] = [sessionRow()], cold = false) {
@@ -66,6 +67,7 @@ function open(issue: object = issueRow(), sessions: SessionView[] = [sessionRow(
     undefined,
     cold ? { load, schedule: () => () => {} } : undefined,
   )
+  reportAgents(pool)
   pools.push(pool)
   pool.apply({ type: 'replace', rows: records })
   return { pool, load, view: missionView(pool) }
@@ -82,15 +84,16 @@ function tracked<T>(read: () => T): T {
 const patches = [
   {},
   { archived: true },
-  { agentKind: 'shell' },
+  // A shell has no agent, so no agent's state.
+  { agentKind: 'shell', agentState: undefined },
   { status: 'exited' },
   { status: 'starting' },
-  { agentState: { phase: 'working' } },
-  { agentState: { phase: 'needs_user' } },
-  { agentState: { phase: 'errored' } },
+  { agentState: { state: 'working' } },
+  { agentState: { state: 'blocked' } },
+  { agentState: { state: 'error' } },
   { offer: { createdAt: stamp } },
   { archived: true, offer: { createdAt: stamp } },
-  { status: 'exited', agentState: { phase: 'errored' } },
+  { status: 'exited', agentState: { state: 'error' } },
 ]
 const old = {
   archived: (row: SessionView) => Boolean(row.archived),
@@ -148,8 +151,8 @@ it.each(patches)('issue live and lead match the old mission crew for %j', (patch
 
 it('member summary preserves raw membership, ID phase order and activity', () => {
   const { pool, view } = open(issueRow(), [
-    sessionRow({ sessionId: 'z', agentState: { phase: 'working' } }),
-    sessionRow({ sessionId: 'a', agentState: { phase: 'needs_user' } }),
+    sessionRow({ sessionId: 'z', agentState: { state: 'working' } }),
+    sessionRow({ sessionId: 'a', agentState: { state: 'blocked' } }),
     sessionRow({ sessionId: 'shell', agentKind: 'shell' }),
   ])
   const model = pool.issueObject('root')
@@ -162,9 +165,10 @@ it('member summary preserves raw membership, ID phase order and activity', () =>
   expect(tracked(() => model.memberSessionIds)).toEqual(['a', 'z'])
   expect(tracked(() => model.memberSummary)).toEqual({
     total: 2,
-    byPhase: { needs_user: 1, working: 1 },
+    // Work of a machine this app has no link to is not counted as such.
+    byPhase: { 'needs-you': 1, idle: 1 },
   })
-  expect(tracked(() => Object.keys(model.memberSummary.byPhase))).toEqual(['needs_user', 'working'])
+  expect(tracked(() => Object.keys(model.memberSummary.byPhase))).toEqual(['needs-you', 'idle'])
 })
 
 it.each([
@@ -193,7 +197,6 @@ it.each([
 // `lastInput` is a live reading now (the session.condition topic, POD-6764),
 // not a fact of the row, so it has no raw-row counterpart to match.
 it.each([
-  'phase',
   'moved',
   'lastActivity',
   'transcript',
@@ -209,7 +212,6 @@ it.each([
   const { pool } = open(issueRow(), [row]),
     model = pool.sessionObject('crew')
   const expected = {
-    phase: row.agentState?.phase ?? 'unknown',
     moved: Boolean(row.handoffTarget),
     lastActivity: row.lastActiveAt,
     lastInput: row.lastInputAt,

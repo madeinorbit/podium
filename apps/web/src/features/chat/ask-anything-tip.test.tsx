@@ -1,4 +1,4 @@
-import type { AgentPhase } from '@podium/model/browser'
+import type { AgentState } from '@podium/model/browser'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { observable, runInAction } from 'mobx'
 import { act } from 'react'
@@ -20,18 +20,18 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-/** A session whose phase reads are counted, like SessionModel.agentPhase. */
-function fakeSession(initial: AgentPhase | undefined) {
-  const phase = observable.box<AgentPhase | undefined>(initial)
+/** A session whose phase reads are counted, like SessionModel.agentStateName. */
+function fakeSession(initial: AgentState['state'] | undefined) {
+  const phase = observable.box<AgentState['state'] | undefined>(initial)
   let reads = 0
   return {
     session: {
-      get agentPhase() {
+      get agentStateName() {
         reads++
         return phase.get()
       },
     },
-    set: (next: AgentPhase | undefined) => act(() => runInAction(() => phase.set(next))),
+    set: (next: AgentState['state'] | undefined) => act(() => runInAction(() => phase.set(next))),
     reads: () => reads,
   }
 }

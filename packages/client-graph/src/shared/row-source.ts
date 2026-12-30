@@ -21,6 +21,7 @@ import {
 } from '@podium/client-core/command-reducers'
 import type { ReplicaAddressedBatch, ReplicaKind } from '@podium/client-core/replica'
 import {
+  agentStateAtStop,
   asIssueId,
   asMachineId,
   asSessionId,
@@ -42,6 +43,7 @@ import {
   repoNameFromOrigin,
   resolveInstancePreferences,
   resolveUserPreferences,
+  type SessionFinalFacts,
   sessionUserStateRowId,
   subscriptionRowId,
   tabOrderRowId,
@@ -497,8 +499,9 @@ export function createRowSource(
       condition: _condition,
       handoffTarget: _handoffTarget,
       displayRef: _displayRef,
+      agentState: _agentState,
       ...own
-    } = value
+    } = value as typeof value & { agentState?: unknown }
     let memo = composedSessions
     for (const key of [raw, userState ?? NO_USER_STATE]) {
       let next = memo.next.get(key)
@@ -516,7 +519,9 @@ export function createRowSource(
       current.snoozedUntil === snoozedUntil
     )
       return current
-    memo.value = { ...own, readAt, unread, snoozedUntil }
+    // How its agent stood at the stop. The record's old `agentState` is not read (POD-9450).
+    const agentState = agentStateAtStop(own as SessionFinalFacts)
+    memo.value = { ...own, ...(agentState && { agentState }), readAt, unread, snoozedUntil }
     return memo.value
   }
 

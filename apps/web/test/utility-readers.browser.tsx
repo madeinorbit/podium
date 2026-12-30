@@ -41,8 +41,8 @@ const session = {
   lastInputAt: stamp,
   lastActiveAt: stamp,
   transcriptAvailable: true,
-  agentState: { phase: 'idle', since: stamp },
-} as SessionView
+  agentState: { state: 'idle', since: stamp },
+} as unknown as SessionView
 const models = [
   {
     model: 'claude-opus-5',

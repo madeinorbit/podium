@@ -48,6 +48,7 @@ import { machineFacts } from './machine-facts'
 import { missions } from './mission'
 import type { IssueModel, MachineModel, ModelOf, SessionModel } from './models'
 import type { MobxPool } from './pool'
+import { sessionRow } from './session-row'
 import type { SeatRelation } from './session-seats'
 import { holdingCheckFor } from './shared/holding-relations'
 import { createRowOverlay } from './shared/overlay-row'
@@ -1552,7 +1553,7 @@ export class MissionViewReader {
   menuSession(id: string): Loaded<SessionView> {
     // Menus borrow a row projection so omissions and serialization keep their
     // wire shape; session facts everywhere else come from the shared model.
-    const row = omitGone(this.pool.row('session', id)) as Loaded<SessionView>
+    const row = sessionRow(this.pool, id)
     return !row || row === LOADING
       ? row
       : menuSessionOverlay(row, MENU_SESSION_OVERRIDES, MENU_SESSION_OMISSIONS)

@@ -10,6 +10,7 @@ import { attachMobileScreens } from './mobile-screens'
 import type { MobileTasksOptions } from './mobile-screens-schema'
 import { MOBILE_TASK_WINDOW_SIZE, MobileTasksBoard } from './mobile-tasks'
 import { ProposalScreening } from './mobile-triage'
+import { reportAgents } from './live-fixture'
 import { MobxPool } from './pool'
 import { LOADING } from './worklist/rollup'
 import { worklistView } from './worklist/view-model'
@@ -48,7 +49,7 @@ const seat = (id: string, patch: object = {}) => ({
   archived: false,
   createdAt: '2026-01-01T00:00:00Z',
   lastActiveAt: new Date(now).toISOString(),
-  agentState: { phase: 'working', since: new Date(now).toISOString() },
+  agentState: { state: 'working', since: new Date(now).toISOString() },
   ...patch,
 })
 const disposals: (() => void)[] = []
@@ -65,6 +66,7 @@ async function setup(rows: ReturnType<typeof issue>[], seats: ReturnType<typeof 
     load,
     schedule: () => () => {},
   })
+  reportAgents(pool)
   pool.apply({
     type: 'replace',
     rows: [
@@ -116,6 +118,7 @@ it('uses Work child-search results to annotate collapsed Tasks matches without c
 
 it('resolves an observed phone board when its screen source attaches after mount', async () => {
   const pool = new MobxPool({ selectedIssueId: null, coarseNow: now })
+  reportAgents(pool)
   pool.apply({ type: 'replace', rows: [{ kind: 'issue', id: 'root', value: issue('root') }] })
   const board = new MobileTasksBoard(pool, options)
   let sections: typeof board.sections = LOADING
@@ -455,7 +458,7 @@ it('reads glyphs from unarchived seats without reading archived history', async 
     status: 'exited',
     lastActiveAt: '2025-01-01T00:00:00Z',
     stoppedAt: '2025-01-01T00:00:00Z',
-    agentState: { phase: 'idle' },
+    agentState: { state: 'idle', outcome: 'done' },
   })
   const { pool, load } = await setup([issue('root', { archived: true })], [...history, cold])
   const board = new MobileTasksBoard(pool, options)

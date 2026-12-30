@@ -13,6 +13,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import {
   type AgentState,
+  agentStateAtStop,
   asIssueId,
   asMachineId,
   messageWaiting,
@@ -430,7 +431,7 @@ describe('a wake', () => {
     return sessionStanding({
       status: record.status,
       messageWaiting: messageWaiting(record),
-      agentState: record.agentState,
+      agentState: agentStateAtStop(record),
     }).word
   }
 

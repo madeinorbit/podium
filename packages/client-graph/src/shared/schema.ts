@@ -82,7 +82,7 @@ export type ModelSchemaName =
   | 'IssueDepProjection'
   | 'SessionMeta'
   | 'SessionUserStateWire'
-  | 'AgentRuntimeState'
+  | 'AgentState'
   | 'SessionOffer'
   | 'ResumeRef'
   | 'RepoProjection'
@@ -163,7 +163,7 @@ export type FieldType =
   | 'depEdgeList'
   | 'object'
 
-/** A property of an object-typed field (`agentState.phase`, `offer.createdAt`). */
+/** A property of an object-typed field (`agentState.state`, `offer.createdAt`). */
 export interface PartSpec {
   readonly type: FieldType
   readonly optional?: boolean
@@ -1205,25 +1205,24 @@ const DECLARED = defineSchema({
       agentState: {
         type: 'object',
         optional: true,
-        source: meta(),
+        source: meta('finalState'),
+        note: 'How its agent stood when it stopped (`agentStateAtStop` at the row source); absent while it runs. The model answers `agentNow` instead: the activity feed while the session runs.',
         parts: {
-          phase: {
+          state: {
             type: 'string',
-            optional: true,
-            nullable: true,
-            source: { schema: 'AgentRuntimeState' },
+            source: { schema: 'AgentState' },
             why: 'Row motion phase (slice §3 R-SUM).',
           },
           since: {
             type: 'isoDate',
             optional: true,
-            source: { schema: 'AgentRuntimeState' },
+            source: { schema: 'AgentState' },
             why: 'Timing anchor.',
           },
           workingMsTotal: {
             type: 'number',
             optional: true,
-            source: { schema: 'AgentRuntimeState' },
+            source: { schema: 'AgentState' },
             why: 'Timer base.',
           },
         },

@@ -5,6 +5,7 @@ import {
   type ConversationCacheOptions,
   DraftStore,
 } from '@podium/client-core/conversation'
+import { storedSession } from '@podium/client-core/demo'
 import type { ClientRuntime } from '@podium/client-core/runtime-root'
 import type { SessionView } from '@podium/client-core/session-values'
 import { withKeyedInputs } from '@podium/client-core/test-support/keyed-inputs'
@@ -15,7 +16,7 @@ import { ChatContextSource } from '@podium/client-graph/chat-context-source'
 import { createWorklistPool } from '@podium/client-graph/create'
 import { fullDevice } from '@podium/client-graph/full-device-fixture'
 import { headerEntities } from '@podium/client-graph/header-entities'
-import { liveFixture } from '@podium/client-graph/live-fixture'
+import { liveFixture, reportAgents } from '@podium/client-graph/live-fixture'
 import { NOTICE_ENTITIES } from '@podium/client-graph/notice-schema'
 import { NoticeSource } from '@podium/client-graph/notice-source'
 import type { MobxPool } from '@podium/client-graph/pool'
@@ -170,7 +171,7 @@ export function createPanePoolFixture(readInputs: () => PaneInputs) {
       'machineAccess',
       machineRows.filter((row) => row.entity === 'machineAccess').map((row) => row.value) as never,
     )
-    replica.applySnapshot('sessions', sessions)
+    replica.applySnapshot('sessions', sessions.map(storedSession))
     for (const listener of listeners) listener()
     if (!pool) {
       const transactions = createPoolTransactions({
@@ -191,6 +192,8 @@ export function createPanePoolFixture(readInputs: () => PaneInputs) {
       pool = fullDevice(handle.pool)
       // These suites control confirmation independently of a network spawn.
       pool.attachTransactions({ mutate: transactions.mutate, spawnPrompts })
+      // What each running agent does arrives on the activity feed.
+      reportAgents(pool, undefined, replica)
       sessionPaneView(pool)
       pool.sources.register(SESSION_PANE_ENTITIES, new SessionPaneSource(runtime))
       pool.sources.register(NOTICE_ENTITIES, new NoticeSource(noticeSourcePorts(runtime)))

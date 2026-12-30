@@ -10,6 +10,7 @@ import { dedupeSessions } from '../../../tests/worklist/diagnostics/reference-st
 import { buildCorpus } from '../../../tests/worklist/harness/src/fixture/corpus'
 import { seedCacheFromCorpus } from '../../../tests/worklist/shared/src/scenarios'
 import { fullDevice } from './full-device-fixture'
+import { reportAgents } from './live-fixture'
 import { MobxPool } from './pool'
 
 for (const scale of [1, 4] as const)
@@ -39,6 +40,7 @@ for (const scale of [1, 4] as const)
     // Direct value parity uses full rows, as the existing rendered-corpus test
     // does. The separate loading test covers cold rows and ancestor rollups.
     const pool = fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: corpus.fixedNow }))
+    reportAgents(pool)
     pool.apply({ type: 'replace', rows })
     try {
       // Render the corpus's large mission, then the addressed graft/resume

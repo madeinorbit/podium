@@ -18,6 +18,7 @@ import { ISSUE_BOARD_ENTITIES, ISSUE_BOARD_SOURCE_KEY } from './issue-board-sche
 import { createIssueBoardSource } from './issue-board-source'
 import { omitGone } from './lookup'
 import { IssueModel } from './models'
+import { reportAgents } from './live-fixture'
 import { MobxPool } from './pool'
 import { LOADING } from './worklist/rollup'
 
@@ -49,7 +50,7 @@ const seat = (id: string, patch: object = {}) => ({
   archived: false,
   createdAt: '2026-01-01T00:00:00Z',
   lastActiveAt: at(now),
-  agentState: { phase: 'working', since: at(now) },
+  agentState: { state: 'working', since: at(now) },
   ...patch,
 })
 const disposals: (() => void)[] = []
@@ -66,6 +67,7 @@ async function setupBoard(rows: ReturnType<typeof issue>[], seats: ReturnType<ty
     load,
     schedule: () => () => {},
   })
+  reportAgents(pool)
   pool.apply({
     type: 'replace',
     rows: [
@@ -128,15 +130,15 @@ const SEATS = [
   seat('fresh'),
   seat('stale', {
     lastActiveAt: at(now - 20 * 60_000),
-    agentState: { phase: 'working', since: at(now - 20 * 60_000) },
+    agentState: { state: 'working', since: at(now - 20 * 60_000) },
   }),
   seat('shell', { agentKind: 'shell' }),
   seat('archived', { archived: true, status: 'exited', lastActiveAt: at(now - 1000) }),
   seat('old-archive', { archived: true, status: 'exited', lastActiveAt: '2026-02-01T00:00:00Z' }),
-  seat('exited', { status: 'exited', agentState: { phase: 'idle', since: at(now) } }),
+  seat('exited', { status: 'exited', agentState: { state: 'idle', since: at(now), outcome: 'done' } }),
   seat('asking', {
     agentKind: 'claude-code',
-    agentState: { phase: 'waiting', since: at(now), offer: { kind: 'question' } },
+    agentState: { state: 'unknown', since: at(now) },
   }),
   seat('twin-a', {
     status: 'hibernated',
@@ -156,17 +158,17 @@ const SEATS = [
     lastActiveAt: '2026-03-01T00:00:00Z',
   }),
   seat('g1-worker', { issueId: 'g1', agentKind: 'claude-code' }),
-  seat('g1-compacting', { issueId: 'g1', agentState: { phase: 'compacting', since: at(now) } }),
+  seat('g1-compacting', { issueId: 'g1', agentState: { state: 'working', since: at(now) } }),
   seat('g4-worker', { issueId: 'g4' }),
   seat('c3-worker', { issueId: 'c3' }),
   seat('blocked-error', {
     issueId: 'blocked',
-    agentState: { phase: 'errored', since: at(now), error: { class: 'overloaded' } },
+    agentState: { state: 'error', since: at(now), error: { class: 'overloaded' } },
   }),
   seat('lonely-retired', {
     issueId: 'lonely',
     status: 'exited',
-    agentState: { phase: 'idle', since: at(now) },
+    agentState: { state: 'idle', since: at(now), outcome: 'done' },
   }),
   seat('history-archived', {
     issueId: 'history',

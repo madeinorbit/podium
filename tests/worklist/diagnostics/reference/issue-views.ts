@@ -59,10 +59,12 @@ export interface SessionViewInput {
 }
 
 export function sessionRollupPhase(
-  row: { agentState?: { phase?: string | null } | undefined; phase?: string | null } | undefined,
+  row:
+    | { agentState?: { phase?: string | null; state?: string | null }; phase?: string | null }
+    | undefined,
 ): string | null {
   if (!row) return null
-  return row.agentState?.phase ?? row.phase ?? null
+  return row.agentState?.phase ?? row.agentState?.state ?? row.phase ?? null
 }
 
 function toSessionViewInput(row: SessionMeta): SessionViewInput {

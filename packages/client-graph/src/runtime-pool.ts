@@ -1,5 +1,5 @@
 import type { IssueViewModel } from '@podium/client-core/replica'
-import type { SessionPhaseChange } from '@podium/client-core/sound'
+import type { AgentChangeSource } from '@podium/client-core/sound'
 import type { RoutedUiState } from '@podium/client-core/ui-state'
 import { asUserId, layoutRowId, matchesWhere, SIDEBAR_WHERE } from '@podium/model'
 import { Reaction, runInAction, untracked } from 'mobx'
@@ -233,7 +233,7 @@ export type WorklistRuntime = RowSourceRuntime &
     readonly deviceState?: RoutedUiState
     readonly layout?: import('@podium/client-core/ui').LayoutAccess
     /** This user's LiveStore (POD-5798); machine models read their live fields from it. */
-    attachSessionPhases?(read: () => readonly SessionPhaseChange[]): () => void
+    attachAgentChanges?(source: AgentChangeSource): () => void
   }
 
 /** What the transaction log needs from the runtime beyond the row feed. */
@@ -457,8 +457,11 @@ export function createRuntimeWorklistPool(
     // and sounds wait for the full graph, so unrelated pending starts are safe.
     attachReadSources()
     finishAttach = () => {
-      const phasePool = activeHandle.pool
-      stopSounds = runtime.attachSessionPhases?.(() => phasePool.sessionPhaseChanges.get())
+      const agentPool = activeHandle.pool
+      stopSounds = runtime.attachAgentChanges?.({
+        changes: () => agentPool.sessionAgentChanges,
+        archived: (id) => agentPool.sessionArchiveField(id) === true,
+      })
       if (runtime.fixtureClock) {
         const stopClock = runtime.fixtureClock.subscribe((value) =>
           activeHandle.pool.clock.advance(value),
@@ -474,7 +477,7 @@ export function createRuntimeWorklistPool(
       // this pool's effects with the feed bound to judge them by.
       attached = activeHandle
       runInAction(() => {
-        release = runtime.attachPool(phasePool, () => dispose())
+        release = runtime.attachPool(agentPool, () => dispose())
         transactions.bind(rows)
       })
       activeHandle.pool.attachTransactions(transactions, true)

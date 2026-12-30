@@ -22,19 +22,19 @@ export const SESSION_PANE_NOW = Date.parse('2026-10-02T00:00:00Z')
 export function sessionPaneFixture(): SessionView[] {
   const variants = [
     {},
-    { agentState: { phase: 'working' }, resumable: true },
-    { agentState: { phase: 'compacting' }, resumable: true },
+    { agentState: { state: 'working' }, resumable: true },
+    { agentState: { state: 'working' }, resumable: true },
     {
-      agentState: { phase: 'needs_user', since: '2026-10-01T23:30:00Z' },
+      agentState: { state: 'blocked', since: '2026-10-01T23:30:00Z' },
       offer: {
         message: 'Review ready',
         actions: [{ label: 'Continue', prompt: 'continue' }],
         createdAt: '2026-10-01T23:40:00Z',
       },
     },
-    { agentState: { phase: 'errored', error: 'synthetic failure' } },
+    { agentState: { state: 'error', error: { class: 'synthetic failure', retryable: true } } },
     { status: 'hibernated', resumable: true },
-    { status: 'hibernated', agentState: { phase: 'idle' }, queuedMessageCount: 2, resumable: true },
+    { status: 'hibernated', agentState: { state: 'idle' }, queuedMessageCount: 2, resumable: true },
     { status: 'exited', exitCode: 2, resumable: true },
     { status: 'exited', agentKind: 'shell', exitCode: 0 },
     { status: 'exited', neverBound: true, spawnFailure: 'synthetic spawn refusal' },
@@ -88,12 +88,12 @@ export function sessionPaneFixture(): SessionView[] {
       archived: false,
       readAt: null,
       unread: true,
-      agentState: { phase: 'idle' },
+      agentState: { state: 'idle' },
       driverFamily: 'terminal',
       attachKinds: ['client'],
       model: 'auto',
       effort: 'auto',
       ...patch,
-    } as SessionView
+    } as unknown as SessionView
   })
 }

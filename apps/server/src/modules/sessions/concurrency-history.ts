@@ -11,6 +11,7 @@
  * a wrong row. The read only reads the saved `fleet.agent_concurrency` events.
  */
 import {
+  agentStateOfRecord,
   countsAsWorking,
   messageWaiting,
   type SeatSessionFacts,
@@ -45,7 +46,8 @@ interface ConcurrencyChange {
   count: number
 }
 
-export type CountedSession = Pick<Session, 'sessionId' | 'machineId' | 'status'> & SeatSessionFacts
+export type CountedSession = Pick<Session, 'sessionId' | 'machineId' | 'status' | 'agentState'> &
+  Omit<SeatSessionFacts, 'agentState'>
 
 /** Like the header, count only agents whose Working standing is current. */
 export function workingAgentCount(
@@ -59,7 +61,7 @@ export function workingAgentCount(
       status: session.status,
       archived: session.archived,
       agentKind: session.agentKind,
-      agentState: session.agentState,
+      agentState: agentStateOfRecord(session.agentState),
       offer: session.offer,
       concertmasterAskedAt: session.concertmasterAskedAt,
       startWait: session.startWait,

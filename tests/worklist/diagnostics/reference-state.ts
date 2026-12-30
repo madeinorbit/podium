@@ -203,7 +203,7 @@ export function referenceState<T extends import('@podium/client-core/api').Podiu
   })
 }
 
-export function dedupeSessions<T extends SessionMeta>(rows: T[]): T[] {
+export function dedupeSessions<T extends Omit<SessionMeta, 'agentState'>>(rows: T[]): T[] {
   return rows.length === 0 ? rows : dedupeSessionsByResume(rows)
 }
 

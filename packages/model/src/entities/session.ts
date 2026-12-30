@@ -422,14 +422,19 @@ export function withTurnMarker<S extends AgentRuntimeState>(prev: S | undefined,
 
 /**
  * HAS THE NAMED TURN ENDED (POD-6397)? Yes when a later turn has opened since,
- * or when no turn is open now. `turn` absent names whatever turn runs now.
+ * or when no turn is open now. `turn` absent names whatever turn runs now. A turn
+ * is named by a moment: a client reads it from the activity feed, whose times have
+ * one spelling, so the moments are compared and not the texts (POD-9450).
  */
 export function hasTurnEnded(
   state: AgentRuntimeState | null | undefined,
   turn: string | undefined,
 ): boolean {
   if (!isTurnOpen(state)) return true
-  return turn !== undefined && state?.turnStartedAt !== undefined && state.turnStartedAt !== turn
+  const now = state?.turnStartedAt
+  return (
+    turn !== undefined && now !== undefined && now !== turn && Date.parse(now) !== Date.parse(turn)
+  )
 }
 
 /**
