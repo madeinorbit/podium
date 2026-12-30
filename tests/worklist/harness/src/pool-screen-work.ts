@@ -98,6 +98,7 @@ import {
   type FixtureScale,
   type ScenarioEngine,
   startScenarioEngine,
+  updateSessionReading,
   upsert,
   upsertIssue,
 } from '../../shared/src/scenarios'
@@ -224,7 +225,7 @@ function seedNeighbourhood(ctx: ScenarioEngine, scale: FixtureScale): string {
       issueId: ROOT,
       archived: true,
       status: 'exited',
-      activityAt: old,
+      finalActivityAt: old,
       finishedAt: old,
       createdAt: old,
       refRepoId: row.repoId,
@@ -893,6 +894,7 @@ async function measureScreenCells(
         3,
       )
     let pressed: ReturnType<typeof readPoolWorkMenu>
+    let heartbeatAt: string | undefined
     const actions: Record<ScreenAction, () => void | Promise<unknown>> = {
       select: () => referenceState(ctx.engine).setSelectedIssueId(asIssueId(CHILD)),
       'stage-change': () =>
@@ -910,17 +912,10 @@ async function measureScreenCells(
           referenceState(ctx.engine).navigateToSession(asSessionId(ref)),
         )
       },
-      heartbeat: () =>
-        upsert(
-          ctx,
-          'session',
-          heartbeatId,
-          {
-            ...(ctx.cache.read('session', heartbeatId)!.value as object),
-            activityAt: ctx.stamp(),
-          },
-          3,
-        ),
+      heartbeat: () => {
+        heartbeatAt = ctx.stamp()
+        updateSessionReading(ctx, heartbeatId, { activityAt: heartbeatAt })
+      },
       'machine-flip': () => {
         const id = ctx.corpus.machines[0]!.id
         const machine = ctx.cache.read('machine', id)!.value as { loggedOutHarnesses: string[] }
@@ -958,8 +953,8 @@ async function measureScreenCells(
         action === 'heartbeat' &&
         (!session ||
           session === LOADING ||
-          Reflect.get(session, 'activityAt') !==
-            Reflect.get(ctx.cache.read('session', sessionId)!.value as object, 'activityAt'))
+          !heartbeatAt ||
+          pool.sessionObject(sessionId).activityAt !== heartbeatAt)
       )
         throw new Error('Heartbeat did not reach its session')
       if (action === 'machine-flip') {

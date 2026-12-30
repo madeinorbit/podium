@@ -4,7 +4,7 @@ import {
   SYNTHETIC_CODEX_KIND,
   SYNTHETIC_CODEX_TITLE,
 } from '../../../harness/src/fixture/fixture-kinds.fixtures'
-import { upsertIssue } from '../scenarios'
+import { updateSessionReading, upsertIssue } from '../scenarios'
 
 /**
  * POD-4555 (L4a) — applies generated changes through the real scenario engine.
@@ -305,6 +305,7 @@ export async function startGenRun(opts: GenRunOptions = {}): Promise<GenRun> {
     return {
       sessionId,
       issueId,
+      machineId: ctx.corpus.machines[0]?.id,
       agentKind: SYNTHETIC_CODEX_KIND,
       cwd:
         (issue?.['worktreePath'] as string | undefined) ??
@@ -313,6 +314,7 @@ export async function startGenRun(opts: GenRunOptions = {}): Promise<GenRun> {
       title: `Session ${sessionId}`,
       status: 'live',
       createdAt: now,
+      finalActivityAt: now,
       activityAt: now,
       origin: { kind: 'spawn' },
       archived: false,
@@ -364,16 +366,14 @@ export async function startGenRun(opts: GenRunOptions = {}): Promise<GenRun> {
         return null
       }
       case 'heartbeat':
-        return patchSession(c.sessionId, (s) => ({ ...s, activityAt: ctx.stamp() }))
       case 'phaseChange': {
-        return patchSession(c.sessionId, (s) => {
-          const now = ctx.stamp()
-          return {
-            ...s,
-            activityAt: now,
-            agentState: { ...(s['agentState'] as object), phase: c.phase, since: now },
-          }
+        if (!readRow('session', c.sessionId)) return `session ${c.sessionId} not in scope`
+        const now = ctx.stamp()
+        updateSessionReading(ctx, c.sessionId, {
+          activityAt: now,
+          ...(c.kind === 'phaseChange' && { agentState: { phase: c.phase, since: now, nativeSubagentCount: 0 } }),
         })
+        return null
       }
       case 'offerChange': {
         return patchSession(c.sessionId, (s) => {
@@ -462,11 +462,13 @@ export async function startGenRun(opts: GenRunOptions = {}): Promise<GenRun> {
         const now = ctx.stamp()
         upsert(ctx, 'session', c.sessionId, {
           sessionId: c.sessionId,
-          agentKind: SYNTHETIC_CODEX_KIND,
+          machineId: ctx.corpus.machines[0]?.id,
+      agentKind: SYNTHETIC_CODEX_KIND,
           cwd: `${wt}/sub`,
           title: `Session ${c.sessionId}`,
           status: 'live',
           createdAt: now,
+          finalActivityAt: now,
           activityAt: now,
           origin: { kind: 'spawn' },
           archived: false,
@@ -617,7 +619,8 @@ export async function startGenRun(opts: GenRunOptions = {}): Promise<GenRun> {
             stopReason: undefined,
             agentColor: '#3b82f6',
             createdBy: { actor: { kind: 'session', id: c.sessionId }, onBehalfOf: 'u-sidebar' },
-            agentKind: SYNTHETIC_CODEX_KIND,
+            machineId: ctx.corpus.machines[0]?.id,
+      agentKind: SYNTHETIC_CODEX_KIND,
             name: null,
             title: SYNTHETIC_CODEX_TITLE,
             agentState: { phase: 'idle', since: stamp, idle: { kind: 'open_todos', summary: '' } },

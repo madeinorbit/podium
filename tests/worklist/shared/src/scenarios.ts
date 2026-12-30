@@ -86,7 +86,8 @@ import {
  */
 
 import type { PodiumClientApi } from '@podium/client-core/api'
-import type { SessionFixture } from '@podium/client-core/demo'
+import { type FedSession, fixtureFeedEntry, type SessionFixture } from '@podium/client-core/demo'
+import { knownReading } from '@podium/client-core/live'
 import type { OnlineEvents } from '@podium/client-core/outbox'
 import { asClientPrincipal } from '@podium/client-core/principal'
 import {
@@ -261,9 +262,8 @@ class FakeHub {
     listener.onState?.({ status: 'pending' })
     return () => {}
   }
-  /** No connected server: whole-feed readings stay unknown, like the topics. */
-  subscribeActivityFeed(listener: Parameters<SocketHub['subscribeActivityFeed']>[0]): () => void {
-    listener.onUnknown?.()
+  /** The fixture supplies snapshots on install and updates as part of each scenario step. */
+  subscribeActivityFeed(_listener: Parameters<SocketHub['subscribeActivityFeed']>[0]): () => void {
     return () => {}
   }
   machines(): never[] {
@@ -920,6 +920,13 @@ export async function startEngineOnCorpus(
       entityCount: cache.records.length,
       bufferedFramesApplied: 0,
     } as never)
+    for (const machine of homes.machines) {
+      engine.live.applyTopic('machine.condition', machine.id, knownReading({ online: true, since: null }, clock.now()))
+    }
+    const entries = cache.records.flatMap(({ entity, value }) =>
+      entity === 'session' ? fixtureFeedEntry(value as FedSession) ?? [] : [],
+    )
+    engine.live.applyActivityFeed([{ kind: 'snapshot', entries }])
     await settle(ctx.settleMs)
   }
   const replica = newReplica()
@@ -1016,7 +1023,7 @@ export function captureSnapshot(engine: ScenarioEngine['engine']): ScenarioSnaps
     sessions: snap.sessions.map((s) => ({
       sessionId: s.sessionId,
       activityAt: s.activityAt,
-      phase: (s.agentState as { phase?: unknown } | undefined)?.phase ?? null,
+      phase: s.agentState?.state ?? null,
     })),
     selectedIssueId: snap.selectedIssueId as unknown as string | null,
     coarseNow: snap.coarseNow,
@@ -1171,6 +1178,14 @@ export function upsert(
     record: { entity, entityId, value, provenance: { seq } },
     readmitted,
   } as never)
+  if (entity === 'session') reportSession(ctx, entityId, value as FedSession)
+}
+
+function reportSession(ctx: ScenarioEngine, id: string, value?: FedSession) {
+  const entry = value && fixtureFeedEntry(value)
+  ctx.engine.live.applyActivityFeed([
+    { kind: 'update', changed: entry ? [entry] : [], removed: entry ? [] : [id] },
+  ])
 }
 
 /** Fixture authority write: facts, personal markers, and git observations have
@@ -1216,12 +1231,14 @@ export function upsertIssue(
 /** The authority's snapshot omitted the row: `evicted`, not `removed`. */
 export function evict(ctx: ScenarioEngine, entity: KernelEntity, entityId: string): void {
   ctx.cache.drop(entity, entityId)
+  if (entity === 'session') reportSession(ctx, entityId)
   ctx.replica.onKernelEvent({ type: 'evicted', entity, entityId } as never)
 }
 
 /** A real deletion (POD-4555): the kernel event is `removed`. */
 export function remove(ctx: ScenarioEngine, entity: KernelEntity, entityId: string): void {
   ctx.cache.drop(entity, entityId)
+  if (entity === 'session') reportSession(ctx, entityId)
   ctx.replica.onKernelEvent({ type: 'removed', entity, entityId } as never)
 }
 
@@ -1232,14 +1249,22 @@ export function remove(ctx: ScenarioEngine, entity: KernelEntity, entityId: stri
 // generator does, gen/run.ts). The cache also keeps every resume twin the
 // snapshot's session list collapses.
 
-function patchSession(
+/** A fixture keeps the input for the next snapshot. A change to a running agent reaches
+ * readers through the feed alone. A session that already stopped has a final activity time. */
+export function updateSessionReading(
   ctx: ScenarioEngine,
   sessionId: string,
   patch: Record<string, unknown>,
 ): void {
   const current = ctx.cache.read('session', sessionId)?.value as object | undefined
   if (!current) throw new Error(`session ${sessionId} missing from the server cache`)
-  upsert(ctx, 'session', sessionId, { ...current, ...patch })
+  const value = { ...current, ...patch, sessionId } as FedSession
+  if (value.status === 'live' || value.status === 'starting') {
+    ctx.cache.put('session', sessionId, value)
+    reportSession(ctx, sessionId, value)
+  } else {
+    upsert(ctx, 'session', sessionId, { ...value, finalActivityAt: value.activityAt })
+  }
 }
 
 /** Apply own facts and personal markers through their independent feed rows. */
@@ -1301,6 +1326,8 @@ function liveSession(
     title: fields.title,
     status: 'live',
     createdAt: now,
+    machineId: ctx.corpus.machines[0]?.id,
+    activityAt: now,
     finalActivityAt: now,
     origin: { kind: 'spawn' },
     archived: false,
@@ -1362,7 +1389,7 @@ export function applyHeartbeat(
   ctx: ScenarioEngine,
   sessionId = ctx.targets.heartbeatSessionId,
 ): string {
-  patchSession(ctx, sessionId, { finalActivityAt: ctx.stamp() })
+  updateSessionReading(ctx, sessionId, { activityAt: ctx.stamp() })
   return sessionId
 }
 
@@ -1376,7 +1403,7 @@ export async function writeHeartbeat(ctx: ScenarioEngine): Promise<string> {
 export async function writePhaseChange(ctx: ScenarioEngine): Promise<string> {
   const target = ctx.targets.phaseSessionId
   const now = ctx.stamp()
-  patchSession(ctx, target, { agentState: { phase: 'idle', since: now }, activityAt: now })
+  updateSessionReading(ctx, target, { agentState: { state: 'idle', since: now }, activityAt: now })
   await settled(ctx)
   return target
 }
