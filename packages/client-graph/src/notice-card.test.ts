@@ -197,5 +197,9 @@ describe('an answer on its way (POD-8064)', () => {
     expect(answerSentNote('build-box')).toBe('Answer sent, waiting for build-box.')
     expect(isAnswerSent({ status: 'answered', deliveredVia: 'structured' })).toBe(false)
     expect(isAnswerSent({ status: 'asked' })).toBe(false)
+    // The session is past the ask: nothing is on its way any more.
+    const past = { status: 'answered', deliveredVia: 'ordered' } as const
+    expect(isAnswerSent(past)).toBe(true)
+    expect(isAnswerSent({ ...past, expiredAt: '2026-12-11T12:01:00.000Z' })).toBe(false)
   })
 })

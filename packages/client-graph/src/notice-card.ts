@@ -8,11 +8,12 @@ import type { PendingInteractionWire } from '@podium/protocol'
 
 /**
  * An answer that waits for its `session.answer` command (POD-8064): the answer is saved and on
- * its way to the agent's machine, so the card shows the ask with nothing to press.
+ * its way to the agent's machine, so the card shows the ask with nothing to press. Not once the
+ * session is past the ask (`expiredAt`): there is nothing left to wait for.
  */
 export const isAnswerSent = (
-  row: Pick<PendingInteractionWire, 'status' | 'deliveredVia'>,
-): boolean => row.status === 'answered' && row.deliveredVia === 'ordered'
+  row: Pick<PendingInteractionWire, 'status' | 'deliveredVia' | 'expiredAt'>,
+): boolean => row.status === 'answered' && row.deliveredVia === 'ordered' && !row.expiredAt
 
 /**
  * What an answer on its way says. The question row is the `session.answer` command's natural
