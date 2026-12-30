@@ -264,13 +264,16 @@ describe('Claude rebuild after a restart [POD-2275, POD-9469]', () => {
             // A new process that resumes the conversation, or the same one after a daemon restart.
             ...(scenario === 'resumed_tool_use'
               ? { type: 'spawn' as const, geometry: { cols: 80, rows: 24 } }
-              : { type: 'reattach' as const, lastKnownGeometry: { cols: 80, rows: 24 } }),
+              : {
+                  type: 'reattach' as const,
+                  lastKnownGeometry: { cols: 80, rows: 24 },
+                  pathHint: path,
+                }),
             sessionId,
             durableLabel: 'podium-compaction-session',
             agentKind: 'claude-code',
             cwd: dir,
             resume: { kind: 'claude-session', value: 'claude-1' },
-            pathHint: path,
             observationGeneration: 8,
             observationBindingVersion: 2,
           },
