@@ -1,7 +1,8 @@
 /**
  * THE STATE TEST WITH A WHOLE PODIUM (POD-9458): a real Claude Code in the terminal of a real
- * daemon, and the state read where the server reads it (`sessionNow`). A lab run, as `record.ts`:
- * it needs a signed-in `claude`, spends quota and is in no gate.
+ * daemon, or behind its chat driver (`chat-*`, POD-9459), and the state read where the server
+ * reads it (`sessionNow`). A lab run, as `record.ts`: it needs a signed-in `claude`, spends quota
+ * and is in no gate.
  *
  *     bun run test:agent-status:daemon -- [--watched] [--claude <binary>] [scenario ...]
  *
@@ -80,7 +81,7 @@ async function isolate(args: string[]): Promise<number> {
       `#!/usr/bin/env bash
 export CLAUDE_SECURESTORAGE_CONFIG_DIR='${process.env.CLAUDE_SECURESTORAGE_CONFIG_DIR ?? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude')}'
 export DISABLE_AUTOUPDATER=1 CLAUDE_CODE_SUBAGENT_MODEL=claude-haiku-4-5
-case " $* " in *" --settings "*) ;; *) exec '${claude}' "$@" ;; esac
+case " $* " in *" --settings "* | *" --input-format "*) ;; *) exec '${claude}' "$@" ;; esac
 args=(); mode=
 for arg in "$@"; do
   if [ "$mode" ]; then arg=$(cat '${root}/mode'); mode=; fi
@@ -148,6 +149,14 @@ async function lab(root: string, args: string[]) {
     JSON.stringify({ configVersion: 2, mode: 'all-in-one', persistence: 'systemd' }),
   )
   const { startServer } = await import('../../apps/server/src/test-support/enrolled-server')
+  const { SELF_HOSTED_WORKSPACE_ID } = await import('../../apps/server/src/self-hosted-workspace')
+  const { userCommandPrincipal } = await import('../../apps/server/src/command-principal')
+  const { interruptThroughEffect } = await import(
+    '../../apps/server/src/modules/sessions/interrupt-submit'
+  )
+  const { answerThroughEffect } = await import(
+    '../../apps/server/src/modules/interactions/answer-submit'
+  )
   const { SavedReadings } = await import(
     '../../apps/server/src/modules/live-readings/saved-readings'
   )
@@ -156,7 +165,12 @@ async function lab(root: string, args: string[]) {
   const { readOrCreateLocalMachineId } = await import('@podium/runtime/local-machine')
   const machineId = readOrCreateLocalMachineId()
   const server = await startServer()
-  const { live, sessionStore } = server.registry
+  const { live, sessionStore, services } = server.registry
+  const person = userCommandPrincipal(
+    SELF_HOSTED_WORKSPACE_ID,
+    await firstAdminMemberId(sessionStore),
+    'admin',
+  )
   await live.machines.changeAssignment(machineId, { server: true, agentExecution: true }, 'lab')
   await sessionStore.machines.setMachineOwner(machineId, await firstAdminMemberId(sessionStore))
   const daemon = await startDaemonProcess({
@@ -214,13 +228,13 @@ async function lab(root: string, args: string[]) {
   }
 
   /** One session, its states as the server reads them, and the person at its keyboard. */
-  async function session(mode: string) {
+  async function session(mode: string, requestedDriverId: 'generic-pty' | 'claude-sdk') {
     writeFileSync(join(root, 'mode'), mode)
     const cwd = mkdtempSync(join(root, 'project-'))
     spawnSync('git', ['init', '-q'], { cwd })
     const { sessionId } = await sessions.createSession({
       agentKind: 'claude-code',
-      requestedDriverId: 'generic-pty',
+      requestedDriverId,
       cwd,
     })
     const id: SessionId = asSessionId(sessionId)
@@ -275,6 +289,32 @@ async function lab(root: string, args: string[]) {
         if (!queued.ok) throw new Error(`The message was refused: ${JSON.stringify(queued)}`)
         await until('the delivery', () => outcomes.has(row))
         return outcomes.get(row)
+      },
+      /** The Stop button: it names the turn the person sees. */
+      async stop() {
+        const turn = (await now())?.state.turnStartedAt
+        const stopped = await interruptThroughEffect(services, person, {
+          sessionId: id,
+          ...(turn && { turn }),
+        })
+        if (!stopped.ok) throw new Error(`The stop was refused: ${stopped.reason}`)
+      },
+      /** The answer on a permission card. */
+      async allow() {
+        const [card] = await sessionStore.interactions.listOpen(id)
+        if (!card) throw new Error('No card for the permission')
+        const settled = await answerThroughEffect(
+          services,
+          person,
+          { kind: 'session', id },
+          {
+            via: 'interaction',
+            interactionId: card.id,
+            answer: { kind: 'permission', decision: 'allow-once' },
+          },
+        )
+        if (settled.kind !== 'settled' || settled.row?.status !== 'succeeded')
+          throw new Error(`The answer was refused: ${JSON.stringify(settled)}`)
       },
       state: (part: string, ms?: number) => until(part, () => last().startsWith(part), ms),
       /** After `count` states, so that one before does not count. */
@@ -347,6 +387,14 @@ async function lab(root: string, args: string[]) {
       await Bun.sleep(5_000)
       s.key('\x1b')
       await s.state('idle')
+    },
+    /** The Stop button of the app, in place of the key. */
+    async stop(s) {
+      await s.say(prompt('escape'))
+      await s.state('working')
+      await Bun.sleep(4_000)
+      await s.stop()
+      await s.state('idle (interrupted)')
     },
     async permission(s) {
       await s.say(prompt('permission'))
@@ -450,6 +498,36 @@ async function lab(root: string, args: string[]) {
     },
   }
 
+  // The same with Claude behind the chat driver. What a key does there, the app does.
+  for (const name of [
+    'plain-turn',
+    'background-command',
+    'background-subagent',
+    'stop',
+    'message-waiting',
+    'restart-turn',
+    'restart-command',
+    'restart-gap',
+  ]) {
+    const run = runs[name]
+    if (run) runs[`chat-${name}`] = run
+  }
+  runs['chat-permission'] = async (s) => {
+    await s.say(prompt('permission'))
+    await s.state('blocked')
+    await Bun.sleep(600)
+    await s.allow()
+    await s.state('idle (done)')
+  }
+  runs['chat-restart-permission'] = async (s) => {
+    await s.say(prompt('permission'))
+    await s.state('blocked')
+    await Bun.sleep(1_000)
+    await restart(s)
+    await s.allow()
+    await s.state('idle (done)')
+  }
+
   const names = args.filter((arg, i) => !arg.startsWith('--') && args[i - 1] !== '--claude')
   for (const name of names)
     if (!runs[name]) throw new Error(`Choose: ${Object.keys(runs).join(', ')}`)
@@ -458,7 +536,10 @@ async function lab(root: string, args: string[]) {
     const version = spawnSync('claude', ['--version'], { encoding: 'utf8' }).stdout.trim()
     console.log(`${version}${watched ? ', watched' : ''}`)
     for (const name of names.length ? names : Object.keys(runs)) {
-      const s = await session(name === 'plan' ? 'plan' : 'default')
+      const s = await session(
+        name === 'plan' ? 'plan' : 'default',
+        name.startsWith('chat-') ? 'claude-sdk' : 'generic-pty',
+      )
       let failure = ''
       try {
         await until('the session', async () => (await s.row())?.status === 'live')

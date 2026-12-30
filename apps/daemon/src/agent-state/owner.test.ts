@@ -1144,7 +1144,8 @@ describe('an agent that reports its own state (POD-9458)', () => {
     d.owner.report(id, waiting)
     d.owner.report(id, waiting)
     expect(heard).toEqual([waiting])
-    expect(d.owner.current(id)).toEqual(old)
+    // The rest is as the old detection saw it. The turn has the agent's name.
+    expect(d.owner.current(id)).toEqual({ ...old, turnStartedAt: waiting.turnStartedAt })
     expect(d.owner.selfReported(id)).toBe(true)
     const reported = d.set.length
     d.sink(seen(id, { kind: 'state_snapshot', state: idle }))

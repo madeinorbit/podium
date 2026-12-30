@@ -40,10 +40,11 @@ function fakeClaude() {
       output = Buffer.concat([output, data])
       for (const handler of [...attached]) handler(seq, data)
     },
-    /** The host's buffer is full: it drops everything so far. */
+    /** The host's buffer is full: it drops everything but the last line. */
     forget() {
-      begins += output.length
-      output = Buffer.alloc(0)
+      const last = output.lastIndexOf('\n', output.length - 2) + 1
+      begins += last
+      output = output.subarray(last)
     },
     exit(code: number, signal: number) {
       claude.alive = false
@@ -324,7 +325,7 @@ describe('the state of a chat', () => {
     await life.start()
     world.claude.says(lists('local_bash'), result)
     expect(life.reports).toEqual([])
-    expect(world.journal.recorded(SESSION)?.stream).not.toHaveProperty('status')
+    expect(world.journal.recorded(SESSION)?.stream?.status).toBeUndefined()
   })
 })
 
@@ -358,12 +359,30 @@ describe('after a restart of the daemon', () => {
     expect(second.reports[0]).toMatchObject({ turnStartedAt: at, turnFinishedAt: end })
   })
 
+  it('answers what a run that Claude started meanwhile waits for', async () => {
+    const { world, first } = await waitingChat()
+    first.crash()
+    world.claude.says(lists(), says('running'), {
+      type: 'control_request',
+      request_id: 'hook-1',
+      request: { subtype: 'hook_callback', callback_id: 'podium_boundary_UserPromptSubmit' },
+    })
+    const second = daemon(world)
+    await second.adopt()
+    expect(second.words()).toEqual(['working'])
+    // Before the new handshake, on which Claude would drop the run.
+    expect(world.claude.written.slice(-2)).toMatchObject([
+      { type: 'control_response', response: { request_id: 'hook-1' } },
+      { type: 'control_request', request: { subtype: 'initialize' } },
+    ])
+  })
+
   it('is unknown when the buffer has lost that, until Claude speaks again', async () => {
     const { world, first } = await waitingChat()
     first.crash()
-    world.claude.says({ type: 'assistant', message: { content: [] } })
+    const other = { type: 'assistant', message: { content: [] } }
+    world.claude.says(other, other)
     world.claude.forget()
-    world.claude.says({ type: 'assistant', message: { content: [] } })
     const second = daemon(world)
     await second.adopt()
     expect(second.words()).toEqual(['unknown'])

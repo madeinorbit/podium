@@ -3,7 +3,7 @@
  * at their recorded times, through the driver, the owner of the state and its send gate.
  */
 import { readFileSync } from 'node:fs'
-import { type ClaudeSdkRuntimeHost, createClaudeSdkRuntime } from '@podium/harness'
+import { type ClaudeSdkRuntimeHost, createClaudeSdkRuntime } from '@podium/harness/driver/host'
 import {
   createMemoryAttachmentStager,
   createMemoryDriverSlots,

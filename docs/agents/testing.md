@@ -523,7 +523,8 @@ redaction offline.
 `bun run test:agent-status:daemon -- permission restart-command` runs the same Claude in the
 terminal of a whole Podium of its own and prints each state as the server reads it. It also
 restarts the daemon (`restart-*`), sends a message to a waiting agent and checks the titles. Omit
-the names to run all, about ten seconds to a minute each. `--watched` plays an open terminal, and
+the names to run all, about ten seconds to a minute each. The `chat-` names run Claude behind the chat
+driver, with the app's Stop and permission answer. `--watched` plays an open terminal, and
 `--claude <binary>` tries another version. Linux only.
 
 #### Bun test files run by hand

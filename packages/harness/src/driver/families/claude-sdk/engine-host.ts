@@ -811,8 +811,19 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
     const { sessionId } = input
     const survivor = await takeUp(sessionId)
     if (!survivor) return
-    const { held, replay } = survivor
+    const { held, replay, past } = survivor
     const spec = spawnSpec({ ...input, turn: { text: '' }, newConversation: false })
+    // A run the CLI starts itself begins with the prompt hook, and waits for its answer. On a new
+    // handshake it drops the run instead ("The SDK host reconnected before its ...", measured on
+    // 2.1.358), so the answer goes first: nothing to add. The next prompt gets the context.
+    const { unanswered } = turnInPast(past, '')
+    for (const text of unanswered) {
+      const { request_id, request } = JSON.parse(text)
+      if (request?.subtype !== 'hook_callback') continue
+      const response = { subtype: 'success', request_id, response: {} }
+      const line = JSON.stringify({ type: 'control_response', response })
+      held.attachment.connection.write?.(Buffer.from(`${line}\n`)).catch(() => {})
+    }
     bindClient(sessionId, held, spec, replay).catch((err: unknown) => {
       // Released, not ended: the next turn attaches to it anew.
       if (engines.get(sessionId) !== held || held.exit || held.lost) return
