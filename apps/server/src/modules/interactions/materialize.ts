@@ -88,8 +88,8 @@ const OVERFLOW_ERROR = /context|overflow|too[_-]?long|token[_-]?limit/i
  *
  * `turn-failed` is the contract's own causal event — already classified by the
  * driver that saw it, so its `disposition` is authoritative and this module
- * does not second-guess it. `agent-state` is the legacy normalized observation
- * (`AgentRuntimeState.error`), which carries a harness error class and a
+ * does not second-guess it. `agent-state` uses the reported failure
+ * (`AgentState.error`), which carries a harness error class and a
  * retry hint but no disposition, so one is derived.
  */
 export type FailureEvidence =

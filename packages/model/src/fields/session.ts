@@ -377,7 +377,7 @@ export type SessionResume = z.infer<typeof SessionResume>
 // ---------------------------------------------------------------------------
 
 /** IS THE PROCESS ALIVE, and how did it stop. Distinct from
- *  {@link AgentRuntimeState}, which says what the agent INSIDE it is doing.
+ *  `AgentState`, which says what the agent inside it is doing.
  *  `closed`-style booleans stay derived. */
 export const SessionLifecycle = z.object({
   status: SessionStatus,

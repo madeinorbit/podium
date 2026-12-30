@@ -1735,6 +1735,18 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
   },
 
   /* --- pure resolvers and predicates a method hands back ------------------ */
+  'apps/server/src/modules/live-readings/saved-readings.ts#MachineLinks.linkedHere': {
+    kind: 'contained',
+    why: 'Tests membership in the local daemon map, or returns false in a process without links.',
+  },
+  'apps/server/src/modules/live-readings/saved-readings.ts#SavedTable.resting': {
+    kind: 'contained',
+    why: 'Projects the saved value of a stopped session without writing or publishing it.',
+  },
+  'apps/server/src/modules/live-readings/saved-readings.ts#SavedTable.moved': {
+    kind: 'contained',
+    why: 'Returns an unknown state for a reading from the previous machine using only the supplied value.',
+  },
   'apps/server/src/store/issues.ts#IssuesRepository.resolveRepoIdForPath': {
     kind: 'contained',
     why: 'a pure repo-id resolver injected at construction',

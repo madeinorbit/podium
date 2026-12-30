@@ -132,8 +132,8 @@ export type SessionCondition = z.infer<typeof SessionCondition>
 // Agent runtime state (harness-observed, distinct from SessionStatus)
 // ---------------------------------------------------------------------------
 // SessionStatus says whether the PTY/process is alive (starting/live/hibernated/…).
-// AgentRuntimeState says what the agent inside it is doing, derived from harness
-// side-channels (hooks). `unknown` = uninstrumented agent kind or no events yet.
+// The fallback detector reduces harness events into phases. The daemon converts
+// these to AgentState for agents that have no self-report.
 export const AgentPhase = z.enum([
   'unknown',
   'working',

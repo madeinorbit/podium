@@ -1,7 +1,7 @@
 import { BUNDLED_DESCRIPTORS } from '@podium/harness/browser'
 import type { AgentKind, IssueProjection } from '@podium/model'
 import {
-  type AgentRuntimeState,
+  type AgentState,
   actorUser,
   asIssueId,
   asMachineId,
@@ -89,7 +89,7 @@ function session(
     title: string
     activityAt?: string
     /** What the feed's entry is made from (`demo/agent-feed.ts`). */
-    agentState?: AgentRuntimeState
+    agentState?: AgentState
   },
 ): SessionMeta {
   return {
@@ -116,9 +116,8 @@ const DEMO_MISSION_SESSIONS: SessionMeta[] = [
     agentColor: 'rose',
     activityAt: min(1),
     agentState: {
-      phase: 'working',
+      state: 'working',
       since: min(31),
-      nativeSubagentCount: 0,
       workingMsTotal: 1127538,
     },
   }),
@@ -130,10 +129,9 @@ const DEMO_MISSION_SESSIONS: SessionMeta[] = [
     agentColor: 'orange',
     activityAt: min(12),
     agentState: {
-      phase: 'idle',
+      state: 'blocked',
       since: min(12),
-      nativeSubagentCount: 0,
-      idle: { kind: 'approval' },
+      need: { kind: 'plan' },
     },
     offer: {
       message:
@@ -152,7 +150,7 @@ const DEMO_MISSION_SESSIONS: SessionMeta[] = [
     agentKind: DEMO_POOL_HARNESSES[0],
     issueId: 'demo-mission-hibernate',
     activityAt: min(64),
-    agentState: { phase: 'idle', since: min(64), nativeSubagentCount: 0, idle: { kind: 'done' } },
+    agentState: { state: 'idle', since: min(64), outcome: 'done' },
   }),
   session({
     sessionId: asSessionId('demo-mission-archive-agent'),
@@ -162,10 +160,9 @@ const DEMO_MISSION_SESSIONS: SessionMeta[] = [
     status: 'hibernated',
     finalActivityAt: min(140),
     agentState: {
-      phase: 'idle',
+      state: 'idle',
       since: min(140),
-      nativeSubagentCount: 0,
-      idle: { kind: 'done' },
+      outcome: 'done',
       workingMsTotal: 601044,
     },
   }),
@@ -181,9 +178,8 @@ export const DEMO_SESSIONS: SessionMeta[] = [
     issueId: 'demo-issue-auth',
     activityAt: min(2),
     agentState: {
-      phase: 'needs_user',
+      state: 'blocked',
       since: min(2),
-      nativeSubagentCount: 1,
       need: {
         kind: 'question',
         summary: 'Should refresh tokens rotate on every use, or only on expiry?',
@@ -198,11 +194,10 @@ export const DEMO_SESSIONS: SessionMeta[] = [
     name: 'claude — header polish',
     activityAt: min(11),
     agentState: {
-      phase: 'idle',
+      state: 'blocked',
       since: min(11),
-      nativeSubagentCount: 0,
-      idle: {
-        kind: 'approval',
+      need: {
+        kind: 'plan',
         summary: 'Plan ready: add covering index + cache warm-up on deploy.',
       },
     },
@@ -221,7 +216,7 @@ export const DEMO_SESSIONS: SessionMeta[] = [
     title: 'Deflake payments e2e suite',
     agentColor: 'purple',
     activityAt: min(26),
-    agentState: { phase: 'working', since: min(26), nativeSubagentCount: 3 },
+    agentState: { state: 'working', since: min(26) },
   }),
   session({
     sessionId: asSessionId('demo-docs'),
@@ -230,14 +225,14 @@ export const DEMO_SESSIONS: SessionMeta[] = [
     finalActivityAt: min(95),
     status: 'hibernated',
     resumable: true,
-    agentState: { phase: 'idle', since: min(95), nativeSubagentCount: 0, idle: { kind: 'done' } },
+    agentState: { state: 'idle', since: min(95), outcome: 'done' },
   }),
   session({
     sessionId: asSessionId('demo-migrate'),
     title: 'Migrate CI to blacksmith runners',
     agentColor: 'blue',
     activityAt: min(41),
-    agentState: { phase: 'working', since: min(41), nativeSubagentCount: 1 },
+    agentState: { state: 'working', since: min(41) },
     queuedMessageCount: 1,
   }),
 ]

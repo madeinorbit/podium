@@ -29,7 +29,7 @@ import type { SessionContextUseSaved } from '../records/live-payloads'
  *
  * STILL HAND-WRITTEN, ON PURPOSE. Every field below is spelled out rather than
  * `Pick`ed, because POD-365 has not landed the shared session field schemas yet
- * (`SessionIdentity`, `SessionLifecycle`, `AgentRuntimeState`, … — inventory
+ * (`SessionIdentity`, `SessionLifecycle`, `AgentState`, … — inventory
  * §6.2). That is the remaining half of this issue, and consolidating first means
  * the re-derivation edits ONE definition instead of two. The keys that will
  * compose rather than restate are marked `SCHEMA:` below.

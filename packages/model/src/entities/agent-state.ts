@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { toInstant } from '../clock'
-import { AgentError, AgentNeed, AgentRuntimeState, type SessionFinalState } from './session'
+import { AgentError, AgentNeed, type SessionFinalState } from './session'
 
 const count = z.number().int().nonnegative()
 
@@ -15,7 +15,7 @@ export const AgentState = z.object({
   waitingOn: z.object({ agents: count, commands: count, timers: count }).optional(),
   turnStartedAt: z.string().optional(),
   turnFinishedAt: z.string().optional(),
-  workingMsTotal: AgentRuntimeState.shape.workingMsTotal,
+  workingMsTotal: count.optional(),
 })
 export type AgentState = z.infer<typeof AgentState>
 
