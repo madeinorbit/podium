@@ -58,6 +58,7 @@ const makeSession = (
     agentKind: 'codex',
     cwd: '/a/.worktrees/x',
     machineId: asMachineId('source'),
+    resumable: true,
     harnessHandoff:
       over.harnessHandoff ?? ['claude-code', 'codex'].includes(over.agentKind ?? 'codex'),
     createdAt: 't',

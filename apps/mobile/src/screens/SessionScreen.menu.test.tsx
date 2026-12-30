@@ -596,7 +596,7 @@ it('offers a running sandbox move and shows a conversation failure on the phone'
   }))
   const app = await renderWithMobileStore(<SessionScreen />, {
     api: { sync: { submit: { mutate: submit } } },
-    sessions: [session({ machineId, harnessHandoff: true })],
+    sessions: [session({ machineId, harnessHandoff: true, resumable: true })],
     issues: [vessel()],
     machines: [{ id: machineId, name: 'Invoices', online: true } as never],
   })
@@ -642,9 +642,52 @@ it('offers a running sandbox move and shows a conversation failure on the phone'
   await act(async () => app.replica.applySnapshot('effects', []))
   await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
   expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull()
+  // A move that ended well may have left something behind (POD-9482).
+  const notice = '1 uncommitted file stayed on laptop: notes.txt.'
+  const at = new Date().toISOString()
+  act(() =>
+    app.replica.applySnapshot('effects', [
+      {
+        id: 'eff_done',
+        kind: 'session.handoff',
+        target: { kind: 'session', id: 'sess_menu' },
+        input: { machineId },
+        cancelRequested: false,
+        effect: { status: 'succeeded', attempts: 1, result: { ok: true, notice } },
+        createdBy: 'user:test',
+        createdAt: at,
+        updatedAt: at,
+        revision: 1,
+      } as never,
+    ]),
+  )
+  expect(await screen.findByText(notice)).toBeTruthy()
+  expect(screen.queryByRole('alert')).toBeNull()
   fireEvent.click(await screen.findByLabelText(/Cloud ·/))
   fireEvent.click(await screen.findByLabelText('Move to a machine'))
   expect(await screen.findByText(/Where should .* run/)).toBeTruthy()
+})
+
+it('says why an agent in a sandbox cannot move, instead of a move that fails', async () => {
+  const machineId = asMachineId('helper')
+  const app = await renderWithMobileStore(<SessionScreen />, {
+    sessions: [session({ machineId, harnessHandoff: true, resumable: undefined })],
+    issues: [vessel()],
+    machines: [{ id: machineId, name: 'Invoices', online: true } as never],
+  })
+  act(() =>
+    app.replica.applySnapshot('cloudMachines', [
+      {
+        machineId,
+        purpose: 'sandbox',
+        size: 'medium',
+        powerDesired: 'awake',
+        powerObserved: 'awake',
+      } as never,
+    ]),
+  )
+  fireEvent.click(await screen.findByLabelText(/Cloud ·/))
+  expect(await screen.findByText(/Nothing to move yet/)).toBeTruthy()
 })
 
 it('inspecting a sleeping helper leaves it asleep, and Wake targets its own sandbox', async () => {

@@ -1143,6 +1143,7 @@ describe('real pool row mutations and receipts', () => {
       })
       fixture.patch('session', 'synthetic-session-11', {
         machineId: 'source',
+        resumable: true,
         harnessHandoff: true,
         cwd: `${ROOT}/guests`,
       })

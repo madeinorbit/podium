@@ -128,6 +128,7 @@ const session = (over: Partial<SessionViewInput> & Pick<SessionView, 'sessionId'
     cwd: '/Users/mw/Source/other/podium/.worktrees/issue-779',
     machineId: MAC,
     status: 'live',
+    resumable: true,
     harnessHandoff:
       over.harnessHandoff ?? ['claude-code', 'codex'].includes(over.agentKind ?? 'claude-code'),
     createdAt: 't',

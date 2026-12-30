@@ -94,6 +94,7 @@ function open(scale: number) {
     title: 'Pool task member',
     cwd: '/synthetic/menu',
     agentKind: 'codex',
+    resumable: true,
     harnessHandoff: true,
     status: 'exited',
     archived: true,

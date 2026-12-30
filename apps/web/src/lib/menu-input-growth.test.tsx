@@ -88,6 +88,7 @@ function fixture(scale: number) {
     cwd: '/repo/.worktrees/opened',
     title: 'Subject',
     agentKind: 'codex',
+    resumable: true,
     harnessHandoff: true,
     status: 'live',
     archived: false,

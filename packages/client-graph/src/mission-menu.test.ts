@@ -76,6 +76,7 @@ function fixture(scale: number, capable = 2) {
       status: 'exited',
       archived: true,
       harnessHandoff: handoff,
+      resumable: true,
       createdAt: stamp,
       lastActiveAt: stamp,
       unread: false,

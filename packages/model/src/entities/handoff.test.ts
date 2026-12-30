@@ -298,6 +298,7 @@ describe('HandoffManifest', () => {
       'exported',
       'owner',
       'visibility',
+      'projectFolder',
     ])
     expect(Object.keys(HandoffManifestV2.shape)).not.toContain('exportedAt')
   })
