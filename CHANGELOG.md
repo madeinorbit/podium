@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 **Chats you can rely on: Podium keeps every conversation itself, shows agents think and write live, and tells you correctly what each agent is doing. Also new: a reworked phone web app.**
 
 ### Added
-- **Chats that stay readable when the machine is off.** Your server now keeps every conversation, with its images and the full output of commands. Older chats are copied over in the background.
+- **Chats that stay readable when the machine is off.** Podium now shows chats from your server, which also keeps their images and the full output of commands. Older chats are copied over in the background.
 - **Watch agents think and write.** Thinking shows live in the chat and folds into "Thought for 12s". The phone now shows the answer while it is being written.
 - **Work waits for an offline machine.** Starting an agent on a machine that is off no longer hangs or gets lost: the task says what it waits for, and it goes on when the machine is back.
 - **A shell on the phone.** Open the shell of a task's folder from the chat, task and flight deck menus.
@@ -44,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Update every app.** The website updates with the server. Desktop and phone apps from 0.4.0 stop with "Update Podium" until they are updated. Machines on 0.3.1 or 0.4.0 stay connected and can be updated from the update panel.
 - **Let working agents finish first.** This update still interrupts headless Claude chats; later ones no longer do.
 - **Leave machines switched on afterwards** until their older chats are copied to the server; a chat says so while messages are missing. The server's data folder grows, because it now holds your chats.
+- **If you turned off "Keep a copy of every transcript on the server"**, older chats, long outputs and images stay on their machine and open only while it is online. The text of chats you run on 0.5.0 is always stored on the server, because Podium shows them from there.
 - **Removed features' data.** Superagent chats are written to `~/.podium/removed-features/superagent/`, one Markdown file each. A file holds what the server had saved, often only your own messages, and names the agent's own history file on the machine, which has the full conversation. The Telegram bot token, its connected chats and the Shipping history are deleted. Revoke the bot at Telegram, because old database backups can still hold its token. Tasks in the Shipping or Verifying stage move to Review and ask for you.
 - **Idle headless chats now pause** like terminal sessions and wake with your next message. The limits are under Settings → Machines.
 - **The server now runs as four processes**, still one service on one port. If you set `--roles` or `PODIUM_SERVER_ROLES`, a list that names `sync` with another role no longer starts; most installs set neither.
