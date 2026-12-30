@@ -2134,8 +2134,8 @@ export class SessionModel extends EntityModel {
   }
 
   @lazy
-  get executionSinceMs(): number | null {
-    return this.executing && Number.isFinite(this.stateSinceMs) ? this.stateSinceMs : null
+  get workingSinceMs(): number | null {
+    return this.workingFact && Number.isFinite(this.stateSinceMs) ? this.stateSinceMs : null
   }
 
   // Timing and fleet: one session's contribution, shared by every owner row.
@@ -2165,7 +2165,7 @@ export class SessionModel extends EntityModel {
 
   @lazy({ equals: compareStructural })
   get workingTimer(): SidebarSessionFacts['working'] {
-    if (!this.executing) return undefined
+    if (!this.workingFact) return undefined
     return {
       stateSince: this.stateSinceMs,
       sinceMs: this.stateSinceMs,

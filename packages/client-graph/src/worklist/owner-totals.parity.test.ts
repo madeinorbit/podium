@@ -16,6 +16,8 @@ const session = (id: string, patch: object = {}) =>
     cwd: lane,
     agentKind: 'codex',
     status: 'live',
+    machineId: 'host',
+    machineOnline: true,
     archived: false,
     unread: false,
     createdAt: stamp,
@@ -28,6 +30,10 @@ const fixtures = [
   session('working', { agentState: { state: 'working', since: stamp, workingMsTotal: 10 } }),
   session('waiting', { agentState: { state: 'blocked', since: stamp } }),
   session('offer', { offer: { createdAt: '2026-10-09T06:00:00Z' } }),
+  session('working-with-offer', {
+    agentState: { state: 'working', since: stamp, workingMsTotal: 10 },
+    offer: { createdAt: '2026-10-09T06:00:00Z' },
+  }),
   session('archived', { archived: true }),
   session('parked', {
     status: 'hibernated',
@@ -46,7 +52,7 @@ describe('shared session facts equal the old verdict on identical records', () =
   for (const row of fixtures)
     it(row.sessionId, () => {
       const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) })
-      reportAgents(pool)
+      reportAgents(pool).online('host', true)
       pool.apply({
         type: 'replace',
         rows: [{ kind: 'session', id: row.sessionId, value: row as never }],
@@ -73,6 +79,11 @@ describe('shared session facts equal the old verdict on identical records', () =
         // Undefined optional keys compare the same through toEqual.
         expect(candidate(actual)).toEqual(sidebarSessionFacts(row))
         expect(model.unread).toEqual(row.unread)
+        if (row.sessionId === 'working-with-offer') {
+          expect(model.executing).toBe(true)
+          expect(model.word).toBe('needs-you')
+          expect(model.workingTimer).toBeUndefined()
+        }
       } finally {
         pool.dispose()
       }
@@ -84,7 +95,7 @@ describe('shared session facts equal the old verdict on identical records', () =
 it('finished and unfinished issue verdicts preserve attention and timestamps', () => {
   for (const row of fixtures) {
     const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) })
-    reportAgents(pool)
+    reportAgents(pool).online('host', true)
     pool.apply({
       type: 'replace',
       rows: [{ kind: 'session', id: row.sessionId, value: row as never }],

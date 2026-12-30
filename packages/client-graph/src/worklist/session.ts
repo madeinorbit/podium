@@ -118,7 +118,7 @@ export class WorklistSession implements SessionVisibility {
       get finished() { return model.verdictFinished },
       get roles() { return model.verdictRoles },
       get present() { return model.verdictPresent },
-      get working() { return model.session.executing },
+      get working() { return model.session.workingFact },
       get workingSinceMs() { return model.verdictWorkingSinceMs },
       get id() { return model.verdictId },
       get sidebarFacts() { return model.verdictSidebarFacts },
@@ -162,7 +162,7 @@ export class WorklistSession implements SessionVisibility {
   }
 
   private get verdictWorkingSinceMs(): SeatVerdict['workingSinceMs'] {
-    return this.session.executionSinceMs
+    return this.session.workingSinceMs
   }
 
   private get verdictId(): SeatVerdict['id'] {
