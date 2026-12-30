@@ -574,7 +574,7 @@ it('offers size and provider before moving a phone session to Cloud', async () =
         },
       },
     },
-    sessions: [session({ machineId, harnessHandoff: true })],
+    sessions: [session({ machineId, harnessHandoff: true, resumable: true })],
     issues: [vessel({ worktreePath: '/repo/.worktrees/feature' })],
     machines: [{ id: machineId, name: 'Laptop', online: true } as never],
   })

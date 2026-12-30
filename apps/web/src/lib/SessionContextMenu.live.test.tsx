@@ -87,6 +87,7 @@ function meta(over: Partial<SessionViewInput> = {}): SessionView {
     cwd: '/Users/mw/Source/other/podium/.worktrees/issue-779',
     machineId: MAC,
     status: 'live',
+    resumable: true,
     createdAt: '2026-07-01T00:00:00.000Z',
     lastActiveAt: '2026-07-17T00:00:00.000Z',
     origin: { kind: 'spawn' },
@@ -170,6 +171,17 @@ describe('SessionContextMenu handoff (POD-821)', () => {
     expect(handoffSession).toHaveBeenCalledWith(asSessionId('s'), 'cloud')
   })
 
+  it('says why a repository whose origin is a folder cannot go to Cloud', () => {
+    const cwd = '/repo'
+    state.repos = [{ ...repoWire(MAC, cwd, []), originUrl: '/srv/mirrors/podium.git' }]
+    state.machines = [machine(MAC)]
+    open(meta({ cwd }), true)
+    fireEvent.click(handoffItem())
+    const cloud = screen.getByRole('menuitem', { name: /^Cloud/ }) as HTMLButtonElement
+    expect(cloud.disabled).toBe(true)
+    expect(cloud.textContent).toContain('no clone URL for repo')
+  })
+
   it('hides handoff while the feature is disabled', () => {
     featureEnabled.value = false
     open()
@@ -199,11 +211,19 @@ describe('SessionContextMenu handoff (POD-821)', () => {
     expect(item.textContent).toContain("Shell sessions can't be handed off")
   })
 
-  it("names the reason when the session's cwd is not in a worktree", () => {
-    state.repos = [repoWire(MAC, '/Users/mw/Source/other/podium', [])]
+  it('offers the move from the project folder, and names the reason outside every repository', () => {
+    state.repos = [
+      repoWire(MAC, '/Users/mw/Source/other/podium', []),
+      repoWire(LUD, '/home/mgw/podium', []),
+    ]
     state.machines = [machine(MAC), machine(LUD)]
     open(meta({ cwd: '/Users/mw/Source/other/podium' }))
-    expect(handoffItem().textContent).toContain('Only sessions in a worktree can be handed off')
+    fireEvent.click(handoffItem())
+    fireEvent.click(screen.getByRole('menuitem', { name: LUD }))
+    expect(handoffSession).toHaveBeenCalledWith(asSessionId('s'), LUD)
+    cleanup()
+    open(meta({ cwd: '/tmp/scratch' }))
+    expect(handoffItem().textContent).toContain("Its folder isn't in a repository")
   })
 
   it('lists an ineligible machine with why it cannot take the session, not as a target', () => {
