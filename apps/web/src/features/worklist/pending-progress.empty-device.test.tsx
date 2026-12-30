@@ -102,7 +102,7 @@ it('keeps a ready row visible while complete progress is pending, then draws its
   expect(mounted.pool.tables.issue.has('done')).toBe(false)
 
   mounted.online()
-  await mounted.hold({ collection: 'issueProjection.stubs' })
+  await mounted.hold({ collection: 'issueProjection.stubs', part: 'stub' })
 
   expect(value.progress).toEqual({ total: 2, done: 1, working: 0, waiting: 0, todo: 1 })
   expect(screen.getByTestId('unified-issue-row')).toBe(row)
