@@ -14,6 +14,7 @@ import {
   asIssueId,
   asMachineId,
   asSessionId,
+  firstAdminMemberId,
   type MachineId,
   type SessionId,
   type SessionMeta,
@@ -170,6 +171,7 @@ function harness(
   )
   const published: InteractionRow[] = []
   const delivered: string[] = []
+  const sentBy: string[] = []
   const typedAtMenu: Array<readonly QuestionSelection[]> = []
   const answeredThroughContract: Array<{ interactionId: string; answer: unknown }> = []
   let clock = 0
@@ -178,6 +180,7 @@ function harness(
   const delivery: InteractionDelivery = {
     deliver: async (input) => {
       delivered.push(input.answer)
+      sentBy.push(input.principal.kind)
       return options.delivery?.(input.answer) ?? { ok: true, via: 'menu', choices: [] }
     },
     ...(options.contractRouted !== undefined
@@ -222,6 +225,7 @@ function harness(
     exit: sessions.exit,
     published,
     delivered,
+    sentBy,
     typedAtMenu,
     answeredThroughContract,
   }
@@ -702,6 +706,38 @@ describe('InteractionService — needs-human failure materialization (POD-2414)'
     // review round because its one delivery route woke the session it claimed
     // to stop.
     expect(row?.kind === 'recovery' && row.payload.offered).toEqual(['full-resume'])
+  })
+
+  // A terminal agent whose turn failed takes a person's words at once and holds the server's
+  // back (POD-9036): sent as the server's, "I signed in" would never arrive.
+  it.each([
+    ['completed', 'user'],
+    ['cancelled', 'system'],
+  ] as const)('a sign-in answer (%s) goes out as the message of: %s', async (outcome, sender) => {
+    const { svc, delivered, sentBy } = harness()
+    await svc.onStateChanged({
+      sessionId: S,
+      next: state({ phase: 'errored', error: { class: 'authentication', retryable: false } }),
+    })
+    const id = (await svc.listOpen())[0]!.id
+    const person: InboxPrincipalReference = {
+      kind: 'user',
+      attribution: {
+        actor: { kind: 'user', id: firstAdminMemberId() },
+        onBehalfOf: firstAdminMemberId(),
+      },
+      principalRef: firstAdminMemberId(),
+      delegation: null,
+    }
+    await svc.answer({
+      id,
+      answer: { kind: 'login', outcome },
+      answeredBy: 'human',
+      principal: PRINCIPAL,
+      person,
+    })
+    expect(delivered).toHaveLength(1)
+    expect(sentBy).toEqual([sender])
   })
 
   it('an auth error phase still produces exactly the login row it always did', async () => {

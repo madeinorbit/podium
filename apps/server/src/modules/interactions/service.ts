@@ -334,7 +334,10 @@ export interface AnswerInput {
   /** An already-typed answer — a structured surface's path. */
   answer?: InteractionAnswer
   answeredBy: InteractionAnsweredBy
+  /** Who presses the answer: the server, on the caller's behalf. */
   principal: InboxPrincipalReference
+  /** The person who answered, when one did: an answer sent as a message is theirs. */
+  person?: InboxPrincipalReference
 }
 
 export class InteractionService {
@@ -1220,7 +1223,7 @@ export class InteractionService {
     // Lost the race with a concurrent answer — the other one is the answer.
     if (!claimed) return { ok: false, reason: 'already-answered' }
 
-    const delivered = await this.deliver(row, answer, input.principal, delivery)
+    const delivered = await this.deliver(row, answer, input, delivery)
     /**
      * A TYPED REFUSAL, AND THE REASON DECIDES (POD-2414 re-verdict, P0/1).
      *
@@ -1415,7 +1418,7 @@ export class InteractionService {
   private async deliver(
     row: InteractionRow,
     answer: InteractionAnswer,
-    principal: InboxPrincipalReference,
+    { principal, person }: Pick<AnswerInput, 'principal' | 'person'>,
     delivery: InteractionDelivery,
   ): Promise<{
     ok: boolean
@@ -1492,11 +1495,16 @@ export class InteractionService {
         refusal: 'not-yet-supported',
       }
     }
+    const isMessage = answer.kind === 'login' || answer.kind === 'recovery'
+    // These asks come from a turn that failed. A terminal agent then takes a person's words at
+    // once and holds the server's back (POD-9036), so the person's answer goes out as theirs.
+    // "Stop waiting" does not: sent at once it would only start the next failing turn.
+    const asPerson = isMessage && !(answer.kind === 'login' && answer.outcome === 'cancelled')
     try {
       const result = await delivery.deliver({
         sessionId: row.sessionId,
         answer: text,
-        principal,
+        principal: asPerson ? (person ?? principal) : principal,
         // A login report is PROSE, not menu digits: there is
         // no native menu for it, and the durable resumeAndSend path is how
         // it reaches the agent. A permission or question answer must hit the
@@ -1509,7 +1517,7 @@ export class InteractionService {
         // turn died. `resumeAndSend` is the path that wakes a parked session and
         // queues while one is still starting, which is what makes a STARTING
         // recovery answerable instead of deadlocked.
-        ...(answer.kind === 'login' || answer.kind === 'recovery' ? { textFallback: true } : {}),
+        ...(isMessage ? { textFallback: true } : {}),
       })
       // ALSO TYPED, and this is the correction that matters (POD-2414 third
       // pass). Every `ok: false` from the delivery gate is a PRE-SEND refusal —

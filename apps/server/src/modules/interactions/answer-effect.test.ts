@@ -316,6 +316,8 @@ describe('interactions.answer is a session.answer record', () => {
       id: askId,
       text: 'One',
       answeredBy: 'human',
+      principal: { kind: 'system' },
+      person: { kind: 'user' },
     })
   })
 

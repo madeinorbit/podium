@@ -392,6 +392,7 @@ export function registerSessionAnswerEffect(deps: SessionAnswerEffectDeps): void
               ...SYSTEM_INBOX_PRINCIPAL,
               ...(actor.kind === 'user' && actor.via ? { viaConnection: actor.via } : {}),
             },
+            ...(actor.kind === 'user' ? { person: inboxPrincipalFromCommand(actor) } : {}),
           },
           // Typed into the resident session where the driver does not apply it (POD-8167).
           live.answers,
