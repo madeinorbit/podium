@@ -132,7 +132,7 @@ async function seedSession(
     exitCode: null,
     durableLabel: `${id}-label`,
     createdAt: '2026-12-10T00:00:00.000Z',
-    lastActiveAt: '2026-12-10T00:00:00.000Z',
+    finalActivityAt: '2026-12-10T00:00:00.000Z',
     lastResumedAt: null,
     machineId: M,
     archived: false,

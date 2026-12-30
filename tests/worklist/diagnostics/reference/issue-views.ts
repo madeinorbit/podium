@@ -1,14 +1,14 @@
+import type { Replica } from '@podium/client-core/replica'
 import { isFinished } from '@podium/client-graph/shared/predicates'
 /** Independent, stateless fixture oracle for pool parity. */
 import {
   asIssueId,
   type IssueId,
-  type SlimIssueProjection,
   type IssueUserStateWire,
   type SessionId,
   type SessionMeta,
+  type SlimIssueProjection,
 } from '@podium/model'
-import type { Replica } from '@podium/client-core/replica'
 
 export interface IssueView {
   id: string
@@ -67,7 +67,9 @@ export function sessionRollupPhase(
   return row.agentState?.phase ?? row.agentState?.state ?? row.phase ?? null
 }
 
-function toSessionViewInput(row: SessionMeta): SessionViewInput {
+function toSessionViewInput(
+  row: SessionMeta & { agentState?: { state?: string | null } },
+): SessionViewInput {
   // Explicit object rather than a spread so the return is CHECKED against
   // `SessionViewInput` field by field — the same posture as
   // `projectionToViewInput` below. If a field the views read leaves
@@ -192,7 +194,9 @@ export function deriveIssueViews(
     const blocked = (issue.deps ?? []).some((dep) => {
       const stage = opts.dependencyStage?.(dep.id)
       const finished = opts.dependencyStage
-        ? stage === undefined ? undefined : isFinished({ stage })
+        ? stage === undefined
+          ? undefined
+          : isFinished({ stage })
         : finishedById.get(dep.id)
       return dep.type === 'blocked-by' && finished === false
     })

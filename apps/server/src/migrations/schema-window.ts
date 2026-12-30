@@ -39,7 +39,7 @@
  * something a later contract migration will remove or rewrite; that later migration raises the
  * floor to the level its own build carries (see the header).
  */
-export const SCHEMA_LEVEL = 1
+export const SCHEMA_LEVEL = 2
 
 /** The table that holds the database's floor: one row, `id` 1. */
 export const SCHEMA_FLOOR_TABLE = 'schema_floor'

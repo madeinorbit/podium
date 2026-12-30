@@ -187,7 +187,7 @@ async function serveFixture() {
         exitCode: 0,
         durableLabel: `podium-browser-acceptance-${start + offset}`,
         createdAt: old,
-        lastActiveAt: old,
+        finalActivityAt: old,
         archived: true,
         workState: null,
         machineId: machine,

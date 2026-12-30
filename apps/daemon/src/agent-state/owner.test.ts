@@ -36,7 +36,6 @@ import {
   openAgentStateStore,
   openHeldSessionStore,
   type ReportStore,
-  reportedAgentState,
   SESSION_AGENT_STATE,
 } from '../db'
 import {
@@ -66,17 +65,7 @@ function tempDir(): string {
 }
 
 /** A daemon's agent state path over the database in `dir`; a second call on `dir` is a restart. */
-type StateReport = { type: 'sessionAgentState' } & OldForm
-
-/** A report as most tests here look at it: `state` is the old form of the state it carries. */
-type OldForm = Omit<MachineReportBody<'sessionAgentState'>, 'state' | 'runtime' | 'observedAt'> & {
-  state: AgentRuntimeState
-}
-const oldForm = ({ sessionId, runtime, replayed }: AgentStateReportBody): OldForm => ({
-  sessionId,
-  state: runtime!,
-  ...(replayed ? { replayed } : {}),
-})
+type StateReport = { type: 'sessionAgentState' } & AgentStateReportBody
 
 /** The gate lets everything through unless a test asks for the real one (POD-9448, below). */
 function daemonAt(dir: string, nowSeconds = 0, gate: AgentStateOwnerDeps['gate'] = openGate) {
@@ -84,7 +73,7 @@ function daemonAt(dir: string, nowSeconds = 0, gate: AgentStateOwnerDeps['gate']
   const outbox = createRuntimeEventOutbox(reports)
   const sent: Array<DaemonMessage | StateReport> = []
   /** Every report the store set, linked or not, and how many rows it wrote (POD-8033). */
-  const set: OldForm[] = []
+  const set: AgentStateReportBody[] = []
   let rowWrites = 0
   let linked = false
   // What a linked daemon's report sender would send of each stored state (POD-7725): the
@@ -99,8 +88,8 @@ function daemonAt(dir: string, nowSeconds = 0, gate: AgentStateOwnerDeps['gate']
       },
       report: (...args) => {
         const body = store.report(...args)
-        if (body) set.push(oldForm(body))
-        if (linked && body) sent.push({ type: 'sessionAgentState', ...oldForm(body) })
+        if (body) set.push(body)
+        if (linked && body) sent.push({ type: 'sessionAgentState', ...body })
         return body
       },
     },
@@ -133,7 +122,7 @@ function daemonAt(dir: string, nowSeconds = 0, gate: AgentStateOwnerDeps['gate']
         .listOf([SESSION_AGENT_STATE])
         .map((report) => ({
           deliveryId: report.deliveryId,
-          ...oldForm(JSON.parse(report.body) as MachineReportBody<'sessionAgentState'>),
+          ...(JSON.parse(report.body) as MachineReportBody<'sessionAgentState'>),
         }))
         .filter((report) => report.sessionId === sessionId)
     },
@@ -180,8 +169,6 @@ const stateChange = (
 
 /** The JSON a stored state reads back as. */
 const stored = (state: AgentRuntimeState) => JSON.parse(JSON.stringify(state)) as AgentRuntimeState
-/** The JSON a stored state is reported as: without the observation (POD-8052). */
-const sentForm = (state: ObservedAgentState) => reportedAgentState(stored(state))
 
 /** One causal observation of Claude, as the observer hands it to the terminal driver. */
 function observation(
@@ -292,7 +279,7 @@ describe('every agent family reaches the one owner', () => {
       const reports = mine.filter((m) => m.type === 'sessionAgentState')
       expect(reports.length).toBeGreaterThan(0)
       // The last value sent is the stored state, whole.
-      expect(reports.at(-1)).toMatchObject({ state: sentForm(d.owner.current(sessionId)!) })
+      expect(reports.at(-1)).toMatchObject({ state: d.owner.readAgent(sessionId) })
       // Nothing else about the state left: no state event and no old `agentState` message.
       expect(
         mine.filter(
@@ -345,8 +332,8 @@ describe('with the link down', () => {
     expect(d.sent).toEqual([])
     const waiting = d.waiting(id)
     expect(waiting).toHaveLength(1)
-    expect(waiting[0]!.state).toEqual(sentForm(d.owner.current(id)!))
-    expect(waiting[0]!.state).toMatchObject({ phase: 'idle', idle: { kind: 'done' } })
+    expect(waiting[0]!.state).toEqual(d.owner.readAgent(id))
+    expect(waiting[0]!.state).toMatchObject({ state: 'idle', outcome: 'done' })
     expect(
       d.outbox.pending().map((m) => {
         const ev = m.event as Extract<RuntimeEvent, { t: 'turn' }>
@@ -388,7 +375,12 @@ describe('working time', () => {
       turnStartedAt: at(100),
     })
     // The value a resume stores is reported, like every change.
-    expect(second.waiting(id).at(-1)?.state).toEqual(sentForm(resumed!))
+    expect(second.waiting(id).at(-1)?.state).toEqual(second.owner.readAgent(id))
+    expect(second.owner.readAgent(id)).toMatchObject({
+      state: 'unknown',
+      workingMsTotal: 50_000,
+      turnStartedAt: at(100),
+    })
 
     // The new process goes on with the turn; the total only grows.
     second.sink(frame(id, stateChange({ kind: 'prompt_submitted' }, 0, at(200), 3)))
@@ -793,7 +785,7 @@ describe('replayed history reaches the server as replayed (POD-7682)', () => {
     d.sink(frame(sessionId, turnStarted(2, at(1))))
     d.sink(frame(sessionId, stateChange({ kind: 'prompt_submitted' }, 2, at(1))))
     const [live] = d.waiting(sessionId)
-    expect(live?.state.phase).toBe('working')
+    expect(live?.state.state).toBe('working')
     expect(live).not.toHaveProperty('replayed')
     d.close()
   })
@@ -807,7 +799,7 @@ describe('replayed history reaches the server as replayed (POD-7682)', () => {
     d.sink(frame(sessionId, snapshot('idle', at(5), 2)))
     const waiting = d.waiting(sessionId)
     expect(waiting).toHaveLength(1)
-    expect(waiting[0]?.state.phase).toBe('idle')
+    expect(waiting[0]?.state.state).toBe('idle')
     expect(waiting[0]).not.toHaveProperty('replayed')
     d.close()
   })
@@ -870,9 +862,9 @@ describe('only a real change of the state is reported (POD-8052)', () => {
     source: 'hook' | 'poll' | 'classifier',
     confidence: number,
   ) => stateChange({ ...change, source, confidence, observedAt: atMs(ms) }, 1, atMs(ms))
-  const noObservation = (body: OldForm) => {
-    expect(body.state).not.toHaveProperty('stateObservedAt')
-    expect(body.state).not.toHaveProperty('stateConfidence')
+  const noObservation = ({ state }: AgentStateReportBody) => {
+    for (const key of ['stateObservedAt', 'stateConfidence', 'stateSource'])
+      expect(state).not.toHaveProperty(key)
   }
 
   it('300 re-observations over 30 minutes, hook and poll in turn, set no report after the first (3)', () => {
@@ -892,7 +884,6 @@ describe('only a real change of the state is reported (POD-8052)', () => {
     // The row holds the newest observation; the waiting report none at all.
     expect(d.owner.current(id)?.stateObservedAt).toBe(atMs(1_800_000))
     noObservation(d.waiting(id)[0]!)
-    expect(d.waiting(id)[0]!.state.stateSource).toBe('poll')
     d.close()
   })
 
@@ -940,8 +931,8 @@ describe('only a real change of the state is reported (POD-8052)', () => {
       const waiting = d.waiting(id)
       // The row and its report, from one transaction.
       expect(waiting, what).toHaveLength(1)
-      expect(waiting[0]!.state, what).toEqual(sentForm(row))
-      expect(waiting[0]!.state.stateSource, what).toBe(source)
+      expect(waiting[0]!.state, what).toEqual(d.owner.readAgent(id))
+      expect(row.stateSource, what).toBe(source)
       noObservation(waiting[0]!)
       expect(row.stateObservedAt, what).toBe(atMs(ms + 1))
       ms += 10_000
@@ -985,10 +976,9 @@ describe('only a real change of the state is reported (POD-8052)', () => {
       stateObservedAt: atMs(10_000),
     })
     expect(d.set).toHaveLength(1)
-    expect(d.waiting(id)[0]!.state).toMatchObject({ stateSource: 'classifier' })
     // A poll two seconds after the hook says the turn ended. Lower confidence than the stored
-    // hook within STATE_CHANNEL_STALENESS_MS: dropped. Folded from the reported classifier state
-    // it would have been taken.
+    // hook within STATE_CHANNEL_STALENESS_MS: dropped. Folded from the first, less
+    // certain observation it would have been taken.
     d.sink(frame(id, channel({ kind: 'turn_completed' }, 12_000, 'poll', 0.7)))
     expect(d.owner.current(id)?.phase).toBe('working')
     expect(d.set).toHaveLength(1)
@@ -1077,7 +1067,7 @@ describe('only a real change of the state is reported (POD-8052)', () => {
     expect(d.rowWrites()).toBe(93)
     // Before POD-8052 a refresh 300 s after the last change (395.3 s) was reported too.
     // Since POD-9448 the subagents during a turn are not reported either.
-    expect(d.set.map((body) => body.state.phase)).toEqual(['working', 'idle'])
+    expect(d.set.map((body) => body.state.state)).toEqual(['working', 'idle'])
     for (const body of d.set) noObservation(body)
     d.close()
   })
@@ -1184,47 +1174,23 @@ describe('an agent that reports its own state (POD-9458)', () => {
     d.close()
   })
 
-  it('reports each state in its old form, too, whatever the old detection saw', () => {
+  it('reports what the agent said, whatever the old detection saw, and again when asked to', () => {
     const d = daemonAt(tempDir())
     const id = asSessionId(randomUUID())
-    const since = at(10)
-    const interview = { questions: [{ question: 'Red?', options: [{ label: 'Red' }] }] }
-    const cases: [Omit<AgentState, 'since'>, object][] = [
-      [{ state: 'working' }, { phase: 'working' }],
-      [
-        { state: 'blocked', need: { kind: 'question', summary: 'Red?', interview } },
-        { phase: 'needs_user', need: { kind: 'question', summary: 'Red?', interview } },
-      ],
-      [
-        { state: 'blocked', need: { kind: 'plan', summary: 'approve plan' } },
-        { phase: 'needs_user', need: { kind: 'permission', ask: { toolName: 'ExitPlanMode' } } },
-      ],
-      [
-        { state: 'blocked', need: { kind: 'auth', summary: 'sign in' } },
-        { phase: 'needs_user', need: { kind: 'question', summary: 'sign in' } },
-      ],
-      [
-        { state: 'idle', outcome: 'done', waitingOn: { agents: 2, commands: 0, timers: 0 } },
-        { phase: 'working', awaitingSubagents: true, nativeSubagentCount: 2 },
-      ],
-      [
-        { state: 'idle', outcome: 'interrupted' },
-        { phase: 'idle', idle: { kind: 'interrupted' } },
-      ],
-      [{ state: 'idle' }, { phase: 'idle' }],
-      [
-        { state: 'error', error: { class: 'rate_limit', retryable: true } },
-        { phase: 'errored', error: { class: 'rate_limit', retryable: true } },
-      ],
-    ]
-    for (const [state, runtime] of cases) {
-      d.owner.report(id, { ...state, since, workingMsTotal: 5 })
-      expect(d.set.at(-1)?.state).toMatchObject({ ...runtime, since, workingMsTotal: 5 })
+    d.sink(frame(id, turnStarted(1, at(0))))
+    d.sink(seen(id, { kind: 'prompt_submitted' }))
+    const state: AgentState = {
+      state: 'blocked',
+      since: at(10),
+      need: { kind: 'plan', summary: 'approve plan' },
     }
-    expect(d.set).toHaveLength(cases.length)
+    d.owner.report(id, state)
+    const known = d.set.length
+    expect(d.set.at(-1)).toEqual({ sessionId: id, state })
     d.owner.restate(id)
-    expect(d.set).toHaveLength(cases.length + 1)
-    expect(d.set.at(-1)?.state.phase).toBe('errored')
+    expect(d.set).toHaveLength(known + 1)
+    // The live report still waits to be sent: what replaces it is news, too.
+    expect(d.set.at(-1)).toEqual({ sessionId: id, state })
     d.close()
   })
 })

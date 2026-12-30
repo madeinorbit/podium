@@ -3,6 +3,9 @@ export type ActivitySampleKind = 'working' | 'attention' | 'idle' | 'off'
 
 const KIND: Readonly<Record<string, ActivitySampleKind>> = {
   working: 'working',
+  blocked: 'attention',
+  error: 'attention',
+  // The old detection's phases, on rows from before POD-9453.
   compacting: 'working',
   needs_user: 'attention',
   errored: 'attention',
@@ -10,8 +13,8 @@ const KIND: Readonly<Record<string, ActivitySampleKind>> = {
 }
 
 /**
- * One sample of `sessions.activityHistory`. The recorded history still names the old detection's
- * phases, and its rows stay as they were written, so a timeline reads them through here.
+ * One sample of `sessions.activityHistory`: what the agent did from then on, in the words of
+ * `AgentState`, or of the old detection on an older row. A timeline reads them through here.
  */
 export function activitySample(sample: { readonly at: string; readonly phase: string }): {
   at: number

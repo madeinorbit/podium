@@ -157,14 +157,10 @@ describe('MissionDeck', () => {
       replica.applyChanges(
         'sessions',
         [
-          {
-            ...storedSession(session),
-            agentState: {
-              phase: 'idle',
-              since: '2026-08-04T20:16:04.230Z',
-              nativeSubagentCount: 0,
-            },
-          },
+          storedSession({
+            ...session,
+            agentState: { state: 'idle', since: '2026-08-04T20:16:04.230Z' },
+          }),
         ],
         [],
       )

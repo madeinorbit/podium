@@ -8,7 +8,8 @@
  * activity, whichever of the stop and the final value comes first. Numbers in parentheses in the
  * POD-8055 block are the points of its acceptance list.
  */
-import type { SessionId } from '@podium/model'
+import { subtreeUnread } from '@podium/client-core/values'
+import { agentStateAtStop, type SessionId } from '@podium/model'
 import type { ControlMessage, MachineReportBody } from '@podium/protocol/daemon'
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -23,6 +24,7 @@ import { openTestStore } from '../../test-support/open-test-store'
 import { sessionColumns } from '../../test-support/session-columns'
 import { runEnded } from '../../test-support/session-run'
 import { storeSql } from '../../test-support/store-sql'
+import { withPresent } from '../live-readings/session-now'
 import { shellActivityInputs } from './session-activity'
 
 const at = (second: number) => `2999-01-01T00:00:${String(second).padStart(2, '0')}.000Z`
@@ -183,16 +185,22 @@ describe('the sessionActivity report on the server', () => {
     expect(await s.store.sync.changesSince(from, 10_000)).toEqual([])
   })
 
-  it('moves the last-active time forward when busy changes, never back, and not on active alone', async () => {
+  it('writes nothing to the record when busy changes: who asks reads the saved time', async () => {
     const s = await shell()
-    await s.report({ ...quiet, active: true, lastOutputAt: at(5) })
-    const before = s.session().lastActiveAt
-    expect(before < at(5)).toBe(true)
-    await s.report({ ...quiet, active: true, busy: true, lastOutputAt: at(10) })
-    expect(s.session().lastActiveAt).toBe(at(10))
-    expect((await s.row()).lastActiveAt).toBe(at(10))
-    await s.report({ ...quiet, active: true, busy: false, lastOutputAt: at(3) })
-    expect(s.session().lastActiveAt).toBe(at(10))
+    const head = (await s.store.sync.changesSince(0, 10_000)).at(-1)?.seq ?? 0
+    await s.report({ ...quiet, active: true, busy: true, lastOutputAt: at(5), activityAt: at(5) })
+    await s.report({
+      ...quiet,
+      active: true,
+      busy: false,
+      lastOutputAt: at(10),
+      activityAt: at(10),
+    })
+    expect(await s.store.sync.changesSince(head, 10_000)).toEqual([])
+    const [present] = await withPresent(s.reg.live.savedReadings!, [
+      { ...(await s.row()), sessionId: s.sessionId as SessionId },
+    ])
+    expect(present?.activityAt).toBe(at(10))
   })
 
   it('keeps a time the daemon no longer names: a woken session reports none from before', async () => {
@@ -253,8 +261,8 @@ describe('the sessionActivity report on the server', () => {
     const now = Date.parse(at(3)) + 600_000
     const live = await s.reading()
     expect(live?.state).toBe('live')
-    // The quiet time runs from the latest of the input, the output, the last-active time and the
-    // last start, as before this task (`shellQuietMs`).
+    // The quiet time runs from the latest of the input, the output, the last stop's activity and
+    // the last start, as before this task (`shellQuietMs`).
     expect(shellActivityInputs(now, s.session(), live?.value)).toEqual({
       hasInput: true,
       quietMs: 600_000,
@@ -401,7 +409,7 @@ describe('submitted input in the sessionActivity report (POD-8054)', () => {
   const head = async (s: Awaited<ReturnType<typeof shell>>) =>
     (await s.store.sync.changesSince(0, 10_000)).at(-1)?.seq ?? 0
 
-  it('(6) a person submit and a delivered message each move lastActiveAt once; keystrokes and a repeat move nothing', async () => {
+  it('(6) a person submit, keystrokes and a delivered message write nothing to the record (POD-9453)', async () => {
     const s = await shell(undefined, 'claude-code')
     // Working already: active, its times moving.
     await s.report({ ...quiet, active: true, lastOutputAt: at(1), activityAt: at(1) }, at(1))
@@ -418,47 +426,20 @@ describe('submitted input in the sessionActivity report (POD-8054)', () => {
       activityAt: at(9),
     }
     await s.report(typed, at(10))
-    expect(s.session().lastActiveAt).toBe(at(10))
-    expect(await sessionChanges(s, from)).toHaveLength(1)
-    // Ten keystrokes without CR or LF: the input time moves, no submit, no record change.
+    expect(await sessionChanges(s, from)).toEqual([])
+    // Ten keystrokes without CR or LF: the input time moves, no submit.
     for (let i = 11; i <= 20; i++) {
       await s.report({ ...typed, lastInputAt: at(i), lastHumanInputAt: at(i) }, at(i))
     }
-    expect(s.session().lastActiveAt).toBe(at(10))
-    expect(await sessionChanges(s, from)).toHaveLength(1)
     // A delivered message starts a turn: a submit of no person.
     const delivered = { ...typed, lastInputAt: at(30), submittedAt: at(30) }
     await s.report(delivered, at(30))
-    expect(s.session().lastActiveAt).toBe(at(30))
-    expect((await s.row()).lastActiveAt).toBe(at(30))
-    expect(await sessionChanges(s, from)).toHaveLength(2)
     // The same report again (a batch resent): nothing.
     await s.report(delivered, at(30))
-    expect(await sessionChanges(s, from)).toHaveLength(2)
+    expect(await sessionChanges(s, from)).toEqual([])
     expect(await s.reading()).toMatchObject({
       value: { submittedAt: at(30), personSubmittedAt: at(10), activityAt: at(9) },
     })
-  })
-
-  it("a shell's command line is its busy edge and its submit in one write", async () => {
-    const s = await shell()
-    await s.report({ ...quiet, active: true, lastOutputAt: at(1) }, at(1))
-    const from = await head(s)
-    await s.report(
-      {
-        ...quiet,
-        active: true,
-        busy: true,
-        lastInputAt: at(5),
-        lastHumanInputAt: at(5),
-        submittedAt: at(5),
-        personSubmittedAt: at(5),
-        lastOutputAt: at(1),
-      },
-      at(5),
-    )
-    expect(s.session().lastActiveAt).toBe(at(5))
-    expect(await sessionChanges(s, from)).toHaveLength(1)
   })
 
   it('(5, 11) a person submits into an active session: the next report hides the offer, the working turn keeps it hidden', async () => {
@@ -524,7 +505,7 @@ describe('submitted input in the sessionActivity report (POD-8054)', () => {
   })
 })
 
-describe('the record is written on events that matter (POD-8055)', () => {
+describe('the record is written when the session stops (POD-8055, POD-9453)', () => {
   const T0 = Date.parse('2999-01-01T00:00:00.000Z')
   const MIN = 60_000
   const t = (ms: number) => new Date(T0 + ms).toISOString()
@@ -590,7 +571,12 @@ describe('the record is written on events that matter (POD-8055)', () => {
       state: (sessionId: SessionId, phase: 'working' | 'idle', since: string) =>
         reportToServer(reg, machineId, 'sessionAgentState', {
           sessionId,
-          state: { phase, since, nativeSubagentCount: 0 },
+          state: {
+            phase,
+            since,
+            nativeSubagentCount: 0,
+            ...(phase === 'idle' && { idle: { kind: 'done' } }),
+          },
         }),
       /** The three stops: the process exit (W4), the machine's park (W1), a person's stop. */
       stop: async (sessionId: SessionId, how: 'exit' | 'park' | 'person') => {
@@ -616,8 +602,28 @@ describe('the record is written on events that matter (POD-8055)', () => {
       read: async (at?: string) => {
         await reg.services.issues.crud.markIssueRead(writer, issue.id, at)
       },
-      // POD-9453 restores the client comparison when both sides follow finished turns.
-      unread: () => reg.services.issues.reports.unreadFor(issue.id),
+      /** Unread by the server's `computeUnread` and by the client app's rule over what a client
+       *  has, the feed of a running session and the record of a stopped one: they agree. */
+      unread: async () => {
+        const server = await reg.services.issues.reports.unreadFor(issue.id)
+        const row = (await store.issues.getIssue(issue.id))!
+        const readAt = (await reg.services.issues.reports.store.issueOverlay(issue.id)).readAt
+        const feed = new Map(
+          (await reg.live.savedReadings!.readRunningActivity(ids)).map((each) => [
+            each.sessionId,
+            each.agent,
+          ]),
+        )
+        const sessions = await Promise.all(
+          ids.map(async (id) => ({
+            turnFinishedAt: feed.has(id)
+              ? feed.get(id)?.turnFinishedAt
+              : agentStateAtStop((await reg.live.sessions.sessionById(id))!)?.turnFinishedAt,
+          })),
+        )
+        expect(subtreeUnread({ readAt, updatedAt: row.updatedAt, sessions })).toBe(server)
+        return server
+      },
       sessionChanges: async (from: number, sessionId: SessionId) =>
         (await store.sync.changesSince(from, 10_000)).filter(
           (change) => change.entity === 'session' && change.entityId === sessionId,
@@ -626,16 +632,15 @@ describe('the record is written on events that matter (POD-8055)', () => {
     }
   }
 
-  it('(2) thirty minutes of activity in a turn append no session change after its start (before: six)', async () => {
+  it('(2) a turn with thirty minutes of activity, its start and its end append no session change', async () => {
     const w = await issueAgents()
     const [id] = w.ids as [SessionId]
-    await w.state(id, 'working', t(0))
-    const start = (await w.record(id)).lastActiveAt
     const from = await w.lastSeq()
+    await w.state(id, 'working', t(0))
     // The daemon sets the activity value once a minute while runtime events come every 5 s.
     for (let minute = 1; minute <= 30; minute++) await w.activity(id, t(minute * MIN))
+    await w.state(id, 'idle', t(30 * MIN))
     expect(await w.sessionChanges(from, id)).toEqual([])
-    expect((await w.record(id)).lastActiveAt).toBe(start)
   })
 
   it('(3) read at minute 1 of a 20 minute turn: unread only when the turn ends', async () => {
@@ -653,7 +658,7 @@ describe('the record is written on events that matter (POD-8055)', () => {
   })
 
   for (const how of ['exit', 'park', 'person'] as const) {
-    it(`(4a, 7) killed at minute 20 by ${how}, the final value first: unread at the stop`, async () => {
+    it(`(4a, 7) killed at minute 20 by ${how}, the final value first: in the record at the stop, and no result to read (design section 11, point 9)`, async () => {
       const w = await issueAgents()
       const [id] = w.ids as [SessionId]
       await w.state(id, 'working', t(0))
@@ -663,25 +668,26 @@ describe('the record is written on events that matter (POD-8055)', () => {
       await w.stop(id, how)
       const row = await w.record(id)
       expect(row.status === 'hibernated' || row.status === 'exited').toBe(true)
-      expect(row.lastActiveAt).toBe(t(20 * MIN))
-      expect(await w.unread()).toBe(true)
+      expect(row.finalActivityAt).toBe(t(20 * MIN))
+      // The turn was cut and did not end: activity alone is nothing to read.
+      expect(await w.unread()).toBe(false)
     })
 
-    it(`(4b) killed at minute 20 by ${how}, the final value after the stop: unread when it arrives`, async () => {
+    it(`(4b) killed at minute 20 by ${how}, the final value after the stop: the record follows, still no result (design section 11, point 9)`, async () => {
       const w = await issueAgents()
       const [id] = w.ids as [SessionId]
       await w.state(id, 'working', t(0))
-      const start = (await w.record(id)).lastActiveAt
+      const start = (await w.record(id)).finalActivityAt
       await w.read(t(MIN))
       await w.stop(id, how)
-      expect((await w.record(id)).lastActiveAt).toBe(start)
+      expect((await w.record(id)).finalActivityAt).toBe(start)
       expect(await w.unread()).toBe(false)
       w.reg.live.sessions.residency.sweep()
       await w.activity(id, t(20 * MIN))
       const row = await w.record(id)
       expect(row.status === 'hibernated' || row.status === 'exited').toBe(true)
-      expect(row.lastActiveAt).toBe(t(20 * MIN))
-      expect(await w.unread()).toBe(true)
+      expect(row.finalActivityAt).toBe(t(20 * MIN))
+      expect(await w.unread()).toBe(false)
       // Saved at rest: a session that does not run is neither busy nor active.
       expect((await w.store.savedReadings.sessionActivities([id])).get(id)?.value).toMatchObject({
         busy: false,
@@ -691,7 +697,7 @@ describe('the record is written on events that matter (POD-8055)', () => {
     })
   }
 
-  it('(5) an idle session parked two hours after its turn writes no last-active time and stays read', async () => {
+  it('(5) an idle session parked two hours after its turn keeps the time of the turn and stays read', async () => {
     const w = await issueAgents()
     const [id] = w.ids as [SessionId]
     await w.state(id, 'working', t(0))
@@ -699,11 +705,11 @@ describe('the record is written on events that matter (POD-8055)', () => {
     await w.state(id, 'idle', t(20 * MIN))
     await w.read(t(21 * MIN))
     await w.stop(id, 'park')
-    expect(await w.record(id)).toMatchObject({ status: 'hibernated', lastActiveAt: t(20 * MIN) })
+    expect(await w.record(id)).toMatchObject({ status: 'hibernated', finalActivityAt: t(20 * MIN) })
     expect(await w.unread()).toBe(false)
   })
 
-  it('(5) two hundred idle sessions parked in one sweep change no last-active time', async () => {
+  it('(5) two hundred idle sessions parked in one sweep each keep their last activity', async () => {
     const w = await issueAgents(200)
     await reportBatchToServer(
       w.reg,
@@ -731,7 +737,7 @@ describe('the record is written on events that matter (POD-8055)', () => {
     )
     const rows = await Promise.all(w.ids.map(w.record))
     expect(rows.filter((row) => row.status === 'hibernated')).toHaveLength(200)
-    expect(rows.filter((row) => row.lastActiveAt !== t(20 * MIN))).toEqual([])
+    expect(rows.filter((row) => row.finalActivityAt !== t(20 * MIN))).toEqual([])
   })
 
   it('(6) a runtime event of an idle session reaches the record at the park, not before', async () => {
@@ -741,11 +747,12 @@ describe('the record is written on events that matter (POD-8055)', () => {
     await w.state(id, 'idle', t(20 * MIN))
     await w.read(t(21 * MIN))
     await w.activity(id, t(60 * MIN))
-    expect((await w.record(id)).lastActiveAt).toBe(t(20 * MIN))
+    expect((await w.record(id)).finalActivityAt).not.toBe(t(60 * MIN))
     expect(await w.unread()).toBe(false)
     await w.stop(id, 'park')
-    expect((await w.record(id)).lastActiveAt).toBe(t(60 * MIN))
-    expect(await w.unread()).toBe(true)
+    expect((await w.record(id)).finalActivityAt).toBe(t(60 * MIN))
+    // Nothing finished since the read (design section 11, point 9).
+    expect(await w.unread()).toBe(false)
   })
 
   it('(8) of two parked sessions the later worker is the most recent; a read covers its final time', async () => {
@@ -754,10 +761,11 @@ describe('the record is written on events that matter (POD-8055)', () => {
     for (const id of w.ids) await w.state(id, 'working', t(0))
     await w.activity(early, t(5 * MIN))
     await w.activity(late, t(10 * MIN))
+    await w.state(late, 'idle', t(10 * MIN))
     for (const id of w.ids) await w.stop(id, 'park')
     // The mail wake and the resume picks sort by the record's time.
-    expect((await w.record(early)).lastActiveAt).toBe(t(5 * MIN))
-    expect((await w.record(late)).lastActiveAt).toBe(t(10 * MIN))
+    expect((await w.record(early)).finalActivityAt).toBe(t(5 * MIN))
+    expect((await w.record(late)).finalActivityAt).toBe(t(10 * MIN))
     expect(await w.unread()).toBe(true)
     // markRead without a time takes the covering time: the records' final times.
     await w.read()
@@ -776,7 +784,7 @@ describe('the record is written on events that matter (POD-8055)', () => {
     expect(await w.sessionChanges(from, id)).toHaveLength(1)
     // Same machine, older observation: the saved value is newer, nothing moves.
     await w.activity(id, t(30 * MIN), t(10 * MIN))
-    expect((await w.record(id)).lastActiveAt).toBe(t(20 * MIN))
+    expect((await w.record(id)).finalActivityAt).toBe(t(20 * MIN))
     await w.reg.live.sessions.killSession(w.reg.live.sessions.serverWriter, {
       sessionId: id,
     })

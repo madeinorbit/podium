@@ -35,6 +35,7 @@ import type { AutoContinueController } from '../../auto-continue'
 import { type ResolvedLaunchSelection, resolveLaunchSelection } from '../../model-validation'
 import { soleMemberFor } from '../../sole-member'
 import type { SessionStore } from '../../store'
+import { presentOfAll, readingsOf } from '../live-readings/session-now'
 import type { MachinesService, MachineUseResolver } from '../machines/service'
 import type { PreparedSessionInstructions } from './instructions'
 import type { SessionIssueWorkflowPort } from './issue-workflow-port'
@@ -318,10 +319,14 @@ export class SessionRevival {
    */
   async findLiveByResume(resume: ResumeRef): Promise<SessionSubject | undefined> {
     const running = (s: SessionSubject) => s.status === 'live' || s.status === 'starting'
-    return (await this.ports.records.withResume(resume, 'findLiveByResume'))
+    const twins = await this.ports.records.withResume(resume, 'findLiveByResume')
+    if (twins.length < 2) return twins[0]
+    const present = await presentOfAll(readingsOf(this.ports.store), twins)
+    const activityOf = (s: SessionSubject) => present.get(s.sessionId)?.activityAt ?? s.createdAt
+    return twins
       .sort((a, b) => {
         if (running(a) !== running(b)) return running(a) ? -1 : 1
-        return (b.lastActiveAt ?? '').localeCompare(a.lastActiveAt ?? '')
+        return activityOf(b).localeCompare(activityOf(a))
       })
       .at(0)
   }

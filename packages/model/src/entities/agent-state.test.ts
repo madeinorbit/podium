@@ -1,12 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import {
-  AgentState,
-  agentStateAtStop,
-  agentStateFromRuntime,
-  stillAtWork,
-  turnOpen,
-  withTurnTimes,
-} from './agent-state'
+import { agentStateFromRuntime } from '../predicates/agent-state-from-runtime'
+import { AgentState, agentStateAtStop, stillAtWork, turnOpen, withTurnTimes } from './agent-state'
 import { AgentPhase, type AgentRuntimeState, IdleVerdict } from './session'
 
 const start = '2026-12-01T10:00:00.000Z'

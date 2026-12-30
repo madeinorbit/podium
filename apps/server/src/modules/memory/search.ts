@@ -4,6 +4,7 @@ import type { SessionStore } from '../../store'
 import type { ConversationPageCursor } from '../../store/conversations/index'
 import { withReadScope } from '../../store/executor/read-scope'
 import type { ConversationIndexRow } from '../../store/types'
+import { presentOfAll, readingsOf } from '../live-readings/session-now'
 import type { MemoryReader } from './types'
 import type { MemoryVisibilityPolicy } from './visibility'
 
@@ -148,19 +149,25 @@ export class MemorySearchService {
     )
     const visibleSessions = sessions.filter((_, index) => sessionReadable[index] === true)
 
-    for (const row of visibleSessions) {
+    const hits = visibleSessions.flatMap((row) => {
       const nameHit = (row.name ?? '').toLowerCase().includes(lower)
       const titleHit = row.title.toLowerCase().includes(lower)
       const cwdHit = row.cwd.toLowerCase().includes(lower)
-      if (!nameHit && !titleHit && !cwdHit) continue
+      return nameHit || titleHit || cwdHit ? [{ row, nameHit, titleHit, cwdHit }] : []
+    })
+    const present = await presentOfAll(
+      readingsOf(this.store),
+      hits.map(({ row }) => ({ ...row, sessionId: row.id })),
+    )
+    for (const { row, nameHit, titleHit, cwdHit } of hits) {
+      const ts = present.get(row.id)?.activityAt ?? row.createdAt
       out.push({
         kind: 'session',
         id: row.id,
         title: row.name ?? row.title,
         snippet: cwdHit && !nameHit && !titleHit ? row.cwd : undefined,
-        // The record's time (POD-8055): in a long turn, the turn's start or the last submit.
-        score: score('session', nameHit || titleHit ? 1 : 0.7, row.lastActiveAt, now),
-        ts: row.lastActiveAt,
+        score: score('session', nameHit || titleHit ? 1 : 0.7, ts, now),
+        ts,
         sessionId: row.id,
         ...(row.machineId ? { machineId: row.machineId } : {}),
       })

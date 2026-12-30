@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { agentStateProviderFor } from '@podium/harness'
 import { stateEventForObservation, turnEventForObservation } from '@podium/harness/driver/host'
-import { type AgentState, agentStateFromRuntime, asSessionId } from '@podium/model'
+import { type AgentState, asSessionId } from '@podium/model'
 import {
   createStatusScanner,
   type DurableAttachment,
@@ -260,14 +260,6 @@ describe('a Claude terminal that reports itself', () => {
       const { daemon, host } = await started()
       await play(daemon, host, recording(name))
       expect(daemon.reports.map((report) => word(report.state))).toEqual(words)
-      // The old form in each report says the same.
-      for (const { state, runtime } of daemon.reports) {
-        const back = agentStateFromRuntime(runtime!)
-        const plan = state.need?.kind === 'plan'
-        expect(back.state).toBe(state.state)
-        expect(back.need?.kind).toBe(plan ? 'permission' : state.need?.kind)
-        expect(back.waitingOn?.agents).toBe(state.waitingOn?.agents || undefined)
-      }
       await daemon.stop()
     })
   }
@@ -324,9 +316,6 @@ it('a session that never reports keeps the old detection', async () => {
   const words = daemon.reports.map((report) => word(report.state))
   expect(words).toContain('blocked permission')
   expect(words.at(-1)).toBe('idle done')
-  const { runtime, state } = daemon.reports.at(-1)!
-  expect(runtime?.phase).toBe('idle')
-  expect(state.since).toBe(runtime?.since)
   await daemon.stop()
 })
 

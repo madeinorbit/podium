@@ -162,7 +162,7 @@ async function run(ctx: JobRunContext<LedgerJobPayload>, checkpoint: boolean) {
         exitCode: null,
         durableLabel: `podium-${session.sessionId}`,
         createdAt: new Date().toISOString(),
-        lastActiveAt: new Date().toISOString(),
+        finalActivityAt: new Date().toISOString(),
         lastResumedAt: null,
         archived: false,
         workState: null,

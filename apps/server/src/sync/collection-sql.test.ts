@@ -81,7 +81,7 @@ const PLANTED: readonly Planted[] = [
       { suffix: 'coarse', lag: 5 * 60_000 },
     ].map(({ suffix, lag }) => ({
       id: `s-recency-${name}-${suffix}`,
-      row: { status: 'exited' as const, lastActiveAt: new Date(eventAt - lag).toISOString() },
+      row: { status: 'exited' as const, finalActivityAt: new Date(eventAt - lag).toISOString() },
     })),
   ),
   { id: 's-row-asks', row: { ...stopped('blocked'), issueId: 'iss_a' as IssueId } },
@@ -89,8 +89,6 @@ const PLANTED: readonly Planted[] = [
   // A checkpoint's turn state says nothing (POD-7682).
   { id: 's-checkpoint-asks', checkpoint: state('needs_user') },
   { id: 's-checkpoint-done', row: stopped('blocked'), checkpoint: state('idle', 'done') },
-  // Nor does the agent state the row held while it ran (POD-9451).
-  { id: 's-ran-asking', row: { agentState: state('needs_user') } },
   { id: 's-offer', row: { issueId: 'iss_a' as IssueId }, offerAt: ago(2), inputAt: ago(3) },
   // A later input makes the offer stale: the record carries none.
   { id: 's-stale-offer', offerAt: ago(2), inputAt: ago(1) },
@@ -190,7 +188,7 @@ function sessionRow(
     spawnFailure: null,
     durableLabel: `podium-${planted.id}`,
     createdAt: ago(50),
-    lastActiveAt: ago(1),
+    finalActivityAt: ago(1),
     geometry: { cols: 120, rows: 40 },
     archived: false,
     workState: null,

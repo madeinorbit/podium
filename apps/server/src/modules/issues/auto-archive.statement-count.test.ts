@@ -30,8 +30,8 @@ afterEach(async () => {
   for (const r of registries.splice(0)) await r.dispose()
 })
 
-/** `n` issues, half closed and read; every issue has a parked session that was
- *  active after the read, so the sweep looks at each and archives none. */
+/** `n` issues, half closed and read; every issue has a parked session whose
+ *  turn ended after the read, so the sweep looks at each and archives none. */
 async function world(n: number, now?: () => number) {
   const store = await openTestStore(':memory:', TEST_MACHINE_ID)
   await store.repos.addRepo('/r', TEST_MACHINE_ID)
@@ -65,6 +65,12 @@ async function world(n: number, now?: () => number) {
       sessionId,
       code: 0,
     })
+    const ended = new Date((now ?? Date.now)() + 1_000).toISOString()
+    await reportToServer(reg, TEST_MACHINE_ID, 'sessionAgentState', {
+      sessionId,
+      state: { state: 'idle', since: ended, outcome: 'done', turnFinishedAt: ended },
+      observedAt: ended,
+    })
   }
   reg.live.sessions.residency.sweep()
   return { reg, store, members, writer: w }
@@ -74,7 +80,7 @@ describe('auto-archive sweep statement count (POD-7036)', () => {
   // The activity reading's smallest gap: the longest a final value can trail its last change.
   const TIMES_GAP_MS = recordOf('session').liveReadings['session.activity'].source.minGapMs ?? 0
   for (const delay of [0, TIMES_GAP_MS]) {
-    it(`post-read activity arriving ${delay} ms after the stop keeps a done issue unread and out of the sweep (POD-8051, POD-8055)`, async () => {
+    it(`a turn that ended after the read, reported ${delay} ms after the stop, keeps a done issue unread and out of the sweep (POD-8051, POD-8055)`, async () => {
       let now = Date.now()
       const { reg, members, writer } = await world(1, () => now)
       const { issueId, sessionId } = members[0]!
@@ -84,23 +90,22 @@ describe('auto-archive sweep statement count (POD-7036)', () => {
       const readAt = now
       const eventAt = readAt + 1_000
       now = eventAt + delay
-      // The stopped session's final activity value (POD-8055): it moves the record's time.
-      await reportToServer(reg, TEST_MACHINE_ID, 'sessionActivity', {
+      // The stopped session's last value: its turn ended after the read. What it only did is
+      // nothing to read (design section 11, point 9).
+      await reportToServer(reg, TEST_MACHINE_ID, 'sessionAgentState', {
         sessionId,
-        active: false,
-        busy: false,
-        lastInputAt: null,
-        lastHumanInputAt: null,
-        lastOutputAt: null,
-        activityAt: new Date(eventAt).toISOString(),
-        submittedAt: null,
-        personSubmittedAt: null,
+        state: {
+          state: 'idle',
+          since: new Date(eventAt).toISOString(),
+          outcome: 'done',
+          turnFinishedAt: new Date(eventAt).toISOString(),
+        },
         observedAt: new Date(now).toISOString(),
       })
       expect(await reg.services.issues.reports.unreadFor(issueId)).toBe(true)
       const sweepAt = now + 9 * 24 * 3600_000
       expect(await reg.services.issues.attention.sweepAutoArchive(sweepAt)).toEqual([])
-      // Arm the assertion: once that activity is read, the same sweep archives the issue.
+      // Arm the assertion: once that result is read, the same sweep archives the issue.
       await reg.services.issues.crud.markIssueRead(writer, issueId)
       expect(await reg.services.issues.reports.unreadFor(issueId)).toBe(false)
       expect(

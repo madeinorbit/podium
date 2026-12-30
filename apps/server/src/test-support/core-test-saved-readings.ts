@@ -216,7 +216,7 @@ export function coreTestSavedReadings(
           exitCode: null,
           durableLabel: `podium-${op.sessionId}`,
           createdAt: new Date().toISOString(),
-          lastActiveAt: new Date().toISOString(),
+          finalActivityAt: new Date().toISOString(),
           lastResumedAt: null,
           archived: false,
           workState: null,

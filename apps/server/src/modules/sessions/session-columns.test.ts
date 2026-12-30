@@ -70,17 +70,17 @@ describe('a request statement never names a machine column', () => {
     }
   })
 
-  it('fails on a planted request statement that names agent_state_json', () => {
+  it('fails on a planted request statement that names final_state_json', () => {
     const planted = `${STORE_SOURCE}
 const renameWithState = prepared((db, t) =>
   db
     .update(t.sessions)
-    .set({ name: sql.placeholder('name'), agentStateJson: sql.placeholder('state') })
+    .set({ name: sql.placeholder('name'), finalStateJson: sql.placeholder('state') })
     .where(eq(t.sessions.id, sql.placeholder('id')))
     .prepare(),
 )
 `
-    expect(requestStatementViolations(planted)).toEqual(['renameWithState: agentStateJson'])
+    expect(requestStatementViolations(planted)).toEqual(['renameWithState: finalStateJson'])
   })
 
   it('fails on an exception statement that names a machine column outside its list', () => {

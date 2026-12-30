@@ -83,7 +83,6 @@ export {
   type DaemonReportKinds,
   type DaemonReports,
   machineReportsOf,
-  reportedAgentState,
 } from './report-kinds'
 export {
   type DeliveryRecordRow,

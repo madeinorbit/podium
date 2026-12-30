@@ -215,7 +215,8 @@ const { TipContext } = await import('@/features/tips/tip-context')
 const { TipEngine } = await import('@/features/tips/tip-engine')
 const { publishScreenPoolFixture } = await import('@/test-support/mock-screen-pool')
 
-function meta(over: Partial<SessionMetaInput>): SessionMeta {
+/** `agentState`: what the fixture's feed or record says of the agent. */
+function meta(over: Partial<SessionMetaInput> & { agentState?: unknown }): SessionMeta {
   return {
     sessionId: asSessionId('s1'),
     agentKind: 'claude-code',
@@ -1649,7 +1650,7 @@ describe('ChatView sending into a hibernated session', () => {
 })
 
 describe('ChatView ask-anything tip (POD-2222)', () => {
-  async function mountWithTips(over: Partial<SessionMetaInput> = {}) {
+  async function mountWithTips(over: Parameters<typeof meta>[0] = {}) {
     storeSessions = [meta(over)]
     const engine = new TipEngine(new MemoryTipLog(), () => true)
     const disconnect = engine.connect()

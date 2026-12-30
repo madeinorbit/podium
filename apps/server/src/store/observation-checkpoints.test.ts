@@ -128,7 +128,7 @@ it('reads which sessions are bound from the lease, tombstones excluded (POD-7757
         spawnFailure: null,
         durableLabel: `label-${id}`,
         createdAt: at,
-        lastActiveAt: at,
+        finalActivityAt: at,
         geometry: { cols: 80, rows: 24 },
         archived: false,
         workState: null,

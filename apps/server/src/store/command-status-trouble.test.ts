@@ -64,7 +64,7 @@ beforeEach(async () => {
     exitCode: null,
     durableLabel: BODY.durableLabel,
     createdAt: new Date(T0).toISOString(),
-    lastActiveAt: new Date(T0).toISOString(),
+    finalActivityAt: new Date(T0).toISOString(),
     lastResumedAt: null,
     archived: false,
     workState: null,

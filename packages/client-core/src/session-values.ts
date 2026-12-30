@@ -60,15 +60,10 @@ export interface SessionLiveFields {
 export interface SessionAgentField {
   readonly agentState?: AgentState | undefined
 }
-// LEGACY(remove-after: 2027-02): the record still requires a timestamp until POD-9453.
-// Only raw fixture and launch records need it. Joined views drop every key it supplies.
-export const rawSessionActivity = (createdAt: string) => ({ lastActiveAt: createdAt })
-type SessionFields<T> = Omit<T, 'agentState' | keyof ReturnType<typeof rawSessionActivity>>
+/** A row's own fields: how its agent stands comes from the join. */
+type SessionFields<T> = Omit<T, 'agentState'>
 
-export type SessionView = SessionFields<SessionMeta> &
-  SessionAgentField &
-  SessionValues &
-  SessionLiveFields
+export type SessionView = SessionMeta & SessionAgentField & SessionValues & SessionLiveFields
 /**
  * A session as a reader may hold it: a stored row, or the shared session model,
  * which also answers whether it is reconnecting (its machine known offline right
@@ -243,7 +238,6 @@ export function sessionView<T extends SessionValueInput>(
   // Reads stay ordinary data-property reads; unchanged inputs reuse this copy.
   // Spread before restoring the prototype so inherited setters cannot intercept
   // the copied cells. Preserve null prototypes as well as custom prototypes.
-  // Its old `agentState` is not read: a record knows only how its agent stood at the stop.
   const value = { ...session, ...values, ...record }
   if (record.agentState === undefined) Reflect.deleteProperty(value, 'agentState')
   Object.setPrototypeOf(value, Object.getPrototypeOf(session))

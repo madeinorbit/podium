@@ -1,6 +1,7 @@
 import { BUNDLED_DESCRIPTORS } from '@podium/harness/browser'
 import type { AgentKind, IssueProjection } from '@podium/model'
 import {
+  type AgentRuntimeState,
   actorUser,
   asIssueId,
   asMachineId,
@@ -22,7 +23,6 @@ import {
 } from '@podium/model'
 import type { DeviceSignInView, HostMemoryBreakdown } from '@podium/protocol'
 import type { IssueViewModel } from '../replica'
-import { rawSessionActivity } from '../session-values'
 
 /** A demo issue: the pool row plus its bodies, which the demo seeds as
  *  `issueBrief` and `issueDescription` records and panel records (POD-6921). */
@@ -84,14 +84,20 @@ const min = (n: number) => new Date(T0 - n * 60_000).toISOString()
 const DEMO_POOL_HARNESSES = [ISSUE_AGENT_KINDS[1]!, ISSUE_AGENT_KINDS[0]!] as const
 
 function session(
-  partial: Partial<SessionMetaInput> & { sessionId: SessionId; title: string; activityAt?: string },
+  partial: Partial<SessionMetaInput> & {
+    sessionId: SessionId
+    title: string
+    activityAt?: string
+    /** What the feed's entry is made from (`demo/agent-feed.ts`). */
+    agentState?: AgentRuntimeState
+  },
 ): SessionMeta {
   return {
     agentKind: issueDefaultAgentKind(undefined),
     cwd: '/home/dev/src/podium',
     status: 'live',
     createdAt: min(240),
-    ...rawSessionActivity(min(240)),
+    finalActivityAt: min(240),
     activityAt: min(3),
     origin: { kind: 'spawn' },
     archived: false,

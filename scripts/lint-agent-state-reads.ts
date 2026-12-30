@@ -1,7 +1,7 @@
 /** Two rules about what an agent does.
  *
- * 1. Only the state predicates interpret the harness phase. Every remaining reader
- *    belongs to a migration task. Delete its entry with the last read (POD-9461).
+ * 1. Only the state predicates interpret the harness phase, the daemon's old detection beside
+ *    them. Everybody else reads an `AgentState` (POD-9453).
  * 2. A client app takes the state from one join of the activity feed and the record
  *    (`agentNowOf`, POD-9450) and reads it as `agentNow`, `standing` or `turnFinishedAt` of the
  *    session model. {@link CLIENT_SOURCES} names what that join is made of and the only files
@@ -11,31 +11,6 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
-
-type Inventory = Readonly<Record<string, readonly [count: number, owner: 'POD-9453']>>
-export const remaining: Inventory = {
-  'apps/cli/src/session-cli.ts': [4, 'POD-9453'],
-  'apps/server/src/issue-util.ts': [1, 'POD-9453'],
-  'apps/server/src/live/relay.ts': [6, 'POD-9453'],
-  'apps/server/src/modules/assistant-mcp/reply-tool.ts': [1, 'POD-9453'],
-  'apps/server/src/modules/assistant-mcp/run-control.ts': [3, 'POD-9453'],
-  'apps/server/src/modules/cloud/observe.ts': [1, 'POD-9453'],
-  'apps/server/src/modules/concertmaster/attention.ts': [2, 'POD-9453'],
-  'apps/server/src/modules/credentials/health.ts': [4, 'POD-9453'],
-  'apps/server/src/modules/issues/service/assistant.ts': [1, 'POD-9453'],
-  'apps/server/src/modules/sessions/activity-history.ts': [6, 'POD-9453'],
-  'apps/server/src/modules/sessions/command-ctx-rows.ts': [1, 'POD-9453'],
-  'apps/server/src/modules/sessions/daemon-lifecycle.ts': [13, 'POD-9453'],
-  'apps/server/src/modules/sessions/inbox.ts': [4, 'POD-9453'],
-  'apps/server/src/modules/sessions/read-toolkit.ts': [4, 'POD-9453'],
-  'apps/server/src/modules/sessions/session-meta-ops.ts': [1, 'POD-9453'],
-  'apps/server/src/modules/sessions/session-teardown.ts': [3, 'POD-9453'],
-  'apps/server/src/modules/sessions/settings-refresh.ts': [1, 'POD-9453'],
-  'packages/issue-client/src/commands.ts': [3, 'POD-9453'],
-  'packages/model/src/entities/agent-state.ts': [7, 'POD-9453'],
-  'packages/model/src/entities/session.ts': [6, 'POD-9453'],
-  'packages/model/src/projections/session-read.ts': [1, 'POD-9453'],
-}
 
 /** The parts of the clients' join, and the files that may name each. */
 export const CLIENT_SOURCES: Readonly<Record<string, readonly string[]>> = {
@@ -52,9 +27,8 @@ export const CLIENT_SOURCES: Readonly<Record<string, readonly string[]>> = {
     'packages/client-core/src/session-values.ts',
     'packages/client-graph/src/shared/row-source.ts',
   ],
-  // The record's old form: fixtures alone. Goes with the field (POD-9453).
-  agentStateOfRecord: ['packages/client-core/src/demo/agent-feed.ts'],
-  agentStateFromRuntime: [],
+  // The old detection's form: fixtures alone.
+  agentStateFromRuntime: ['packages/client-core/src/demo/agent-feed.ts'],
   // One session's entry; reading it holds the feed.
   sessionActivityOf: [
     'apps/mobile/src/client/MobileClientProvider.tsx',
@@ -245,26 +219,14 @@ export function phaseReads(path: string, source: string): number[] {
     .map((pos) => file.getLineAndCharacterOfPosition(pos).line + 1)
 }
 
-export function findings(
-  files: Iterable<[string, string]>,
-  inventory: Inventory = remaining,
-): string[] {
-  const missing = new Set(Object.keys(inventory))
+export function findings(files: Iterable<[string, string]>): string[] {
   const errors: string[] = []
   for (const [path, source] of files) {
-    missing.delete(path)
     for (const { line, name } of sourceReads(path, source))
       errors.push(`${path}:${line}: reads ${name}. Read agentNow, standing or turnFinishedAt.`)
-    const lines = phaseReads(path, source)
-    const [count, owner] = inventory[path] ?? [0, undefined]
-    if (lines.length === count) continue
-    const location = lines.length > count ? lines[count] : 1
-    errors.push(
-      `${path}:${location}: found ${lines.length} agent phase reads, expected ${count}${owner ? ' (' + owner + ')' : ''}. ${lines.length < count ? 'Shrink the inventory.' : 'Read the standing instead.'}`,
-    )
+    for (const line of phaseReads(path, source))
+      errors.push(`${path}:${line}: reads the old agent phase. Read an AgentState instead.`)
   }
-  for (const path of missing)
-    errors.push(`${path}:1: missing file, remove the entry for ${inventory[path]?.[1]}`)
   return errors
 }
 

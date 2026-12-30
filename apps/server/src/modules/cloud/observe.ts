@@ -12,10 +12,11 @@
  * is on the command's own receipt.
  */
 import { createLogger } from '@podium/logger'
-import type { CloudMachinePowerObserved, MachineId } from '@podium/model'
+import { agentWorks, type CloudMachinePowerObserved, type MachineId } from '@podium/model'
 import type { CloudFailure, CloudOperationKind, CloudRuntimeWireState } from '../../cloud-runtime'
 import type { SessionStore } from '../../store'
 import type { CloudMachineObservation, CloudMachineRow } from '../../store/cloud-machines'
+import { readingsOf } from '../live-readings/session-now'
 import { endCommandsOfDeletedMachine } from '../machine-commands'
 import { MACHINE_COMMANDS_NUDGE } from '../machine-commands/commands'
 import { nudgeMachine } from '../machine-nudges'
@@ -258,9 +259,10 @@ async function stoppedByItself(
   const generation = await store.cloudMachines.setDesired(machineId, 'asleep', row.generation)
   if (generation === undefined) return
   const sessions = await store.sessions.sessionsOnMachine(machineId)
+  const present = await readingsOf(store).sessionNow(sessions.map((session) => session.id))
   const busy =
     (await store.machineCommands.hasOpen(machineId)) ||
-    sessions.some((session) => session.agentState?.phase === 'working')
+    [...present.values()].some(({ state }) => agentWorks(state))
   // An idle agent would read as reconnecting for as long as the machine sleeps.
   if (!busy && row.purpose === 'sandbox')
     await parkRunning(

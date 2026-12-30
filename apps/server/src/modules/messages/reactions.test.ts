@@ -3,6 +3,7 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it } from 'vitest'
 import { composeLedger } from '../../ledger-composition'
 import type { SessionStore } from '../../store'
+import { saveAgentState } from '../../test-support/agent-state-body'
 import { runJobTwice } from '../../test-support/jobs'
 import {
   applyMailMove,
@@ -222,7 +223,10 @@ describe('waiting mail after a move', () => {
     await seedSessionRow(store, fixtureWriteScope(), {
       ...row,
       title: 'Renamed',
-      agentState: { phase: 'idle', since: new Date().toISOString(), nativeSubagentCount: 0 },
+    })
+    await saveAgentState(store, MAIL_MOVE_SESSION, {
+      state: 'idle',
+      since: new Date().toISOString(),
     })
     const issue = (await store.issues.getIssueLive(MAIL_MOVE_A))!
     await store.issues.upsertIssue(fixtureWriteScope(), { ...issue, title: 'Renamed issue' })

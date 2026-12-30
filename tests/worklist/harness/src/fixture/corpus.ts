@@ -5,10 +5,10 @@ import type { IssueBodyValues, IssueViewModel } from '@podium/client-core/replic
 export type FixtureIssue = IssueViewModel & IssueBodyValues
 
 import type { SessionFixture } from '@podium/client-core/demo'
-import type { rawSessionActivity } from '@podium/client-core/session-values'
 
 // The corpus seeds both replica records and plain views from the same fixtures.
-type SessionView = SessionFixture & ReturnType<typeof rawSessionActivity>
+type SessionView = SessionFixture
+
 import {
   SYNTHETIC_CLAUDE_KIND,
   SYNTHETIC_CODEX_KIND,
@@ -51,6 +51,7 @@ import { fixtureGitStates, fixtureMarkers, fixtureProjection } from './normalize
  * active work leaves every history row as it was (`cells.test.ts`).
  */
 
+import { storedSession } from '@podium/client-core/demo'
 import type { PinState } from '@podium/client-core/values'
 import type {
   SliceIssue,
@@ -64,7 +65,6 @@ import type {
   MachineWire,
   RepoProjection,
 } from '@podium/model'
-import { storedSession } from '@podium/client-core/demo'
 import { agentStateAtStop, spreadSortKeys } from '@podium/model'
 import {
   deriveIssueRollups,
@@ -2507,7 +2507,7 @@ function build(
     issueId: s.issueId,
     agentKind: s.agentKind,
     phase: s.agentState?.phase ?? null,
-    lastActiveAt: s.lastActiveAt,
+    turnFinishedAt: s.finalTurnFinishedAt,
   }))
   const memberIndex = indexSessionsByIssue(sessionInputs as never)
   const sessionById = new Map(sessionInputs.map((s) => [s.sessionId, s] as const))

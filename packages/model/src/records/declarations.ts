@@ -270,8 +270,8 @@ const session = defineRecord({
     },
     recent: {
       part: 'main',
-      where: { lastActiveAt: { newerThan: { days: RECENT_DAYS } } },
-      why: 'Sessions active in the last N days, by the coarse activity time the record carries.',
+      where: { finalActivityAt: { newerThan: { days: RECENT_DAYS } } },
+      why: 'Sessions created or last stopped with an activity in the last N days. One that runs is in `live`, whatever this time says.',
     },
     noIssue: {
       part: 'main',
@@ -285,7 +285,7 @@ const session = defineRecord({
         {
           archived: false,
           issueId: { empty: true },
-          lastActiveAt: { newerThan: { days: RECENT_DAYS } },
+          finalActivityAt: { newerThan: { days: RECENT_DAYS } },
         },
       ],
       why: "Sessions with no issue that are not archived and are live, asking or active in the last N days: the sidebar's lanes.",

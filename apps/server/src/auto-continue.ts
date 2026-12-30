@@ -15,7 +15,7 @@ export interface AutoContinueDeps {
 }
 
 /** A retryable-errored agent is one stopped on an error a blind retry might clear. */
-function isRetryableErrored(s: AgentState | undefined): boolean {
+export function isRetryableErrored(s: AgentState | undefined): boolean {
   return s?.state === 'error' && s.error?.retryable === true
 }
 

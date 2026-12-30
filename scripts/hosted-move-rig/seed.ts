@@ -245,7 +245,7 @@ for (let at = 0; at < corpus.sessions.length; at += CHUNK) {
         exitCode: 0,
         durableLabel: `podium-${id}`,
         createdAt: session.createdAt,
-        lastActiveAt: session.lastActiveAt,
+        finalActivityAt: session.finalActivityAt,
         lastOutputAt: null,
         lastInputAt: null,
         lastResumedAt: null,
@@ -253,7 +253,7 @@ for (let at = 0; at < corpus.sessions.length; at += CHUNK) {
         workState: null,
         machineId: machine.id,
         issueId: session.issueId && known.has(session.issueId) ? issueId(session.issueId) : null,
-        stoppedAt: session.stoppedAt ?? session.lastActiveAt,
+        stoppedAt: session.stoppedAt ?? session.finalActivityAt,
       } as never)
     }
   })

@@ -24,7 +24,7 @@ import { SessionDelegation } from '../identity/delegation'
  * exactly how §3.2's "minimum shape" is meant to be proven additive.
  *
  * PER-USER STATE lives in `sessionUserState`, keyed by (userId, sessionId).
- * Clients derive unread from that row and lastActiveAt. The shared session
+ * Clients derive unread from that row and the last finished turn. The shared session
  * carries no reader's markers (POD-4974 S6).
  *
  * ATTRIBUTION (§3.1.3 A3, and see `entities/issue.ts`). `controllerId` and
@@ -356,7 +356,7 @@ export const AgentRuntimeState = z.object({
    * to, so a client can NAME the turn it asks to interrupt. It is the time the
    * turn opened (the `since` of the first state of the turn, from the daemon's
    * report) and stays after the turn ends, until the next one opens. Whoever
-   * reduces stamps it ({@link withTurnMarker}): since POD-7682 that is the
+   * reduces stamps it (`withTurnMarker`): since POD-7682 that is the
    * daemon, which owns the state and sends it whole. Absent on rows from before
    * it, and on states no turn ever opened in.
    */
@@ -366,96 +366,6 @@ export type AgentRuntimeState = z.infer<typeof AgentRuntimeState>
 
 /** The effect kind of a Stop that names its turn (POD-6397). */
 export const SESSION_INTERRUPT_KIND = 'session.interrupt'
-
-/**
- * IS A TURN OPEN in this state (POD-6397)? Working, waiting on the user inside
- * a turn (a permission prompt, a question), or compacting in the middle of one.
- * `unknown` is not an answer either way and reads as open, so a lost channel
- * never ends a turn nobody saw end.
- */
-export function isTurnOpen(state: AgentRuntimeState | null | undefined): boolean {
-  if (!state) return false
-  switch (state.phase) {
-    case 'working':
-    case 'needs_user':
-    case 'unknown':
-      return true
-    case 'compacting':
-      return (
-        state.compactingFrom === undefined ||
-        state.compactingFrom.phase === 'working' ||
-        state.compactingFrom.phase === 'needs_user'
-      )
-    case 'idle':
-    case 'errored':
-    case 'ended':
-      return false
-  }
-}
-
-/**
- * A turn starts on the edge from no open turn into working or a wait. From
- * `unknown` it starts only when no turn was ever seen (a fresh session): after
- * a lost channel nobody can say whether a new turn began, so the marker stays.
- */
-function opensTurn(prev: AgentRuntimeState | undefined, next: AgentRuntimeState): boolean {
-  if (next.phase === 'unknown' || !isTurnOpen(next)) return false
-  if (prev === undefined || !isTurnOpen(prev)) return true
-  return prev.phase === 'unknown' && prev.turnStartedAt === undefined
-}
-
-/**
- * STAMP THE TURN MARKER on a state the daemon reported (POD-6397). A state
- * that opens a turn gets its own `since`; every other state keeps the marker of
- * the turn before it, so "turn T, now idle" stays nameable. Returns `next`
- * itself when the marker is already right.
- */
-export function withTurnMarker<S extends AgentRuntimeState>(prev: S | undefined, next: S): S {
-  const marker = opensTurn(prev, next) ? next.since : prev?.turnStartedAt
-  if (marker === next.turnStartedAt) return next
-  if (marker === undefined) {
-    const { turnStartedAt: _dropped, ...rest } = next
-    return rest as S
-  }
-  return { ...next, turnStartedAt: marker }
-}
-
-/**
- * HAS THE NAMED TURN ENDED (POD-6397)? Yes when a later turn has opened since,
- * or when no turn is open now. `turn` absent names whatever turn runs now. A turn
- * is named by a moment: a client reads it from the activity feed, whose times have
- * one spelling, so the moments are compared and not the texts (POD-9450).
- */
-export function hasTurnEnded(
-  state: AgentRuntimeState | null | undefined,
-  turn: string | undefined,
-): boolean {
-  if (!isTurnOpen(state)) return true
-  const now = state?.turnStartedAt
-  return (
-    turn !== undefined && now !== undefined && now !== turn && Date.parse(now) !== Date.parse(turn)
-  )
-}
-
-/**
- * IS A LIVE NATIVE MENU ON SCREEN, right now, for this session?
- *
- * The one predicate that decides whether typed digits may touch a PTY, stated
- * once because two callers already ask it and a third was about to
- * (POD-2414). `needs_user` + `need.kind === 'question'` is the ONLY shape a
- * drawn menu produces: `idle` with an `idle.kind` of `question` is a textual
- * question with no menu behind it, where digits would land as message text,
- * and a `working` agent must never receive a stray digit from a menu that has
- * already closed.
- *
- * Deliberately says nothing about session STATUS. A session can be `starting`
- * with a menu up — Claude's onboarding and trust dialogs are exactly that —
- * and refusing those is what left a startup-blocked session visible but
- * unanswerable.
- */
-export function isNativeMenuLive(state: AgentRuntimeState | null | undefined): boolean {
-  return state?.phase === 'needs_user' && state.need?.kind === 'question'
-}
 
 // ---------------------------------------------------------------------------
 // Session aggregate
@@ -621,11 +531,10 @@ export const SessionMetaEntity = z.object({
   /** Never sent since POD-4771 (no report watchdog). Optional for older servers. */
   requestsUnanswered: z.number().int().nonnegative().optional(),
   createdAt: z.string(), // ISO 8601
-  lastActiveAt: z.string(), // ISO 8601 — recency signal for the home board
   /** THE FINAL VALUES (POD-9451): what the session's activity was when it last stopped. While it
    *  runs they say nothing about now; the activity feed does. Its last activity; the creation
    *  time before the first stop. */
-  finalActivityAt: z.string().optional(),
+  finalActivityAt: z.string(),
   /** The last turn that ended by itself or failed. Absent: none. */
   finalTurnFinishedAt: z.string().optional(),
   /** What the agent still asks for or failed with. Absent: neither. */
@@ -634,7 +543,6 @@ export const SessionMetaEntity = z.object({
    *  message is queued. */
   startsWithPrompt: z.boolean().optional(),
   origin: SessionOrigin,
-  agentState: AgentRuntimeState.optional(),
   archived: z.boolean(),
   /** Durable terminal-transition metadata for completion decay. */
   stoppedAt: z.string().optional(),

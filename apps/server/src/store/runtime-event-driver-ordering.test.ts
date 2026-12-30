@@ -23,6 +23,7 @@ import {
   testSessionTerms,
 } from '../../../daemon/src/test-support/harness-drivers'
 import { SessionRegistry } from '../live/relay'
+import { agentStateNow, newForm } from '../test-support/agent-state-body'
 import { daemonAgentState } from '../test-support/daemon-agent-state'
 import { attachHostDaemon } from '../test-support/host-daemon'
 import { openTestStore } from '../test-support/open-test-store'
@@ -167,8 +168,8 @@ async function sessionWorld(agentKind: 'grok' | 'opencode' | 'codex', driverId: 
         async agree(phase: AgentRuntimeState['phase']) {
           const local = await handle.state()
           expect(local.phase).toBe(phase)
-          const visible = await registry.live.sessions.sessionById(sessionId)
-          expect(visible?.agentState).toMatchObject(local)
+          const { turnFinishedAt: _, ...told } = newForm(local)
+          expect(await agentStateNow(store, sessionId)).toMatchObject(told)
         },
         async started(epoch: number, origin = 'human') {
           const events = forwarded.filter((event) => event.turnEpoch === epoch)

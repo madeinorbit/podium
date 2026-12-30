@@ -7,7 +7,17 @@
  * repository imports a table object from the schema module (POD-6959).
  */
 
-import { getTableColumns, type InferSelectModel, type SQL, sql, type Table } from 'drizzle-orm'
+import {
+  type AnyColumn,
+  type GetColumnData,
+  getColumnTable,
+  getTableColumns,
+  getTableName,
+  type InferSelectModel,
+  type SQL,
+  sql,
+  type Table,
+} from 'drizzle-orm'
 import { dialectOf } from './executor/dialect-prepared'
 import type { StoreDrizzle } from './executor/sync-drizzle'
 
@@ -15,6 +25,21 @@ import type { StoreDrizzle } from './executor/sync-drizzle'
 export function throughIndex(db: StoreDrizzle, table: Table, index: string): SQL {
   return dialectOf(db) === 'pg' ? sql`${table}` : sql`${table} INDEXED BY ${sql.identifier(index)}`
 }
+
+/**
+ * One column by its table and name, under an alias of its own, for a raw FROM that joins tables
+ * whose columns share names: a row is keyed by column name. Both are written out: over a raw FROM
+ * drizzle sees one table and leaves the table's name off a selected column.
+ */
+export const aliased = <C extends AnyColumn>(
+  column: C,
+  alias: string,
+): SQL.Aliased<GetColumnData<C>> =>
+  (
+    sql`${sql.identifier(getTableName(getColumnTable(column)))}.${sql.identifier(column.name)}`.mapWith(
+      column,
+    ) as SQL<GetColumnData<C>>
+  ).as(alias)
 
 /**
  * Every column by its bare name, mapped as the table maps it, for a FROM that is

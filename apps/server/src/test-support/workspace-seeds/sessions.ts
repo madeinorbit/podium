@@ -104,7 +104,7 @@ export function session(tag: Tag, n: number, patch: Partial<SessionRow> = {}): S
     spawnFailure: null,
     durableLabel: `podium-${n}`,
     createdAt: `2026-11-0${n}T00:00:00.000Z`,
-    lastActiveAt: `2026-11-0${n}T00:00:00.000Z`,
+    finalActivityAt: `2026-11-0${n}T00:00:00.000Z`,
     geometry: { cols: 120, rows: 40 },
     archived: false,
     workState: null,

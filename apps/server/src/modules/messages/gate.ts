@@ -198,7 +198,7 @@ export interface MessageGateDeps {
    */
   changes?(listener: () => void): () => void
   /** What a session does now, from rows (`SavedReadings.sessionNow`); undefined when it is gone. */
-  sessionNow(sessionId: SessionId): Promise<Pick<SessionNow, 'state'> | undefined>
+  sessionNow(sessionId: SessionId): Promise<Pick<SessionNow, 'state' | 'activityAt'> | undefined>
   /**
    * A session's saved agent state changed, in any process. It has no entry in the change log, so
    * `awaitAgent` listens to it beside {@link changes}. Returns the unsubscribe.

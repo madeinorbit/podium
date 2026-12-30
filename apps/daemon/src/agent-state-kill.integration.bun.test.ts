@@ -110,21 +110,14 @@ describe('an agent state and its report survive a kill together', () => {
       const waiting = reports
         .listOf([SESSION_AGENT_STATE])
         .map((report) => JSON.parse(report.body) as MachineReportBody<'sessionAgentState'>)
-        .map((body) => ({ state: body.runtime!, agent: body.state }))
       if (state === undefined) {
         // Killed before its first change committed: neither is there.
         expect(waiting).toEqual([])
       } else {
-        // One value waits, and it is the reported state, without the observation (POD-8052). The
-        // stored state is that state or the same state observed again: nothing of a write is half
-        // there.
+        // One value waits, and it is the stored state: nothing of a write is half there.
         expect(waiting).toHaveLength(1)
-        expect(waiting[0]!.state).toEqual(store.reported('kill-session')!.runtime!)
-        expect(waiting[0]!.agent).toEqual(store.readAgent('kill-session')!)
-        const { stateObservedAt: _o, stateSource: _s, stateConfidence: _c, ...rest } = state
-        expect(waiting[0]!.state).toMatchObject(rest)
-        expect(waiting[0]!.state).not.toHaveProperty('stateObservedAt')
-        expect(waiting[0]!.state).not.toHaveProperty('stateConfidence')
+        expect(waiting[0]!.state).toEqual(store.reported('kill-session')!.state)
+        expect(waiting[0]!.state).toEqual(store.readAgent('kill-session')!)
         const total = state.workingMsTotal ?? 0
         // Every total the owner stored is kept. A line is written after its commit returned;
         // one cut short by the kill reads as a smaller number, which the check still covers.

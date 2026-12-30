@@ -156,7 +156,7 @@ const SESSIONS: readonly PlantedSession[] = [
     row: {
       status: 'exited',
       finalState: { state: 'blocked', since: ago(50) },
-      lastActiveAt: ago(50),
+      finalActivityAt: ago(50),
     },
   },
   {
@@ -164,12 +164,12 @@ const SESSIONS: readonly PlantedSession[] = [
     owner: 'a',
     row: {
       status: 'exited',
-      lastActiveAt: ago(3),
+      finalActivityAt: ago(3),
       issueId: 'iss_grand' as IssueId,
     },
     offerAt: ago(2),
   },
-  { id: 's-old', owner: 'a', row: { status: 'exited', lastActiveAt: ago(60) } },
+  { id: 's-old', owner: 'a', row: { status: 'exited', finalActivityAt: ago(60) } },
   {
     id: 's-arch',
     owner: 'a',
@@ -177,19 +177,19 @@ const SESSIONS: readonly PlantedSession[] = [
       status: 'exited',
       archived: true,
       issueId: 'iss_root' as IssueId,
-      lastActiveAt: ago(40),
+      finalActivityAt: ago(40),
     },
   },
   {
     id: 's-done',
     owner: 'a',
-    row: { status: 'exited', issueId: 'iss_done_00' as IssueId, lastActiveAt: ago(90) },
+    row: { status: 'exited', issueId: 'iss_done_00' as IssueId, finalActivityAt: ago(90) },
   },
   // The builder drops a saved final state that fails its schema; the SQL reads it as asking.
   {
     id: 's-broken',
     owner: 'a',
-    row: { status: 'exited', lastActiveAt: ago(70) },
+    row: { status: 'exited', finalActivityAt: ago(70) },
     rawFinalState: '{"state":"blocked"}',
   },
   // Born under the root: session.bornOf answers it to its owner only.
@@ -203,7 +203,7 @@ const SESSIONS: readonly PlantedSession[] = [
     owner: 'b',
     row: {
       status: 'exited',
-      lastActiveAt: ago(45),
+      finalActivityAt: ago(45),
       finalState: { state: 'error', since: ago(45) },
     },
   },
@@ -231,7 +231,7 @@ function sessionRow(
     spawnFailure: null,
     durableLabel: `podium-${planted.id}`,
     createdAt: ago(100),
-    lastActiveAt: ago(1),
+    finalActivityAt: ago(1),
     geometry: { cols: 120, rows: 40 },
     archived: false,
     workState: null,

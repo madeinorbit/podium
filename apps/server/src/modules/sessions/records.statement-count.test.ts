@@ -54,7 +54,7 @@ async function fixture(size: number): Promise<Fixture> {
         exitCode: 0,
         durableLabel: `podium-${id}`,
         createdAt: `2026-09-01T00:00:${String(i % 60).padStart(2, '0')}.000Z`,
-        lastActiveAt: '2026-09-02T00:00:00.000Z',
+        finalActivityAt: '2026-09-02T00:00:00.000Z',
         lastResumedAt: null,
         archived: false,
         workState: null,

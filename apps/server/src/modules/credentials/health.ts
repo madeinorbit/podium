@@ -53,6 +53,8 @@
 
 import { createLogger, describeError } from '@podium/logger'
 import {
+  type AgentState,
+  agentWorks,
   asUserId,
   CREDENTIAL_TYPES,
   type CredentialId,
@@ -81,17 +83,18 @@ export const CLAUDE_TOKEN_LIFETIME_MS = 365 * DAY_MS
 export const DEFAULT_LIMIT_MS = 60 * 60_000
 /** How often the server looks for credentials that expire soon or expired. */
 /**
- * The agent phases that are between turns: entering one is the turn boundary a
- * restart after renewal, or a stop after removal, waits for.
+ * Whether the agent is between turns: entering that is the turn boundary a restart after renewal,
+ * or a stop after removal, waits for. Not while agents it started still work, nor while nothing is
+ * known of it.
  */
-export const CREDENTIAL_TURN_BOUNDARY: ReadonlySet<string> = new Set([
-  'idle',
-  'needs_user',
-  'errored',
-  'ended',
-])
-/** The phases a `working` turn ends in when it ran to its end without an error (POD-8420). */
-export const TURN_RAN: ReadonlySet<string> = new Set(['idle', 'needs_user'])
+export const betweenTurns = (state: AgentState | undefined): boolean =>
+  state !== undefined && state.state !== 'unknown' && !agentWorks(state)
+/** A turn worked to its end without an error (POD-8420). */
+export const turnRan = (prev: AgentState | undefined, next: AgentState): boolean =>
+  prev !== undefined &&
+  agentWorks(prev) &&
+  betweenTurns(next) &&
+  (next.state === 'idle' || next.state === 'blocked')
 /** A reason is cut to this length before it is stored or shown. */
 const REASON_MAX = 300
 /**
@@ -136,18 +139,16 @@ export const NO_NOTICES: CredentialNoticePort = {
 export type SessionStanding = 'in-turn' | 'between-turns' | 'not-running'
 
 /**
- * A session's standing from its facts (its row, or the resident copy's): parked or ended is
- * `not-running`, a start in flight or a working turn `in-turn`, otherwise `between-turns`.
+ * A session's standing from its facts: parked or ended is `not-running`, a start in flight or an
+ * agent at work `in-turn`, otherwise `between-turns`.
  */
 export function standingOf(session: {
   readonly status: string
-  readonly agentState?: { readonly phase?: string } | null
+  readonly agentState?: AgentState | undefined
 }): SessionStanding {
   if (session.status === 'hibernated' || session.status === 'exited') return 'not-running'
   if (session.status === 'starting') return 'in-turn'
-  const phase = session.agentState?.phase
-  if (phase === 'ended') return 'not-running'
-  return phase === 'working' || phase === 'compacting' ? 'in-turn' : 'between-turns'
+  return session.agentState && agentWorks(session.agentState) ? 'in-turn' : 'between-turns'
 }
 
 /** What this module asks of the running sessions. Bound by the composition root. */

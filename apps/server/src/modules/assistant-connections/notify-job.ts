@@ -19,7 +19,6 @@
 import {
   type AgentState,
   type AssistantConnectionId,
-  agentStateOfRecord,
   asAssistantConnectionId,
   asMutationId,
   asSessionId,
@@ -46,7 +45,7 @@ import { type AssistantAlertParts, assistantAlertParts } from './notify-parts'
 import { ASSISTANT_ALERT, type AssistantAlertPayload, scheduleAlertRetry } from './notify-refs'
 import { type SendOutcome, sendAlert } from './notify-send'
 import type { ResolvedConnection } from './service'
-import { seatState, turnOf } from './turn'
+import { turnOf } from './turn'
 
 export const FAILURES_MAX = 5
 /** The waits before the tries after the first. */
@@ -144,13 +143,12 @@ async function bodyOf(
               node.sessions.find((seat) => seat.sessionId === row.id)?.word ??
               sessionStanding({
                 ...row,
-                agentState: agentStateOfRecord(row.agentState),
+                agentState: state,
                 machineOnline: undefined,
                 messageWaiting: messageWaiting(row),
               }).word,
             status: row.status,
             agentState: state,
-            quote: seatState(row.agentState).quote,
           }),
           shown,
           ANSWER_MAX,

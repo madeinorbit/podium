@@ -9,7 +9,6 @@ import { isDeepStrictEqual } from 'node:util'
 import {
   type ActorKind,
   AgentKind,
-  AgentRuntimeState,
   actorColumns,
   actorFromColumns,
   asSessionId,
@@ -35,6 +34,7 @@ import {
 } from '@podium/model'
 import type { WriteScope } from '@podium/sync'
 import {
+  type AnyColumn,
   and,
   asc,
   eq,
@@ -80,11 +80,18 @@ import {
   WORKSPACE,
 } from './executor/sync-drizzle'
 import { requireUserId } from './helpers'
-import { bareColumns, throughIndex } from './index-hints'
+import { aliased, bareColumns, throughIndex } from './index-hints'
 import { jobDatabaseNow } from './job-clock'
 import { prefixUpperBound } from './prefix-range'
 import type { RepoPlaces } from './repos'
-import { deleteSavedReadingsOfSession, finalReadingsOf, startAgentState } from './saved-readings'
+import {
+  deleteSavedReadingsOfSession,
+  finalReadingsOf,
+  joinedPresent,
+  savedStateOf,
+  startAgentState,
+  turnFinishedAfter,
+} from './saved-readings'
 import type {
   OfferMap,
   OfferRecord,
@@ -270,13 +277,38 @@ const liveSessionsOfIssueIdsForOwner = preparedFamily((db, t, size: number) =>
     .prepare(),
 )
 
+/** The sessions columns beside joined tables: by table and name, aliased for the row's key. */
+const seatColumns = (t: StoreTables) => {
+  const seat = <C extends AnyColumn>(column: C) => aliased(column, `seat_${column.name}`)
+  const s = t.sessions
+  return {
+    id: seat(s.id),
+    agentKind: seat(s.agentKind),
+    issueId: seat(s.issueId),
+    resumeKind: seat(s.resumeKind),
+    resumeValue: seat(s.resumeValue),
+    archived: seat(s.archived),
+    status: seat(s.status),
+    refIssueId: seat(s.refIssueId),
+    refLetter: seat(s.refLetter),
+    refDraft: seat(s.refDraft),
+    cwd: seat(s.cwd),
+    machineId: seat(s.machineId),
+    createdAt: seat(s.createdAt),
+    finalActivityAt: seat(s.finalActivityAt),
+    finalTurnFinishedAt: seat(s.finalTurnFinishedAt),
+    finalStateJson: seat(s.finalStateJson),
+  }
+}
+
 /**
  * THE COLUMNS A FLIGHT DECK PICKS ITS SEATS BY (POD-7431): mission membership,
- * resume identity, liveness and the birth ref. No payload column and no
- * satellite: the deck projects only the sessions it selects.
+ * resume identity, liveness and the birth ref, with what each session's agent does (POD-9453). No
+ * payload column and no satellite: the deck projects only the sessions it selects.
  */
 function seatFactsWhere(db: StoreDrizzle, t: StoreTables, where: SQL, index?: string) {
-  const c = bareColumns(t.sessions)
+  const c = seatColumns(t)
+  const present = joinedPresent(t)
   return db
     .select({
       id: c.id,
@@ -291,8 +323,13 @@ function seatFactsWhere(db: StoreDrizzle, t: StoreTables, where: SQL, index?: st
       refDraft: c.refDraft,
       cwd: c.cwd,
       machineId: c.machineId,
+      createdAt: c.createdAt,
+      finalActivityAt: c.finalActivityAt,
+      finalTurnFinishedAt: c.finalTurnFinishedAt,
+      finalStateJson: c.finalStateJson,
+      ...present.columns,
     })
-    .from(index ? throughIndex(db, t.sessions, index) : sql`${t.sessions}`)
+    .from(sql`${index ? throughIndex(db, t.sessions, index) : sql`${t.sessions}`}${present.from}`)
     .where(inWorkspace(t.sessions, where, isNull(t.sessions.deletedAt)))
     .prepare()
 }
@@ -314,15 +351,6 @@ const SEAT_FACTS = {
   id: seatFactsOfIds,
   resume: seatFactsOfResumeValues,
 } as const
-
-/** What these sessions' agents do, for an assistant's list (POD-9404). */
-const agentStatesOfIds = preparedFamily((db, t, size: number) =>
-  db
-    .select({ id: t.sessions.id, agentStateJson: t.sessions.agentStateJson })
-    .from(t.sessions)
-    .where(inWorkspace(t.sessions, inListOf(t.sessions.id, size), isNull(t.sessions.deletedAt)))
-    .prepare(),
-)
 
 /** The folded cwd `idx_sessions_cwd_folded` indexes; repeat it exactly. */
 const foldedCwd = (t: StoreTables) => sql`lower(replace(${t.sessions.cwd}, '/', '\\'))`
@@ -917,8 +945,6 @@ export function sessionColumnValues(row: SessionRow) {
     boundDriverId: row.boundDriverId ?? null,
     boundDriverCapabilities:
       row.boundDriverCapabilities == null ? null : JSON.stringify(row.boundDriverCapabilities),
-    agentStateJson: row.agentState ? JSON.stringify(row.agentState) : null,
-    agentStateLive: row.agentStateLive === true,
     agentColor: row.agentColor ?? null,
     observedModel: row.observedModel ?? null,
     observedEffort: row.observedEffort ?? null,
@@ -931,14 +957,12 @@ export function sessionColumnValues(row: SessionRow) {
     spawnFailure: row.spawnFailure ?? null,
     durableLabel: row.durableLabel,
     createdAt: row.createdAt,
-    lastActiveAt: row.lastActiveAt,
     finalActivityAt: row.finalActivityAt ?? row.createdAt,
     finalTurnFinishedAt: row.finalTurnFinishedAt ?? null,
     finalStateJson: row.finalState ? JSON.stringify(row.finalState) : null,
     startsWithPrompt: row.startsWithPrompt === true,
     terminalCols: row.geometry?.cols ?? 80,
     terminalRows: row.geometry?.rows ?? 24,
-    workingMsTotal: row.workingMsTotal ?? null,
     archived: row.archived,
     concertmaster: row.concertmaster ?? false,
     titleLocked: row.titleLocked ?? false,
@@ -1480,8 +1504,8 @@ const liveSessionOwner = prepared((db, t) =>
 
 /**
  * THE READ MARK BY THE MARK-READ RULE, IN ONE STATEMENT (POD-8157). The value is
- * `graceAt` when it is bound and the session's `last_active_at` (the row's) is at or before
- * `observedAt`, else `observedAt`; the caller decides the rest of the rule from the request
+ * `graceAt` when it is bound and no turn of the session finished after `observedAt` (its final
+ * values and its saved agent state, POD-9453), else `observedAt`; the caller decides the rest of the rule from the request
  * alone (`SessionUserState.markRead`). A mark already at or past the value is kept: the
  * update's condition, so a delayed receipt never moves a mark back.
  */
@@ -1498,7 +1522,7 @@ const upsertReadAtByRule = prepared((db, t) => {
             userId: sql`${sql.placeholder('userId')}`.as('user_id'),
             sessionId: t.sessions.id,
             readAt:
-              sql`case when ${grace} is not null and ${t.sessions.lastActiveAt} <= ${observed} then ${grace} else ${observed} end`.as(
+              sql`case when ${grace} is not null and not coalesce(${t.sessions.finalTurnFinishedAt} > ${observed}, false) and not ${turnFinishedAfter(t, observed)} then ${grace} else ${observed} end`.as(
                 'read_at',
               ),
           })
@@ -2326,22 +2350,18 @@ export class SessionsRepository {
           refDraft: r.refDraft ?? null,
           cwd: r.cwd,
           machineId: r.machineId,
+          createdAt: r.createdAt,
+          finalActivityAt: r.finalActivityAt ?? r.createdAt,
+          finalTurnFinishedAt: r.finalTurnFinishedAt ?? null,
+          finalState: parseFinalState(r.finalStateJson),
+          present: {
+            status: r.status as SessionStatusPersisted,
+            machineId: r.machineId,
+            createdAt: r.createdAt,
+            activityAt: r.activityAt,
+            saved: savedStateOf(r),
+          },
         })
-      }
-    }
-    return out
-  }
-
-  /** The agent states of the live sessions with these ids; one that reported none is left out. */
-  async agentStates(
-    sessionIds: readonly SessionId[],
-  ): Promise<Map<SessionId, NonNullable<SessionRow['agentState']>>> {
-    const out = new Map<SessionId, NonNullable<SessionRow['agentState']>>()
-    for (const chunk of chunked([...new Set(sessionIds)])) {
-      const size = inListSize(chunk.length)
-      for (const row of await agentStatesOfIds(this.db, size).all(inListValues(chunk, size))) {
-        const state = parseAgentState(row.agentStateJson)
-        if (state) out.set(row.id, state)
       }
     }
     return out
@@ -2535,6 +2555,8 @@ export class SessionsRepository {
       const values = {
         ...sessionColumnValues(row),
         ...(row.historyState ? { historyState: row.historyState } : {}),
+        // Retired and NOT NULL (POD-9453): written here once, read by nothing of this build.
+        lastActiveAt: row.createdAt,
       }
       await insertSessionOfShape(this.db, shapeOf(values)).run(values)
       if (row.status === 'starting') await this.agentStarts(row)
@@ -3160,7 +3182,7 @@ export class SessionsRepository {
 
   /**
    * A person reads a live session, by the mark-read rule (`SessionUserState.markRead`): the
-   * mark is `graceAt` when it is set and the row's `last_active_at` is at or before
+   * mark is `graceAt` when it is set and no turn of the session finished after
    * `observedAt`, else `observedAt`, and it never moves back. Answers the mark written, or
    * `undefined` when nothing was written (no live session, or the mark already at or past it).
    */
@@ -3676,8 +3698,6 @@ function mapSession(r: SessionSelect): SessionRow {
     requestedDriverId: r.requestedDriverId ?? null,
     boundDriverId: r.boundDriverId ?? null,
     boundDriverCapabilities: decodeDriverCapabilities(r.boundDriverCapabilities),
-    agentState: parseAgentState(r.agentStateJson),
-    agentStateLive: r.agentStateLive === true,
     agentColor: r.agentColor ?? null,
     observedModel: r.observedModel ?? null,
     observedEffort: r.observedEffort ?? null,
@@ -3697,7 +3717,6 @@ function mapSession(r: SessionSelect): SessionRow {
     spawnFailure: r.spawnFailure ?? null,
     durableLabel: r.durableLabel,
     createdAt: r.createdAt,
-    lastActiveAt: r.lastActiveAt,
     finalActivityAt: r.finalActivityAt ?? r.createdAt,
     finalTurnFinishedAt: r.finalTurnFinishedAt ?? null,
     finalState: parseFinalState(r.finalStateJson),
@@ -3706,7 +3725,6 @@ function mapSession(r: SessionSelect): SessionRow {
       cols: Number.isInteger(r.terminalCols) && r.terminalCols > 0 ? r.terminalCols : 80,
       rows: Number.isInteger(r.terminalRows) && r.terminalRows > 0 ? r.terminalRows : 24,
     },
-    ...(r.workingMsTotal != null ? { workingMsTotal: r.workingMsTotal } : {}),
     archived: r.archived,
     hasTranscript: r.hasTranscript === true,
     ...(r.historyState ? { historyState: r.historyState } : {}),
@@ -3813,17 +3831,6 @@ function parseLaunchPosture(value: string | null): SessionRow['launchPosture'] {
   if (value === null) return null
   try {
     const parsed = LaunchPostureReport.safeParse(JSON.parse(value))
-    return parsed.success ? parsed.data : null
-  } catch {
-    return null
-  }
-}
-
-/** A corrupt legacy report is absent, as a corrupt runtime checkpoint is. */
-function parseAgentState(value: string | null): SessionRow['agentState'] {
-  if (value === null) return null
-  try {
-    const parsed = AgentRuntimeState.safeParse(JSON.parse(value))
     return parsed.success ? parsed.data : null
   } catch {
     return null

@@ -133,7 +133,6 @@ export async function coreTestMemoryRefresh(registry: SessionRegistry) {
         const session = await controls.repository.materializeStoredSession(row)
         if (!session) throw new Error('retryable session could not be materialized')
         session.status = 'live'
-        session.agentState = retryable
         controls.repository.registerSession(session)
         await saveAgentState(store, id, retryable)
         await controls.autoContinue.onStateChange(id, agentStateFromRuntime(retryable))

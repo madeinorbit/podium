@@ -2,8 +2,8 @@
  * THE FLEET'S WORKING-AGENT COUNT AND ITS HISTORY.
  *
  * WHERE THE COUNT IS TAKEN (POD-8049, design "Records and realtime" 7.2): only in the machine
- * process, on its bus events `session.stateRecorded` and `session.exited`, from the sessions it
- * holds in memory. One machine-role process holds a workspace's live machine traffic, so its
+ * process, on its bus events `session.agentStateSaved` and `session.exited`, from the sessions it
+ * holds in memory and what each agent does by its saved reading. One machine-role process holds a workspace's live machine traffic, so its
  * count is the workspace's. Work follows the current standing and the machine link.
  *
  * THE HISTORY READ (`sessions.concurrencyHistory`) NEVER TAKES A SAMPLE. It is served by an api
@@ -11,7 +11,6 @@
  * a wrong row. The read only reads the saved `fleet.agent_concurrency` events.
  */
 import {
-  agentStateOfRecord,
   countsAsWorking,
   messageWaiting,
   type SeatSessionFacts,
@@ -19,6 +18,8 @@ import {
 } from '@podium/model'
 import type { EventsRepository, PodiumEventRecord } from '../../store/events'
 import type { EventBus } from '../bus'
+import type { SavedReadings } from '../live-readings'
+import { stateOfSession } from '../live-readings/session-now'
 import { ObservationDedupe } from './observation-dedupe'
 import type { Session } from './session'
 
@@ -46,8 +47,26 @@ interface ConcurrencyChange {
   count: number
 }
 
-export type CountedSession = Pick<Session, 'sessionId' | 'machineId' | 'status' | 'agentState'> &
-  Omit<SeatSessionFacts, 'agentState'>
+export type CountedSession = Pick<Session, 'sessionId' | 'machineId' | 'status'> & SeatSessionFacts
+
+/** The resident sessions, each with what its agent does now, read in one statement. */
+export async function countedSessions(
+  readings: Pick<SavedReadings, 'sessionNow'>,
+  resident: Iterable<Session>,
+): Promise<CountedSession[]> {
+  const sessions = [...resident]
+  const now = await readings.sessionNow(sessions.map((session) => session.sessionId))
+  return sessions.map((session) => ({
+    sessionId: session.sessionId,
+    machineId: session.machineId,
+    status: session.status,
+    archived: session.archived,
+    agentKind: session.agentKind,
+    offer: session.offer,
+    startsWithPrompt: session.startsWithPrompt,
+    agentState: stateOfSession(session, now.get(session.sessionId)?.state),
+  }))
+}
 
 /** Like the header, count only agents whose Working standing is current. */
 export function workingAgentCount(
@@ -61,7 +80,7 @@ export function workingAgentCount(
       status: session.status,
       archived: session.archived,
       agentKind: session.agentKind,
-      agentState: agentStateOfRecord(session.agentState),
+      agentState: session.agentState,
       offer: session.offer,
       concertmasterAskedAt: session.concertmasterAskedAt,
       startWait: session.startWait,
@@ -168,7 +187,8 @@ export class AgentConcurrencyHistory {
 
   constructor(
     private readonly deps: {
-      sessions: () => Iterable<CountedSession>
+      /** The resident sessions, each with what its agent does now. */
+      sessions: () => Promise<Iterable<CountedSession>>
       /** Whether the machine's daemon is connected now (POD-7684). Absent: unknown. */
       machineConnected?: (machineId: Session['machineId']) => boolean
       events: Pick<EventsRepository, 'appendEventGrouped'>
@@ -182,7 +202,7 @@ export class AgentConcurrencyHistory {
     // has no bus event of its own; it lands on the next capture. Same-value
     // refreshes are common; capture() deduplicates them before they touch the
     // durable event log.
-    const offState = deps.bus.on('session.stateRecorded', async () => await this.capture())
+    const offState = deps.bus.on('session.agentStateSaved', async () => await this.capture())
     const offExit = deps.bus.on('session.exited', async () => await this.capture())
     this.unsubscribe = () => {
       offState()
@@ -195,7 +215,7 @@ export class AgentConcurrencyHistory {
   }
 
   async capture(): Promise<number> {
-    const count = workingAgentCount(this.deps.sessions(), this.deps.machineConnected)
+    const count = workingAgentCount(await this.deps.sessions(), this.deps.machineConnected)
     if (count === (this.recording?.count ?? this.lastRecordedCount.read())) return count
     const recording = { count }
     this.recording = recording

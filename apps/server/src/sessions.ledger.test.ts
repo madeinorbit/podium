@@ -17,6 +17,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './live/relay'
 import { localRefreshOf } from './modules/local-refresh'
 import type { SessionStore } from './store'
+import { agentStateNow } from './test-support/agent-state-body'
 import { authoritySnapshot } from './test-support/authority-snapshot'
 import { attachTestClient } from './test-support/client-transport'
 import { feedDelta } from './test-support/feed-delta'
@@ -200,7 +201,7 @@ describe('session writes on the write-seam Ledger (#256)', () => {
             exitCode: null,
             durableLabel: 'podium-s-atomic',
             createdAt: '2026-07-01T00:00:00.000Z',
-            lastActiveAt: '2026-07-01T00:00:00.000Z',
+            finalActivityAt: '2026-07-01T00:00:00.000Z',
             lastResumedAt: null,
             spawnedBy: null,
             machineId: asMachineId('m1'),
@@ -215,32 +216,24 @@ describe('session writes on the write-seam Ledger (#256)', () => {
     expect(await ledger.cursor()).toBe(cursorBefore)
   })
 
-  it('(b) an agentState persist yields a durable ledger change (the staleness-gap fix)', async () => {
+  it('(b) an agent state is saved without a ledger entry, and a new process reads it (POD-9453)', async () => {
     const registry = await makeRegistry()
     const { sessionId } = await registry.live.sessions.createSession({
       agentKind: 'shell',
       cwd: '/w',
     })
+    await runStarted(registry, sessionId)
     const cursor = await cursorOf(registry)
     // The report counts only from the machine the session runs on (POD-7682).
     await reportToServer(registry, registry.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId,
       state: { phase: 'working', since: '2026-07-09T00:00:00.000Z', nativeSubagentCount: 0 },
     })
-    const healed = await feedDelta(registry, cursor, CHANGE_LOG_OBSERVER)
-    const change = healed.changes.find(
-      (c) => c.entity === 'session' && c.id === sessionId && c.op === 'upsert',
-    ) as { value?: SessionMeta } | undefined
-    expect(change?.value?.agentState?.phase).toBe('working')
-    expect((await registry.sessionStore.sessions.getSession(sessionId))?.agentState?.phase).toBe(
-      'working',
-    )
+    const { changes } = await feedDelta(registry, cursor, CHANGE_LOG_OBSERVER)
+    expect(changes.filter((c) => c.entity === 'session' && c.id === sessionId)).toEqual([])
     await registry.dispose()
     const restarted = await makeRegistry(registry.sessionStore)
-    const snapshot = await authoritySnapshot(restarted)
-    expect(snapshot.sessions.find((row) => row.sessionId === sessionId)?.agentState?.phase).toBe(
-      'working',
-    )
+    expect((await agentStateNow(restarted.sessionStore, sessionId))?.state).toBe('working')
   })
 
   it('(b2) a title persist yields a durable ledger change', async () => {
@@ -553,10 +546,17 @@ describe('session writes on the write-seam Ledger (#256)', () => {
     await registry.live.sessions.flushBroadcasts()
     const afterCreate = registry.live.sessions.sessionsGeneration()
 
-    // The report counts only from the machine the session runs on (POD-7682).
+    // What an agent does is no part of the record (POD-9453); its title is.
     await reportToServer(registry, machineId, 'sessionAgentState', {
       sessionId,
       state: { phase: 'working', since: '2026-07-10T00:00:00.000Z', nativeSubagentCount: 0 },
+    })
+    await registry.live.sessions.flushBroadcasts()
+    expect(registry.live.sessions.sessionsGeneration()).toBe(afterCreate)
+    await reportToServer(registry, machineId, 'sessionTitle', {
+      sessionId,
+      title: 'Ordered events',
+      source: 'osc',
     })
     await registry.live.sessions.flushBroadcasts()
     const afterPersist = registry.live.sessions.sessionsGeneration()

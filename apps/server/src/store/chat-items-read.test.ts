@@ -73,7 +73,7 @@ async function sessionRow(store: SessionStore, id: string): Promise<SessionId> {
     exitCode: null,
     durableLabel: `podium-${id}`,
     createdAt: new Date(T0).toISOString(),
-    lastActiveAt: new Date(T0).toISOString(),
+    finalActivityAt: new Date(T0).toISOString(),
     lastResumedAt: null,
     archived: false,
     workState: null,

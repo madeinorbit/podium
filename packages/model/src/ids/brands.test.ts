@@ -95,7 +95,7 @@ const EMPTY_ID_PAYLOADS: Array<
       cwd: '/w',
       status: 'live',
       createdAt: 'now',
-      lastActiveAt: 'now',
+      finalActivityAt: 'now',
       origin: { kind: 'spawn' },
       archived: false,
       accountId: '',

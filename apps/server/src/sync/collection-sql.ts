@@ -11,8 +11,9 @@
  *    `SessionRecords.fromRows`);
  *  - a session's `finalState` is the row's `final_state_json`, written when the
  *    session stops (POD-9451);
- *  - a session's `lastActiveAt` is the published activity time, which the
- *    synced record carries;
+ *  - a session's `finalActivityAt` is the row's `final_activity_at`; a row the build
+ *    before that column wrote has none and reads as its creation time, as its
+ *    record does;
  *  - a deleted session has no record.
  *
  * Those three-table reads serve no index, so a rule that asks whether a
@@ -156,7 +157,12 @@ const SESSION_FIELDS: Fields = {
   issueId: plain(sessions, sessions.issueId),
   refIssueId: plain(sessions, sessions.refIssueId),
   agentKind: plain(sessions, sessions.agentKind),
-  lastActiveAt: plain(sessions, sessions.lastActiveAt),
+  // The expression `idx_sessions_final_activity` indexes; repeat it exactly.
+  finalActivityAt: () => ({
+    sql: `coalesce(${col(sessions.finalActivityAt)}, ${col(sessions.createdAt)})`,
+    type: 'timestamp',
+    notNull: true,
+  }),
   offer: () => ({ sql: sessionOffer(), type: 'timestamp' }),
   finalState: (d) => ({ sql: d.jsonObject(col(sessions.finalStateJson)), type: 'json' }),
 }

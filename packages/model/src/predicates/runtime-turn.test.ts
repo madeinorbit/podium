@@ -4,7 +4,8 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { type AgentRuntimeState, hasTurnEnded, isTurnOpen, withTurnMarker } from './session'
+import type { AgentRuntimeState } from '../entities/session'
+import { hasTurnEnded, isTurnOpen, withTurnMarker } from './runtime-turn'
 
 const state = (
   phase: AgentRuntimeState['phase'],

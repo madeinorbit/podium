@@ -749,9 +749,6 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
       now,
       failMessagesToRemovedSessions: async (scope, sessionIds, opts) =>
         await messages.failMessagesToRemovedSessions(scope, sessionIds, opts),
-      // The stop rule's input (POD-8055): the saved activity, read in the park's transaction.
-      savedActivity: async (sessionId) =>
-        (await store.savedReadings.sessionActivities([sessionId])).get(sessionId)?.value,
     },
     recordParticipation: async (writer, issueId, user, via) =>
       await issues.attention.recordParticipation(writer, issueId, user, via),
@@ -2109,8 +2106,6 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
         leftToMachine,
         mayHaveArrived,
       ),
-    savedActivity: async (sessionId) =>
-      (await store.savedReadings.sessionActivities([sessionId])).get(sessionId)?.value,
     arbitrate: (writer) => issueArbitration.wrap(writer),
   })
   // One transaction around an attach: the new issue, its edge, the session's row, the cleanup.
@@ -2152,7 +2147,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
       ),
     executionFacts: {
       rows: async (ids) => await readIssues(store.issues, ids),
-      store: { grants: store.grants, sessions: store.sessions },
+      store: { grants: store.grants, sessions: store.sessions, savedReadings: store.savedReadings },
     },
     mailVisibleIds: async (capability, ids) => await messageGate.visibleMailIds(capability, ids),
     // Starting work in a task's worktree needs `use` there (POD-6296, Q4).

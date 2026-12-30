@@ -4,6 +4,7 @@ import type { ApiServices } from '../api-services'
 import { composedLedgerOf } from '../ledger-composition'
 import type { SessionStore } from '../store'
 import { afterCommit } from '../store/executor/executor'
+import { saveAgentState } from './agent-state-body'
 import type { EffectOnceDataContext, EffectOnceScenario } from './effect-once-scenarios'
 import { seedSessionRow } from './session-row-seed'
 
@@ -39,14 +40,14 @@ async function seed(store: SessionStore, machineId: MachineId): Promise<void> {
         exitCode: null,
         durableLabel: 'podium-retract-crash',
         createdAt: AT,
-        lastActiveAt: AT,
+        finalActivityAt: AT,
         lastResumedAt: null,
         archived: false,
         workState: null,
         machineId,
-        agentState: { phase: 'working', since: AT, nativeSubagentCount: 0 },
       }),
   })
+  await saveAgentState(store, RETRACT_SESSION, { state: 'working', since: AT })
 }
 
 type Step = (

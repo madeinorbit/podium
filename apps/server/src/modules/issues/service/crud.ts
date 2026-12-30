@@ -1667,8 +1667,8 @@ export class IssueCrudModule {
     let latest = floor
     for (const other of covered) {
       if (other.updatedAt > latest) latest = other.updatedAt
-      for (const session of await this.store.sessionsFor(other)) {
-        if (session.lastActiveAt > latest) latest = session.lastActiveAt
+      for (const { turnFinishedAt } of await this.store.factsFor(other)) {
+        if (turnFinishedAt !== null && turnFinishedAt > latest) latest = turnFinishedAt
       }
     }
     return latest

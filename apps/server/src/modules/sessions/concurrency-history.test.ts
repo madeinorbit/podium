@@ -1,4 +1,4 @@
-import { type AgentRuntimeState, asMachineId, asSessionId } from '@podium/model'
+import { type AgentState, asMachineId, asSessionId } from '@podium/model'
 import type { SqlDatabase } from '@podium/runtime/sqlite'
 import { describe, expect, it } from 'vitest'
 import type { SessionStore } from '../../store'
@@ -18,7 +18,12 @@ import {
 } from './concurrency-history'
 import type { Session } from './session'
 
-const RECORDED = { status: 'live' as const, agentKind: 'codex', cwd: '/repo' }
+const RECORDED = {
+  status: 'live' as const,
+  agentKind: 'codex',
+  cwd: '/repo',
+  news: undefined,
+}
 
 const NOW = Date.parse('2026-08-06T18:00:00.000Z')
 
@@ -36,8 +41,8 @@ function event(at: number, count: number, id = 1): PodiumEventRecord {
 const CONNECTED = asMachineId('concurrency-connected')
 const DROPPED = asMachineId('concurrency-dropped')
 
-function state(phase: AgentRuntimeState['phase']): AgentRuntimeState {
-  return { phase, since: new Date(NOW).toISOString(), nativeSubagentCount: 0 }
+function state(state: AgentState['state']): AgentState {
+  return { state, since: new Date(NOW).toISOString() }
 }
 
 interface FakeSession {
@@ -45,15 +50,15 @@ interface FakeSession {
   status: Session['status']
   machineId: Session['machineId']
   archived: boolean
-  lastActiveAt: string
-  /** Non-optional so these rows can also stand in as a `stateChanged` payload's
+  finalActivityAt: string
+  /** Non-optional so these rows can also stand in as an `agentStateSaved` payload's
    *  `next`, which is always a state. */
-  agentState: AgentRuntimeState
+  agentState: AgentState
 }
 
 let nextFake = 0
 function live(
-  phase: AgentRuntimeState['phase'],
+  doing: AgentState['state'],
   sessionId = asSessionId(`concurrency-${++nextFake}`),
 ): FakeSession {
   return {
@@ -61,8 +66,8 @@ function live(
     status: 'live',
     machineId: CONNECTED,
     archived: false,
-    lastActiveAt: new Date(NOW).toISOString(),
-    agentState: state(phase),
+    finalActivityAt: new Date(NOW).toISOString(),
+    agentState: state(doing),
   }
 }
 
@@ -70,7 +75,7 @@ it('keeps the parent count after a savepoint rollback and retries after a batch 
   const store = await openTestStore(':memory:')
   const session = live('idle')
   const history = new AgentConcurrencyHistory({
-    sessions: () => [session],
+    sessions: async () => [session],
     machineConnected: (id) => id === CONNECTED,
     events: store.events,
     bus: new EventBus(),
@@ -143,7 +148,7 @@ describe('buildAgentConcurrencyHistory', () => {
 })
 
 describe('AgentConcurrencyHistory', () => {
-  it('records only changes to the working/compacting fleet count', async () => {
+  it('records only changes to the working fleet count, an agent whose own agents work included', async () => {
     const bus = new EventBus()
     const sessions: FakeSession[] = []
     const rows: PodiumEventRecord[] = []
@@ -157,7 +162,7 @@ describe('AgentConcurrencyHistory', () => {
       listKindSubjectSinceWithPrior: async () => rows,
     }
     const history = new AgentConcurrencyHistory({
-      sessions: () => sessions,
+      sessions: async () => sessions,
       machineConnected: (id) => id === CONNECTED,
       events,
       bus,
@@ -167,24 +172,27 @@ describe('AgentConcurrencyHistory', () => {
 
     const session = live('working')
     sessions.push(session)
-    bus.emit('session.stateRecorded', {
+    await bus.emitDurable('session.agentStateSaved', {
       ...RECORDED,
       sessionId,
       prev: undefined,
       next: session.agentState,
     })
-    session.agentState = state('compacting')
-    bus.emit('session.stateRecorded', {
+    session.agentState = {
+      ...state('idle'),
+      waitingOn: { agents: 1, commands: 0, timers: 0 },
+    }
+    await bus.emitDurable('session.agentStateSaved', {
       ...RECORDED,
       sessionId,
       prev: state('working'),
       next: session.agentState,
     })
     session.agentState = state('idle')
-    bus.emit('session.stateRecorded', {
+    await bus.emitDurable('session.agentStateSaved', {
       ...RECORDED,
       sessionId,
-      prev: state('compacting'),
+      prev: { ...state('idle'), waitingOn: { agents: 1, commands: 0, timers: 0 } },
       next: session.agentState,
     })
 
@@ -213,7 +221,7 @@ describe('AgentConcurrencyHistory', () => {
       listKindSubjectSinceWithPrior: async () => rows,
     }
     const history = new AgentConcurrencyHistory({
-      sessions: () => sessions,
+      sessions: async () => sessions,
       machineConnected: (id) => id === CONNECTED,
       events,
       bus,
@@ -225,7 +233,7 @@ describe('AgentConcurrencyHistory', () => {
     // itself has to move the count.
     const dead = sessions[0]
     if (dead) dead.status = 'exited'
-    bus.emit('session.exited', { sessionId: asSessionId('s1'), code: 1 })
+    await bus.emitSettled('session.exited', { sessionId: asSessionId('s1'), code: 1 })
 
     expect(rows.map((row) => row.payload)).toEqual([{ count: 1 }, { count: 0 }])
     history.dispose()
@@ -237,7 +245,7 @@ describe('a saved time does not decide the count', () => {
     const old = new Date(NOW - 3_600_000).toISOString()
     const quiet = {
       ...live('working'),
-      lastActiveAt: old,
+      finalActivityAt: old,
       agentState: { ...state('working'), since: old },
     }
     expect(workingAgentCount([quiet])).toBe(0)
@@ -369,7 +377,10 @@ describe('workingAgentCount', () => {
       workingAgentCount(
         [
           live('working'),
-          live('compacting'),
+          {
+            ...live('idle'),
+            agentState: { ...state('idle'), waitingOn: { agents: 1, commands: 0, timers: 0 } },
+          },
           live('idle'),
           { ...live('working'), status: 'exited' },
           { ...live('working'), status: 'hibernated' },

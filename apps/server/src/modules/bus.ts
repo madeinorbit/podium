@@ -1,7 +1,6 @@
 import { createLogger } from '@podium/logger'
 import type {
   AgentKind,
-  AgentRuntimeState,
   AgentState,
   ConversationSummaryWire,
   HarnessAgent,
@@ -14,12 +13,7 @@ import type {
   TranscriptItem,
   UserId,
 } from '@podium/model'
-import type {
-  AgentObservation,
-  MachineConditionPayload,
-  SessionOpenUrlMessage,
-  TopicPayload,
-} from '@podium/protocol'
+import type { MachineConditionPayload, SessionOpenUrlMessage, TopicPayload } from '@podium/protocol'
 import type { SessionCwdReport } from '@podium/protocol/daemon'
 import { runAtRoot } from '../store/executor/context'
 import { afterCommit } from '../store/executor/executor'
@@ -56,23 +50,6 @@ export interface EventMap {
     prev: AgentState | undefined
     next: AgentState
     news: AgentNews | undefined
-  }
-  /** Database-only phase observations, awaited in the report's transaction. External
-   *  reactions use `session.stateChanged` after the report commits. */
-  'session.stateRecorded': EventMap['session.stateChanged'] & {
-    status: SessionMeta['status']
-    agentKind: string
-    cwd: string
-  }
-  /** A session's agent runtime state changed (daemon agentState message). */
-  'session.stateChanged': {
-    sessionId: SessionId
-    prev: AgentRuntimeState | undefined
-    /** Owning human for per-user attention routing; absent events fail closed. */
-    ownerUserId?: UserId
-    next: AgentRuntimeState
-    /** Present only for a v1 accepted causal live transition. */
-    observation?: AgentObservation
   }
   /** A new session's first run was handed to its machine (POD-8068), in the machine process,
    *  after the hand-over's commit. Resumes and reattaches do not fire it. */

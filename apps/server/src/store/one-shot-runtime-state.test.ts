@@ -2,7 +2,12 @@
  * ingress, durable gate, session projection and client publication. Only the hosted
  * runner is fake. */
 import { createHash } from 'node:crypto'
-import { type AgentRuntimeState, asAccountId, firstAdminMemberId } from '@podium/model'
+import {
+  type AgentRuntimeState,
+  type AgentState,
+  asAccountId,
+  firstAdminMemberId,
+} from '@podium/model'
 import { CLIENT_WIRE_VERSION, type ServerMessage } from '@podium/protocol'
 import type { ControlMessage, DaemonMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -23,6 +28,7 @@ import {
   testTurnPosturePort,
 } from '../../../daemon/src/test-support/harness-drivers'
 import { SessionRegistry } from '../live/relay'
+import { agentStateNow, newForm } from '../test-support/agent-state-body'
 import { attachTestClient } from '../test-support/client-transport'
 import { daemonAgentState } from '../test-support/daemon-agent-state'
 import { attachHostDaemon } from '../test-support/host-daemon'
@@ -195,27 +201,18 @@ async function fixture() {
     await relayFeed(registry).flush()
   }
   const localState = () => handle.state()
-  const projectedState = async () =>
-    (await registry.live.sessions.sessionById(sessionId))?.agentState
-  const publishedStates = () =>
-    clients.flatMap((frame) =>
-      frame.type === 'feedDelta'
-        ? frame.changes.flatMap((change) =>
-            change.entity === 'session' &&
-            change.entityId === sessionId &&
-            change.op === 'upsert' &&
-            change.value?.agentState
-              ? [change.value.agentState]
-              : [],
-          )
-        : [],
-    )
+  const saved: AgentState[] = []
+  registry.bus.on('session.agentStateSaved', (event) => void saved.push(event.next))
+  const projectedState = async () => await agentStateNow(registry.sessionStore, sessionId)
+  const publishedStates = () => saved
   async function agree(expected: Partial<AgentRuntimeState>) {
     const local = await localState()
     expect(local).toMatchObject(expected)
-    const canonical = { ...local, workingMsTotal: local.workingMsTotal ?? 0 }
-    expect(await projectedState()).toEqual(canonical)
-    await vi.waitFor(() => expect(publishedStates().at(-1)).toEqual(canonical))
+    const { turnFinishedAt: _, ...canonical } = newForm(local)
+    expect(await projectedState()).toMatchObject(canonical)
+    // The first one is replayed history, which starts nothing.
+    const last = publishedStates().at(-1)
+    if (last) expect(last).toMatchObject(canonical)
     expect(controls.some((frame) => frame.type === 'runtimeWatch')).toBe(false)
   }
   function input(id: string, structured = false): TurnInput {
@@ -285,7 +282,7 @@ describe('one-shot runtime state publication', () => {
     turn.finish({ harnessSessionId: 'done', output: 'done' })
     await f.forward()
     await f.agree({ phase: 'idle', idle: { kind: 'done' }, workingMsTotal: 1000 })
-    expect(f.publishedStates().map((state) => state.phase)).toEqual(['idle', 'working', 'idle'])
+    expect(f.publishedStates().map((state) => state.state)).toEqual(['working', 'idle'])
     // The state stays on the daemon, which reports it whole (POD-7682): no state event is stored.
     expect(
       (await f.registry.sessionStore.events.listRuntimeEvents(f.handle.binding.sessionId)).filter(

@@ -100,7 +100,7 @@ async function writeSession(store: SessionStore, n: number, owner: string, machi
     spawnFailure: null,
     durableLabel: `label-${id}`,
     createdAt: new Date(Date.parse(AT) - (SESSIONS - n) * 60_000).toISOString(),
-    lastActiveAt: AT,
+    finalActivityAt: AT,
     geometry: { cols: 120, rows: 40 },
     archived: n % 4 === 0,
     workState: null,

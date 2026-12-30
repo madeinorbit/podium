@@ -104,7 +104,7 @@ export async function seedDockShell(registry: DockStore, state: DockSeed): Promi
           exitCode: 0,
           durableLabel: 'podium-dock-claim',
           createdAt: '2026-12-01T00:00:00.000Z',
-          lastActiveAt: '2026-12-01T00:00:00.000Z',
+          finalActivityAt: '2026-12-01T00:00:00.000Z',
           lastResumedAt: null,
           archived: false,
           workState: null,

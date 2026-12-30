@@ -312,7 +312,7 @@ async function seedSameIds(
             exitCode: 0,
             durableLabel: `podium-${ONLY_A_SESSION}`,
             createdAt: at,
-            lastActiveAt: at,
+            finalActivityAt: at,
             lastResumedAt: null,
             archived: false,
             workState: null,

@@ -779,7 +779,7 @@ const SESSION_ROWS: readonly MatrixRow[] = [
     id: ROW.daemonObservedRuntime,
     section: 'sessions',
     title:
-      'Daemon-observed runtime (status, exitCode, epoch, geometry, resumable, transcriptAvailable, busy, agentState, agentColor, clientCount, activity timestamps)',
+      'Daemon-observed runtime (status, exitCode, epoch, geometry, resumable, transcriptAvailable, busy, final values, agentColor, clientCount, activity timestamps)',
     sites: ['packages/model/src/entities/session.ts'],
     home: 'daemon-then-server',
     idMinting: 'n/a',

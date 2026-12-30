@@ -1,4 +1,5 @@
 import {
+  type AgentState,
   asSessionId,
   type IssueDeckNode,
   type IssueId,
@@ -11,7 +12,7 @@ import { afterEach, expect, it } from 'vitest'
 import type { IssueRow } from '../../../store'
 import { TEST_MACHINE_ID } from '../../../test-support/machine-id'
 import { openTestStore } from '../../../test-support/open-test-store'
-import { sessionReadPorts } from '../../../test-support/session-facts'
+import { type FixtureSession, sessionReadPorts } from '../../../test-support/session-facts'
 import { IssueService } from '.'
 import { issueTestPlumbing } from './test-plumbing'
 
@@ -25,7 +26,7 @@ async function fixture(connected?: ReadonlySet<MachineId>) {
   stores.push(store)
   await store.repos.addRepo('/repo', TEST_MACHINE_ID)
   await store.repos.setRepoPrefix(TEST_MACHINE_ID, '/repo', 'POD')
-  const sessions: SessionMeta[] = []
+  const sessions: FixtureSession[] = []
   const hiddenSessions = new Set<SessionId>()
   const ports = sessionReadPorts(() => sessions)
   const svc = await IssueService.create({
@@ -52,8 +53,8 @@ async function fixture(connected?: ReadonlySet<MachineId>) {
       ...(parentId ? { parentId } : {}),
       startNow: false,
     })
-  const seat = (id: string, issueId: IssueId, patch: Partial<SessionMeta> = {}) => {
-    const s: SessionMeta = {
+  const seat = (id: string, issueId: IssueId, patch: Partial<FixtureSession> = {}) => {
+    const s: FixtureSession = {
       sessionId: asSessionId(id),
       issueId,
       agentKind: 'codex',
@@ -62,7 +63,7 @@ async function fixture(connected?: ReadonlySet<MachineId>) {
       machineId: TEST_MACHINE_ID,
       status: 'live',
       createdAt: '2026-10-15T00:00:00.000Z',
-      lastActiveAt: '2026-10-15T00:00:00.000Z',
+      finalActivityAt: '2026-10-15T00:00:00.000Z',
       origin: { kind: 'spawn' },
       archived: false,
       ...patch,
@@ -74,12 +75,9 @@ async function fixture(connected?: ReadonlySet<MachineId>) {
 }
 
 const flatten = (root: IssueDeckNode): IssueDeckNode[] => [root, ...root.children.flatMap(flatten)]
-const agentState = (
-  phase: NonNullable<SessionMeta['agentState']>['phase'],
-): NonNullable<SessionMeta['agentState']> => ({
-  phase,
+const agentState = (state: AgentState['state']): AgentState => ({
+  state,
   since: '2026-10-15T00:00:00.000Z',
-  nativeSubagentCount: 0,
 })
 
 it('orders nested phases, rolls up shared words and counts leaves without phase units', async () => {
@@ -139,20 +137,23 @@ it('shows marker-derived seats and shared session words, excluding non-roster se
   const coordinator = seat('coordinator', root.id)
   const lead = seat('lead', phase.id, { status: 'hibernated' })
   const worker = seat('worker', task.id, {
-    agentState: agentState('compacting'),
+    agentState: {
+      ...agentState('idle'),
+      waitingOn: { agents: 1, commands: 0, timers: 0 },
+    },
     model: 'configured',
     observedModel: 'actual',
   })
   seat('helper', task.id, {
     offer: { message: 'Review ready', actions: [], createdAt: '2026-10-15T00:00:00.000Z' },
   })
-  seat('archived', task.id, { archived: true, agentState: agentState('errored') })
+  seat('archived', task.id, { archived: true, agentState: agentState('error') })
   seat('shell', task.id, { agentKind: 'shell' })
   const parked = {
     status: 'hibernated' as const,
     resume: { kind: 'codex' as const, value: 'same' },
   }
-  seat('old', task.id, { ...parked, lastActiveAt: '2026-10-14T00:00:00.000Z' })
+  seat('old', task.id, { ...parked, finalActivityAt: '2026-10-14T00:00:00.000Z' })
   seat('new', task.id, parked)
   await svc.crud.setCoordinator(svc.reports.store.serverWriter, root.id, coordinator.sessionId)
   await svc.crud.setCoordinator(svc.reports.store.serverWriter, phase.id, lead.sessionId)
@@ -181,12 +182,12 @@ it('asks only through a live coordinator, and escalates delegate exceptions (POD
   const task = await create('Task', root.id)
   const reviewed = await create('Reviewed', root.id)
   const coordinator = seat('coordinator', root.id, {
-    agentState: { ...agentState('idle'), idle: { kind: 'done' } },
+    agentState: { ...agentState('idle'), outcome: 'done' },
   })
   seat('worker', task.id, { agentState: agentState('working') })
   // The ask a coordinator answers by mail: an offer. A plain question asks nobody (POD-9385).
   const offer = { message: 'Ready', actions: [], createdAt: '2026-10-15T00:00:00.000Z' }
-  const plainQuestion = { ...agentState('idle'), idle: { kind: 'question' as const } }
+  const plainQuestion: AgentState = { ...agentState('idle'), outcome: 'done' }
   const asking = seat('asking', reviewed.id, { agentState: plainQuestion })
   await svc.crud.setCoordinator(svc.reports.store.serverWriter, root.id, coordinator.sessionId)
   const words = async () => {
@@ -198,9 +199,9 @@ it('asks only through a live coordinator, and escalates delegate exceptions (POD
   asking.offer = offer
   expect(await words()).toEqual({ root: 'working', reviewed: 'needs-you' })
   asking.offer = undefined
-  asking.agentState = agentState('needs_user')
+  asking.agentState = agentState('blocked')
   expect(await words()).toEqual({ root: 'needs-you', reviewed: 'needs-you' })
-  asking.agentState = agentState('errored')
+  asking.agentState = agentState('error')
   expect(await words()).toEqual({ root: 'error', reviewed: 'error' })
   asking.agentState = plainQuestion
   asking.offer = offer
@@ -277,7 +278,7 @@ it.each([
   await svc.crud.update(svc.reports.store.serverWriter, external.id, { archived: true })
   await svc.hierarchy.addDep(svc.reports.store.serverWriter, visible.id, hidden.id)
   await svc.hierarchy.addDep(svc.reports.store.serverWriter, visible.id, external.id)
-  seat('private-session', hidden.id, { agentState: agentState('errored') })
+  seat('private-session', hidden.id, { agentState: agentState('error') })
   const mayRead = (id: string) => id !== hidden.id && id !== external.id
   const deck = await svc.reports.deck(root.id, {
     viewer: () => null,
@@ -321,7 +322,7 @@ it('includes pending permission asks in session and task words', async () => {
 it('cannot expose a private session through a seat, word, or provenance proposal', async () => {
   const { svc, create, seat, hiddenSessions } = await fixture()
   const root = await create('Mission')
-  const privateSession = seat('private', root.id, { agentState: agentState('errored') })
+  const privateSession = seat('private', root.id, { agentState: agentState('error') })
   hiddenSessions.add(privateSession.sessionId)
   await svc.crud.create(svc.reports.store.serverWriter, {
     repoPath: '/repo',
@@ -346,7 +347,7 @@ it('collapses parked twins across deck boundaries without letting a private twin
     resume,
     refIssueId: root.id,
     refLetter: 'A',
-    lastActiveAt: '2026-10-14T00:00:00.000Z',
+    finalActivityAt: '2026-10-14T00:00:00.000Z',
   })
   const current = seat('current', elsewhere.id, { status: 'hibernated', resume })
   await svc.crud.create(svc.reports.store.serverWriter, {

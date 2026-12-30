@@ -50,7 +50,7 @@ const session = (id: string, spawnedBy: string | null = null): SessionRow => ({
   spawnFailure: null,
   durableLabel: `label-${id}`,
   createdAt: '2026-10-15T00:00:00.000Z',
-  lastActiveAt: '2026-10-15T00:00:00.000Z',
+  finalActivityAt: '2026-10-15T00:00:00.000Z',
   geometry: { cols: 80, rows: 24 },
   archived: false,
   workState: null,

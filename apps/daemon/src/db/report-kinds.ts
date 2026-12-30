@@ -7,7 +7,7 @@
  * - `sessionAgentState`: the generic table, one per session (POD-9448), so its value is stamped
  *   with `observedAt` like every source of a saved reading. Reported again it is `replayed`: the
  *   server stores the value and starts no reactions for it. Two values are equal when their
- *   `state` is: the old form beside it never causes a report;
+ *   `state` is: a last value from before POD-9453 holds the old form beside it;
  * - `sessionObserverIdentity` (POD-7757): the lease of each `observation_checkpoints` row (its
  *   provider, provider session id, binding version and generation); the checkpoint itself is
  *   never reported.
@@ -37,8 +37,7 @@
  * from and removes them.
  */
 import { isDeepStrictEqual } from 'node:util'
-import type { ObservedAgentState } from '@podium/harness'
-import { type AgentRuntimeState, recordOf } from '@podium/model'
+import { recordOf } from '@podium/model'
 import {
   equalMachineQuota,
   gitRefTipKey,
@@ -112,16 +111,6 @@ export interface DaemonReports {
 }
 
 const byDatabase = new WeakMap<DaemonDatabase, DaemonReports>()
-
-/**
- * The old agent state as it leaves the machine (POD-8052): without how sure (`stateConfidence`)
- * and when (`stateObservedAt`) it was last observed; `stateSource` stays. Every
- * `sessionAgentState` report holds this form.
- */
-export function reportedAgentState(state: ObservedAgentState): AgentRuntimeState {
-  const { stateObservedAt: _at, stateConfidence: _confidence, ...rest } = state
-  return rest
-}
 
 /**
  * The machine report store of the database `reports` writes to, with every kind of this daemon

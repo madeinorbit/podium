@@ -34,7 +34,7 @@ export function followUpSessionRow(id: string, machineId: string, owner: string)
     exitCode: null,
     durableLabel: `podium-${id}`,
     createdAt: FOLLOW_UP_AT,
-    lastActiveAt: FOLLOW_UP_AT,
+    finalActivityAt: FOLLOW_UP_AT,
     lastResumedAt: null,
     archived: false,
     workState: null,

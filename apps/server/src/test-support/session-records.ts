@@ -1,6 +1,11 @@
 import type { SessionId } from '@podium/model'
 import { isIssueMember, isMemberCwd } from '../issue-util'
-import { type SessionRecordReads, type SessionSubject, subjectFacts } from '../modules/sessions/records'
+import { presentOf } from '../modules/live-readings/session-now'
+import {
+  type SessionRecordReads,
+  type SessionSubject,
+  subjectFacts,
+} from '../modules/sessions/records'
 import type { Session } from '../modules/sessions/session'
 
 /**
@@ -11,10 +16,12 @@ import type { Session } from '../modules/sessions/session'
  * registry.
  */
 export function residentRecords(sessions: ReadonlyMap<SessionId, Session>): SessionRecordReads {
-  const where = (match: (s: Session) => boolean): SessionSubject[] => [...sessions.values()].filter(match)
+  const where = (match: (s: Session) => boolean): SessionSubject[] =>
+    [...sessions.values()].filter(match)
   return {
     all: async () => where(() => true),
-    issueMembers: async (worktreePath, issueId) => where((s) => isIssueMember(worktreePath, issueId, s)),
+    issueMembers: async (worktreePath, issueId) =>
+      where((s) => isIssueMember(worktreePath, issueId, s)),
     issueMembersMany: async (issues) =>
       new Map(
         issues.map((issue) => [
@@ -22,7 +29,8 @@ export function residentRecords(sessions: ReadonlyMap<SessionId, Session>): Sess
           where((s) => isIssueMember(issue.worktreePath, issue.issueId, s)),
         ]),
       ),
-    underPath: async (worktreePath) => (worktreePath ? where((s) => isMemberCwd(worktreePath, s.cwd)) : []),
+    underPath: async (worktreePath) =>
+      worktreePath ? where((s) => isMemberCwd(worktreePath, s.cwd)) : [],
     onMachine: async (machineId) => where((s) => s.machineId === machineId),
     withStatuses: async (statuses) => where((s) => statuses.includes(s.status)),
     withIdPrefix: async (prefix) => (prefix ? where((s) => s.sessionId.startsWith(prefix)) : []),
@@ -31,12 +39,16 @@ export function residentRecords(sessions: ReadonlyMap<SessionId, Session>): Sess
     birthRefCandidates: async (ref) =>
       where((s) => ('draft' in ref ? s.refDraft === ref.draft : s.refLetter === ref.letter)),
     page: async (after, limit) => {
-      const all = [...sessions.values()].filter((s) => s.sessionId > after).sort((a, b) => (a.sessionId < b.sessionId ? -1 : 1))
+      const all = [...sessions.values()]
+        .filter((s) => s.sessionId > after)
+        .sort((a, b) => (a.sessionId < b.sessionId ? -1 : 1))
       const subjects = all.slice(0, limit)
       return { subjects, next: all.length > limit ? subjects.at(-1)?.sessionId : undefined }
     },
-    withResume: async (resume) => where((s) => s.resume?.kind === resume.kind && s.resume.value === resume.value),
-    referencingIssues: async (issueIds) => where((s) => s.refIssueId !== null && issueIds.includes(s.refIssueId)),
+    withResume: async (resume) =>
+      where((s) => s.resume?.kind === resume.kind && s.resume.value === resume.value),
+    referencingIssues: async (issueIds) =>
+      where((s) => s.refIssueId !== null && issueIds.includes(s.refIssueId)),
     seatFacts: async (query) => {
       const issueIds = new Set(query.issueIds ?? [])
       const sessionIds = new Set(query.sessionIds ?? [])
@@ -46,7 +58,7 @@ export function residentRecords(sessions: ReadonlyMap<SessionId, Session>): Sess
           sessionIds.has(s.sessionId) ||
           (!!s.issueId && issueIds.has(s.issueId)) ||
           resumes.some((r) => s.resume?.kind === r.kind && s.resume.value === r.value),
-      ).map(subjectFacts)
+      ).map((s) => ({ ...subjectFacts(s), ...presentOf({ ...s, status: s.status }, undefined) }))
     },
     childrenOf: async (parentIds) => {
       const values = new Set(parentIds.map((id) => `session:${id}`))

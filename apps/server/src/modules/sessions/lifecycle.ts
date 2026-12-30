@@ -67,7 +67,12 @@ import { resolveShellOwningIssue } from '../shells/service'
 import type { SessionClientControl } from './client-control'
 import type { ReportAfterCommit, SessionDaemonLifecycle } from './daemon-lifecycle'
 import type { SessionDaemonProjection } from './daemon-projection'
-import { type SessionFacts, SessionFactsReader, type SessionSeatFacts } from './facts'
+import {
+  type SessionFacts,
+  SessionFactsReader,
+  type SessionSeatFacts,
+  type SessionStoredFacts,
+} from './facts'
 import type { AnswerChoice, InboxPrincipalReference, SessionInbox } from './inbox'
 import type { SessionIssueWorkflowPort } from './issue-workflow-port'
 import { type LifecycleSnapshot, snapshotOf } from './lifecycle-wish'
@@ -530,7 +535,7 @@ export class SessionLifecycle {
    * always resident. For the readers that only ever act on running sessions
    * (nudge targets, worktree guards, live counts).
    */
-  residentRunningFacts(): SessionFacts[] {
+  residentRunningFacts(): SessionStoredFacts[] {
     return this.facts.running()
   }
 

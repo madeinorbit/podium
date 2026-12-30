@@ -40,7 +40,7 @@ describe('session upsert rebase seam', () => {
       spawnFailure: null,
       durableLabel: 'podium-session-rebase-seam',
       createdAt: '2026-08-20T00:00:00.000Z',
-      lastActiveAt: '2026-08-20T00:00:00.000Z',
+      finalActivityAt: '2026-08-20T00:00:00.000Z',
       geometry: { cols: 120, rows: 40 },
       archived: false,
       workState: null,

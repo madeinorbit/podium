@@ -78,7 +78,7 @@ const session = (id: string, resumeValue: string): SessionRow => ({
   spawnFailure: null,
   durableLabel: `label-${id}`,
   createdAt: '2026-01-01T00:00:00Z',
-  lastActiveAt: '2026-01-01T00:00:00Z',
+  finalActivityAt: '2026-01-01T00:00:00Z',
   geometry: { cols: 80, rows: 24 },
   archived: false,
   workState: null,

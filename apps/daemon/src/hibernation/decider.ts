@@ -372,7 +372,7 @@ export class HibernationDecider {
         // The reaper never sees a freed worktree: freeing goes through stop, which parks first.
         worktreeFreed: false,
         quietMs: shellQuietMs(now, {
-          lastActiveAt: session.lastActiveAt,
+          finalActivityAt: session.lastActiveAt,
           lastResumedAtMs: session.lastResumedAtMs,
           lastInputAtMs: session.lastInputAtMs,
           lastOutputAtMs: session.lastOutputAtMs,

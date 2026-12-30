@@ -32,7 +32,7 @@ import { type AgentStateStore, openAgentStateStore, SESSION_AGENT_STATE } from '
 import { connectionOf } from './connection'
 import { DAEMON_MIGRATIONS } from './drizzle-manifest.generated'
 import { openDaemonDatabase } from './open'
-import { machineReportsOf, reportedAgentState } from './report-kinds'
+import { machineReportsOf } from './report-kinds'
 import type { ReportStore } from './reports'
 
 const T0 = Date.parse('2026-12-01T10:00:00.000Z')
@@ -76,11 +76,17 @@ const write = (
 ) => {
   const agent = agentStateFromRuntime(state, store.readAgent(id))
   store.write(id, state, agent)
-  return store.report(id, agent, state, { replayed: replayed === true })
+  return store.report(id, agent, { replayed: replayed === true })
 }
 
-/** A state as it leaves the machine. */
-const sent = (state: ObservedAgentState) => reportedAgentState(state)
+/** A state as it leaves the machine: in the new form, which has no place for the observation. */
+const sent = (state: ObservedAgentState) => agentStateFromRuntime(state)
+/** As a daemon from before the new form kept it. */
+const oldReported = ({
+  stateObservedAt: _at,
+  stateConfidence: _confidence,
+  ...state
+}: ObservedAgentState) => state
 
 const waiting = (reports: ReportStore) =>
   reports
@@ -100,8 +106,8 @@ const holdsNoObservation = (reports: ReportStore) => {
   const texts = storedTexts(reports)
   expect(texts.length).toBeGreaterThan(0)
   for (const text of texts) {
-    expect(text).not.toContain('stateObservedAt')
-    expect(text).not.toContain('stateConfidence')
+    for (const key of ['stateObservedAt', 'stateConfidence', 'stateSource', 'nativeSubagentCount'])
+      expect(text).not.toContain(key)
   }
 }
 
@@ -142,21 +148,20 @@ describe('the agent state store (POD-8033, POD-8052)', () => {
   it('writes every state as observed and reports only real changes, without the observation (2, 4)', () => {
     const reports = open()
     const store = openAgentStateStore(reports.db, reports)
-    expect(write(store, 's', working(0))?.runtime).toEqual(sent(working(0)))
+    expect(write(store, 's', working(0))?.state).toEqual(sent(working(0)))
     const issued = reports.issued()
     expect(write(store, 's', working(1_000, {}, 'hook'))).toBeUndefined()
     expect(store.read('s')).toEqual(working(1_000, {}, 'hook'))
-    expect(store.reported('s')?.runtime).toEqual(sent(working(0)))
+    expect(store.reported('s')?.state).toEqual(sent(working(0)))
     expect(reports.issued()).toBe(issued)
-    expect(waiting(reports).map((body) => body.runtime)).toEqual([sent(working(0))])
+    expect(waiting(reports).map((body) => body.state)).toEqual([sent(working(0))])
 
-    // A real change one millisecond later, with the source of that moment.
+    // A real change one millisecond later.
     const changed = working(1_001, { workingMsTotal: 1 }, 'hook')
-    expect(write(store, 's', changed)?.runtime).toEqual(sent(changed))
+    expect(write(store, 's', changed)?.state).toEqual(sent(changed))
     expect(store.read('s')).toEqual(changed)
-    expect(store.reported('s')?.runtime).toEqual(sent(changed))
-    expect(store.reported('s')?.runtime?.stateSource).toBe('hook')
-    expect(waiting(reports).map((body) => body.runtime)).toEqual([sent(changed)])
+    expect(store.reported('s')?.state).toEqual(sent(changed))
+    expect(waiting(reports).map((body) => body.state)).toEqual([sent(changed)])
     holdsNoObservation(reports)
     closeTestReportStore(reports)
   })
@@ -173,7 +178,6 @@ describe('the agent state store (POD-8033, POD-8052)', () => {
     expect(reports.issued()).toBe(issued)
     expect(waiting(reports)).toHaveLength(1)
     expect(store.read('s')?.stateObservedAt).toBe(atMs(1_800_000))
-    expect(store.reported('s')?.runtime?.stateSource).toBe('hook')
     closeTestReportStore(reports)
   })
 
@@ -207,13 +211,12 @@ describe('the agent state store (POD-8033, POD-8052)', () => {
     expect(again).toHaveLength(2)
     expect(again.find((body) => body.sessionId === 'a')).toEqual({
       sessionId: 'a',
-      state: store.readAgent('a'),
-      runtime: sent(working(0)),
+      state: sent(working(0)),
       observedAt: expect.any(String),
       replayed: true,
     })
-    expect(store.reported('a')?.runtime).toEqual(sent(working(0)))
-    expect(store.reported('b')?.runtime).toEqual(sent(store.read('b')!))
+    expect(store.reported('a')?.state).toEqual(sent(working(0)))
+    expect(store.reported('b')?.state).toEqual(sent(store.read('b')!))
     holdsNoObservation(reports)
 
     // Observed again after the epoch: still nothing.
@@ -266,7 +269,7 @@ describe('the migration to the new form (POD-9448)', () => {
           'INSERT INTO session_agent_state (session_id, state, reported_state, updated_at) ' +
             'VALUES (?, ?, ?, ?)',
         )
-        .run(id, JSON.stringify(state), JSON.stringify(sent(state)), T0)
+        .run(id, JSON.stringify(state), JSON.stringify(oldReported(state)), T0)
       if (id === 'gone') continue
       old
         .prepare(
@@ -283,7 +286,7 @@ describe('the migration to the new form (POD-9448)', () => {
         'waiting-old-form',
         SESSION_AGENT_STATE,
         `${SESSION_AGENT_STATE}:held-working`,
-        JSON.stringify({ sessionId: 'held-working', state: sent(states['held-working']!) }),
+        JSON.stringify({ sessionId: 'held-working', state: oldReported(states['held-working']!) }),
         T0,
       )
     before.close()
@@ -299,7 +302,6 @@ describe('the migration to the new form (POD-9448)', () => {
     for (const body of bodies) {
       expect(body).toMatchObject({
         state: agentStateFromRuntime(states[body.sessionId]!),
-        runtime: sent(states[body.sessionId]!),
         replayed: true,
       })
       expect(MACHINE_REPORT_KINDS.sessionAgentState.body.safeParse(body).success).toBe(true)

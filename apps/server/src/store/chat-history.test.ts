@@ -61,7 +61,7 @@ async function session(
     exitCode: null,
     durableLabel: `podium-${id}`,
     createdAt,
-    lastActiveAt: createdAt,
+    finalActivityAt: createdAt,
     lastResumedAt: null,
     archived: false,
     workState: null,

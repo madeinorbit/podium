@@ -2,20 +2,14 @@
  * An agent state owner over an in-memory store, for tests that need the daemon's one owner of
  * the agent state (POD-7682) without a daemon database. The bodies of the `sessionAgentState`
  * machine reports it would store are kept in order in `reports`: like the daemon database's
- * store, only a state that differs from the one last reported is reported, and
- * without its observation (POD-8052, `reportedAgentState`). Its gate holds nothing back unless
+ * store, only a state that differs from the one last reported is reported. Its gate holds nothing back unless
  * the test passes one: the waits have their own tests (`send-gate.test.ts`, `owner.test.ts`).
  */
 import { isDeepStrictEqual } from 'node:util'
 import type { ObservedAgentState } from '@podium/harness'
 import { type AgentState, asSessionId } from '@podium/model'
 import type { MachineReportBody } from '@podium/protocol/daemon'
-import {
-  type AgentStateReportBody,
-  type AgentStateStore,
-  nextObservedAt,
-  reportedAgentState,
-} from '../db'
+import { type AgentStateReportBody, type AgentStateStore, nextObservedAt } from '../db'
 import {
   type AgentStateListener,
   type AgentStateOwner,
@@ -61,13 +55,12 @@ export function memoryAgentStateOwner(
       else selfReporting.delete(sessionId)
     },
     reported: (sessionId) => reported.get(sessionId),
-    report: (sessionId, agent, runtime, { replayed, again } = {}) => {
+    report: (sessionId, agent, { replayed, again } = {}) => {
       const last = reported.get(sessionId)
       if (last && again !== true && isDeepStrictEqual(last.state, agent)) return undefined
       const body: AgentStateReportBody = {
         sessionId: asSessionId(sessionId),
         state: agent,
-        runtime: reportedAgentState(runtime),
         ...(replayed ? { replayed: true as const } : {}),
       }
       const stamped = { ...body, observedAt: nextObservedAt(last, now()) }

@@ -37,7 +37,7 @@ describe('toIssueTreeSession key set', () => {
       displayRef: 'POD-366-A',
       model: 'claude-opus-5',
       name: 'named',
-      agentState: { phase: 'working' },
+      agentState: { state: 'working' },
       coordinator: true,
     })
     expect(out).toEqual({
@@ -47,7 +47,7 @@ describe('toIssueTreeSession key set', () => {
       displayRef: 'POD-366-A',
       model: 'claude-opus-5',
       label: 'named',
-      phase: 'working',
+      state: 'working',
       coordinator: true,
     })
   })

@@ -11,8 +11,8 @@ import {
   stripSessionLegacy,
 } from '../../../../tests/worklist/harness/src/fixture/session-homes'
 import { poolRouteFixture } from '../../test/pool-routes'
-import { useSession } from './hooks'
 import { useSessions } from '../../test/roster-hooks'
+import { useSession } from './hooks'
 import { renderWithMobileStore } from './test-support'
 
 afterEach(cleanup)

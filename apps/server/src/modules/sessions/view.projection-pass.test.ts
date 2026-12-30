@@ -193,7 +193,7 @@ async function legacyWire(s: Session, f: Awaited<ReturnType<typeof fixture>>) {
   const meta = {
     ...s.toMeta(),
     readAt: overlay.readAt,
-    unread: overlay.readAt == null || s.lastActiveAt > overlay.readAt,
+    unread: overlay.readAt == null || (s.finalTurnFinishedAt ?? '') > overlay.readAt,
     ...(overlay.snoozedUntil !== undefined ? { snoozedUntil: overlay.snoozedUntil } : {}),
   }
   const queuedMessageCount =
@@ -470,9 +470,10 @@ describe('one projection pass', () => {
     // POD-3852 double recording. Since POD-6920 the change-log commit builds
     // the session records (the fake commit here builds none), so the issue
     // and queue-count reads left this slice. Since POD-8153 a session row is
-    // written by itself (insert, or its changed columns): one write per dirty
-    // session, and the reads beside them stay constant.
-    const reads = counts.map((count, index) => count - sizes[index]!)
+    // written by itself (insert, or its changed columns), and since POD-9451 a write
+    // that says the status first reads whether it is a stop: two per dirty session, and
+    // nothing beside them grows.
+    const reads = counts.map((count, index) => count - 2 * sizes[index]!)
     expect(reads[0]).toBeLessThanOrEqual(1)
     expect(reads).toEqual([reads[0], reads[0], reads[0]])
   })

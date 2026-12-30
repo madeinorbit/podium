@@ -189,7 +189,7 @@ describe('coarse runtime events across a daemon disconnect', () => {
       )
       await settled()
       const at = new Date(
-        Date.parse((await registry.live.sessions.sessionById(sessionId))?.lastActiveAt ?? '') +
+        Date.parse((await registry.live.sessions.sessionById(sessionId))?.finalActivityAt ?? '') +
           1_000,
       ).toISOString()
 
@@ -200,7 +200,7 @@ describe('coarse runtime events across a daemon disconnect', () => {
         event: {
           t: 'turn',
           ev: { ev: 'started', turnEpoch: 1, origin: 'human' },
-          at: (await registry.live.sessions.sessionById(sessionId))?.lastActiveAt ?? at,
+          at: (await registry.live.sessions.sessionById(sessionId))?.finalActivityAt ?? at,
           provenance: 'bootstrap',
           cursor: { segmentId: 'segment', components: { seq: 1 } },
           observerGeneration: 1,
@@ -540,7 +540,7 @@ describe('text in progress across a daemon disconnect (POD-9051)', () => {
         event: {
           t: 'turn',
           ev: { ev: 'started', turnEpoch: 1, origin: 'human' },
-          at: (await registry.live.sessions.sessionById(sessionId))?.lastActiveAt ?? '',
+          at: (await registry.live.sessions.sessionById(sessionId))?.finalActivityAt ?? '',
           provenance: 'bootstrap',
           cursor: { segmentId: 'segment', components: { seq: 1 } },
           observerGeneration: 1,

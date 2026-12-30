@@ -22,6 +22,7 @@ import type { ApiServices } from '../../api-services'
 import { autoContinueMessageId } from '../../message-ids'
 import type { SessionRow, SessionStore } from '../../store'
 import { autoContinueSender } from '../../system-notices'
+import { sessionNowOf } from '../live-readings/session-now'
 import { sendHandler } from '../messages/handlers/send'
 import { commitMessages, type MessageWriter } from '../messages/writer'
 import { SessionCommandCtx, type SessionCommandDeps, type WakeTarget } from './command-plane'
@@ -59,10 +60,10 @@ export async function continueOnRows(
   const row = await liveSessionRow(deps.store, sessionId)
   if (row === undefined) return { ok: false }
   if (row.status !== 'live' && row.status !== 'starting') return { ok: false }
-  const state = row.agentState
-  if (state?.phase !== 'errored') return { ok: false }
+  const state = (await sessionNowOf(deps.store, sessionId))?.state
+  if (state?.state !== 'error') return { ok: false }
   // The errored turn: the runtime gate's turn epoch when the session has one, else the moment
-  // it entered the errored phase.
+  // it began to stand on the error.
   const checkpoint = await deps.store.events.runtimeEventCheckpoint(sessionId)
   const erroredTurn = checkpoint ? `epoch:${checkpoint.turnEpoch}` : `since:${state.since}`
   if (row.agentKind === 'shell') {

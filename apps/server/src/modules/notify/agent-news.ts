@@ -61,6 +61,35 @@ function isNews(was: AgentNews, next: AgentNews, left = false): boolean {
 const otherTurn = (was: AgentNews, next: AgentNews): boolean =>
   was.turn !== undefined && next.turn !== undefined && was.turn !== next.turn
 
+/** What was told of the session last, by its stored row; undefined when nothing was. */
+async function lastTold(
+  events: Pick<EventsRepository, 'listEventsSince'>,
+  sessionId: SessionId,
+): Promise<AgentNews | undefined> {
+  const [row] = await events.listEventsSince(0, {
+    kinds: [SESSION_PHASE_KIND],
+    subject: sessionId,
+    order: 'desc',
+    limit: 1,
+  })
+  return row && storedNews(row.payload)
+}
+
+/**
+ * Whether the error the session stands on was reported live, by the row that told it. One that came
+ * only from replayed history was told to nobody, and starts nothing because a server restarted.
+ */
+export async function errorWasTold(
+  events: Pick<EventsRepository, 'listEventsSince'>,
+  sessionId: SessionId,
+  state: AgentState,
+): Promise<boolean> {
+  const told = await lastTold(events, sessionId)
+  return (
+    told?.fact === 'error' && !otherTurn(told, { fact: 'error', turn: state.turnFinishedAt ?? '' })
+  )
+}
+
 /** What `next` says that was not told before; undefined when it says nothing new. */
 export async function agentNews(
   events: Pick<EventsRepository, 'listEventsSince'>,
@@ -75,13 +104,7 @@ export async function agentNews(
     const left = prev.state === 'idle' && stillAtWork(prev)
     return isNews({ ...known, turn: known.turn ?? '' }, news, left) ? news : undefined
   }
-  const [row] = await events.listEventsSince(0, {
-    kinds: [SESSION_PHASE_KIND],
-    subject: sessionId,
-    order: 'desc',
-    limit: 1,
-  })
-  const told = row && storedNews(row.payload)
+  const told = await lastTold(events, sessionId)
   if (told) return isNews(told, news) ? news : undefined
   // Nothing was ever told. A result from before the gap is old; everything else is not.
   if (news.fact === 'idle') return undefined

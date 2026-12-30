@@ -1,3 +1,4 @@
+import type { AgentState } from '../entities/agent-state'
 import type { SessionId } from '../ids/brands'
 import { type MachineOnline, shownSessionStatus } from '../predicates/session-reconnecting'
 import type { SessionContextUseSaved } from '../records/live-payloads'
@@ -65,7 +66,8 @@ export interface SessionStatusSubagent {
   } | null
   contextUsagePercent: number | null
   status: string
-  phase: string
+  /** As {@link SessionStatusResult.state}. */
+  state: string
 }
 
 export interface SessionStatusResult {
@@ -85,8 +87,8 @@ export interface SessionStatusResult {
   requestedDriverId: string | null
   /** SCHEMA: SessionLifecycle.status */
   status: string
-  /** SCHEMA: AgentRuntimeState.phase, flattened for display. */
-  phase: string
+  /** What its agent does, `AgentState.state`; a shell's is working while a command runs. */
+  state: string
   /** SCHEMA: SessionPlacement.machineId — a reference TO a machine, resolved to
    *  its display name. A machine fact embedded in a session shape INHERITS that
    *  machine's scoping (ADR 9 D3 rule 3, inventory §2); it is not classified
@@ -103,17 +105,14 @@ export interface SessionStatusResult {
   } | null
   contextUsagePercent: number | null
   account: string | null
-  /** SCHEMA: AgentRuntimeState.error */
+  /** SCHEMA: AgentState.error */
   error: { class: string; retryable: boolean } | null
   /** SCHEMA: SessionRef.refDraft */
   draft: boolean
-  /** SCHEMA: AgentRuntimeState.nativeSubagentCount */
-  nativeSubagentCount: number
-  /** SCHEMA: AgentRuntimeState.nativeSubagents — the harness's own in-process
-   *  subagents, which have no session of their own. */
-  nativeSubagents: { id: string; type?: string }[]
+  /** SCHEMA: AgentState.waitingOn: the work its agent left running after the turn ended. */
+  waitingOn: AgentState['waitingOn'] | null
   /** Podium sessions spawned by this one, transitively (ab75ab1e). Distinct from
-   *  `nativeSubagents`: each of these IS a session and can be read on its own. */
+   *  the agents in `waitingOn`: each of these IS a session and can be read on its own. */
   subagents: SessionStatusSubagent[]
   /** The bound issue, denormalized for one-shot display. Not an entity embed:
    *  ADR 4 D7.1 forbids entity-in-entity on the FEED, and this is a read model
@@ -143,14 +142,14 @@ export interface SessionStatusResult {
  *
  * DELIBERATELY FLATTENED, and it is the flattening that made the copy drift.
  * The producer (`modules/issues/service/reads.ts`) collapses `name`/`title` into
- * one `label` and `agentState.phase` into one `phase` before it ever reaches the
+ * one `label` and `agentState.state` into one `state` before it ever reaches the
  * wire. The retired `ShowSession` also declared `name`, `title` and a nested
- * `agentState: { phase?: string }` — keys the current server cannot send. They
+ * `agentState` — keys the current server cannot send. They
  * survive in the client as documented version-skew tolerance, NOT as part of
  * this shape.
  *
  * SCHEMA: `sessionId`/`agentKind` are SessionIdentity, `status` is
- * SessionLifecycle, `phase` is AgentRuntimeState, `label` is SessionNaming and
+ * SessionLifecycle, `state` is AgentState, `label` is SessionNaming and
  * `displayRef` is SessionDerived (derived from SessionRef + repo prefix, never
  * stored — inventory D-5). Those become `Pick`s once POD-365 lands §6.2.
  */
@@ -180,8 +179,8 @@ export interface IssueTreeSession {
    * daemon link to now (`shownSessionStatus`, ADR 12 D1).
    */
   status: string
-  /** Agent phase when known (working | idle | needs_user | …). */
-  phase?: string
+  /** What its agent does, when known (working | blocked | idle | error | unknown). */
+  state?: string
   /** True when this session is the issue's designated coordinator. */
   coordinator?: boolean
 }
@@ -233,7 +232,7 @@ function withoutUndefined<T extends object>(o: T): T {
  *
  * The two flattenings the shape depends on live here and nowhere else: `label`
  * is the curated name falling back to a live title that is not just the harness
- * name, and `phase` comes off the live agent state.
+ * name, and `state` comes off what the agent does now.
  */
 export function toIssueTreeSession(src: {
   sessionId: SessionId
@@ -247,7 +246,7 @@ export function toIssueTreeSession(src: {
   status: string
   /** The server's own daemon link to the session's machine, for the shown status. */
   machineOnline?: MachineOnline
-  agentState?: { phase?: string | undefined } | undefined
+  agentState?: { state?: string | undefined } | undefined
   coordinator?: boolean | undefined
 }): IssueTreeSession {
   // `??` not `||`, matching the retired producer exactly: an empty `name` selects
@@ -273,7 +272,7 @@ export function toIssueTreeSession(src: {
     // used for the string fields would erase it (matches main's producer).
     contextUsagePercent: src.contextUsagePercent,
     status: shownSessionStatus(src.status, src.machineOnline),
-    phase: src.agentState?.phase || undefined,
+    state: src.agentState?.state || undefined,
     coordinator: src.coordinator || undefined,
   } satisfies IssueTreeSession
   return withoutUndefined(projected)

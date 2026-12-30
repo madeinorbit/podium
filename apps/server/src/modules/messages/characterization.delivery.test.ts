@@ -657,7 +657,7 @@ describe('characterization: delivered (echo) vs read (inbox) (D6)', () => {
     const id = r.message.id
 
     expect(h.pushes).toHaveLength(1)
-    s1!.agentState = phaseState('idle')
+    Object.assign(s1!, { agentState: phaseState('idle') })
     await h.store.messages.clearTurnHop(s1!.sessionId)
     expect((await h.svc.message(id))!.deliveryStatus).toBe('dispatched')
 
@@ -1055,7 +1055,7 @@ describe('characterization: self-delivery suppression (D10)', () => {
     )
     // The real recipient gets it at once; the sender never does.
     expect(h.pushes.map((p) => p.sessionId)).toEqual(['sPeer'])
-    sender!.agentState = phaseState('idle')
+    Object.assign(sender!, { agentState: phaseState('idle') })
     await h.store.messages.clearTurnHop(sender!.sessionId)
     expect(h.pushes.map((p) => p.sessionId)).toEqual(['sPeer'])
   })

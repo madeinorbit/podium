@@ -146,7 +146,7 @@ async function seedSession(
     exitCode: null,
     durableLabel: `podium-${id}`,
     createdAt: '2026-07-01T00:00:00.000Z',
-    lastActiveAt: '2026-07-01T00:00:00.000Z',
+    finalActivityAt: '2026-07-01T00:00:00.000Z',
     lastResumedAt: null,
     spawnedBy: null,
     machineId: asMachineId('m1'),
@@ -219,8 +219,8 @@ async function client(registry: SessionRegistry, caps: string[] | undefined): Pr
  *   The normalization is TOTAL — every session field, including this one,
  *   because `toWire(issue)` has no session parameter to read.
  *
- * The same property holds for `phase`, `title` and `lastActiveAt` (which ticks on
- * every single agent activity, and is the honest hot path); `workState` is used
+ * The same property holds for `status`, `title` and the final values a stop
+ * writes; `workState` is used
  * because it is a documented one-field public setter with POD-722's own test
  * standing behind its relevance.
  *

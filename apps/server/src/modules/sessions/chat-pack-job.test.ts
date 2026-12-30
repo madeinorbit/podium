@@ -125,7 +125,7 @@ async function fixture(
     exitCode: null,
     durableLabel: 'podium-pack-session',
     createdAt: new Date(T0).toISOString(),
-    lastActiveAt: new Date(T0).toISOString(),
+    finalActivityAt: new Date(T0).toISOString(),
     lastResumedAt: null,
     archived: false,
     workState: null,

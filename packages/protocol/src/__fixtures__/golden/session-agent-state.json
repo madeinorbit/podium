@@ -66,103 +66,13 @@
           "turnFinishedAt": "state.turnFinishedAt",
           "workingMsTotal": 1
         },
-        "runtime": {
-          "phase": "unknown",
-          "since": "runtime.since",
-          "workingMsTotal": 1,
-          "nativeSubagentCount": 1,
-          "nativeSubagents": [
-            {
-              "id": "runtime.nativeSubagents[0].id",
-              "type": "runtime.nativeSubagents[0].type"
-            }
-          ],
-          "awaitingSubagents": true,
-          "idle": {
-            "kind": "done",
-            "summary": "runtime.idle.summary"
-          },
-          "need": {
-            "kind": "question",
-            "summary": "runtime.need.summary",
-            "ask": {
-              "toolName": "runtime.need.ask.toolName",
-              "detail": "runtime.need.ask.detail",
-              "canAlwaysAllow": true
-            },
-            "interview": {
-              "questions": [
-                {
-                  "question": "runtime.need.interview.questions[0].question",
-                  "header": "runtime.need.interview.questions[0].header",
-                  "multiSelect": true,
-                  "options": [
-                    {
-                      "label": "runtime.need.interview.questions[0].options[0].label",
-                      "description": "runtime.need.interview.questions[0].options[0].description",
-                      "preview": "runtime.need.interview.questions[0].options[0].preview"
-                    }
-                  ]
-                }
-              ]
-            }
-          },
-          "error": {
-            "class": "runtime.error.class",
-            "retryable": true,
-            "detail": "runtime.error.detail"
-          },
-          "compactingFrom": {
-            "phase": "working",
-            "awaitingSubagents": true,
-            "idle": {
-              "kind": "done",
-              "summary": "runtime.compactingFrom.idle.summary"
-            },
-            "need": {
-              "kind": "question",
-              "summary": "runtime.compactingFrom.need.summary",
-              "ask": {
-                "toolName": "runtime.compactingFrom.need.ask.toolName",
-                "detail": "runtime.compactingFrom.need.ask.detail",
-                "canAlwaysAllow": true
-              },
-              "interview": {
-                "questions": [
-                  {
-                    "question": "runtime.compactingFrom.need.interview.questions[0].question",
-                    "header": "runtime.compactingFrom.need.interview.questions[0].header",
-                    "multiSelect": true,
-                    "options": [
-                      {
-                        "label": "runtime.compactingFrom.need.interview.questions[0].options[0].label",
-                        "description": "runtime.compactingFrom.need.interview.questions[0].options[0].description",
-                        "preview": "runtime.compactingFrom.need.interview.questions[0].options[0].preview"
-                      }
-                    ]
-                  }
-                ]
-              }
-            },
-            "error": {
-              "class": "runtime.compactingFrom.error.class",
-              "retryable": true,
-              "detail": "runtime.compactingFrom.error.detail"
-            }
-          },
-          "observationGap": {
-            "reason": "transcript_disabled"
-          },
-          "stateSource": "hook",
-          "turnStartedAt": "runtime.turnStartedAt"
-        },
         "observedAt": "2026-01-02T03:04:05.000Z",
         "replayed": true
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"sessionId\":\"sessionId\",\"state\":{\"state\":\"working\",\"since\":\"state.since\",\"need\":{\"kind\":\"permission\",\"summary\":\"state.need.summary\",\"ask\":{\"toolName\":\"state.need.ask.toolName\",\"detail\":\"state.need.ask.detail\",\"canAlwaysAllow\":true},\"interview\":{\"questions\":[{\"question\":\"state.need.interview.questions[0].question\",\"header\":\"state.need.interview.questions[0].header\",\"multiSelect\":true,\"options\":[{\"label\":\"state.need.interview.questions[0].options[0].label\",\"description\":\"state.need.interview.questions[0].options[0].description\",\"preview\":\"state.need.interview.questions[0].options[0].preview\"}]}]}},\"outcome\":\"done\",\"error\":{\"class\":\"state.error.class\",\"retryable\":true,\"detail\":\"state.error.detail\"},\"waitingOn\":{\"agents\":1,\"commands\":1,\"timers\":1},\"turnStartedAt\":\"state.turnStartedAt\",\"turnFinishedAt\":\"state.turnFinishedAt\",\"workingMsTotal\":1},\"runtime\":{\"phase\":\"unknown\",\"since\":\"runtime.since\",\"workingMsTotal\":1,\"nativeSubagentCount\":1,\"nativeSubagents\":[{\"id\":\"runtime.nativeSubagents[0].id\",\"type\":\"runtime.nativeSubagents[0].type\"}],\"awaitingSubagents\":true,\"idle\":{\"kind\":\"done\",\"summary\":\"runtime.idle.summary\"},\"need\":{\"kind\":\"question\",\"summary\":\"runtime.need.summary\",\"ask\":{\"toolName\":\"runtime.need.ask.toolName\",\"detail\":\"runtime.need.ask.detail\",\"canAlwaysAllow\":true},\"interview\":{\"questions\":[{\"question\":\"runtime.need.interview.questions[0].question\",\"header\":\"runtime.need.interview.questions[0].header\",\"multiSelect\":true,\"options\":[{\"label\":\"runtime.need.interview.questions[0].options[0].label\",\"description\":\"runtime.need.interview.questions[0].options[0].description\",\"preview\":\"runtime.need.interview.questions[0].options[0].preview\"}]}]}},\"error\":{\"class\":\"runtime.error.class\",\"retryable\":true,\"detail\":\"runtime.error.detail\"},\"compactingFrom\":{\"phase\":\"working\",\"awaitingSubagents\":true,\"idle\":{\"kind\":\"done\",\"summary\":\"runtime.compactingFrom.idle.summary\"},\"need\":{\"kind\":\"question\",\"summary\":\"runtime.compactingFrom.need.summary\",\"ask\":{\"toolName\":\"runtime.compactingFrom.need.ask.toolName\",\"detail\":\"runtime.compactingFrom.need.ask.detail\",\"canAlwaysAllow\":true},\"interview\":{\"questions\":[{\"question\":\"runtime.compactingFrom.need.interview.questions[0].question\",\"header\":\"runtime.compactingFrom.need.interview.questions[0].header\",\"multiSelect\":true,\"options\":[{\"label\":\"runtime.compactingFrom.need.interview.questions[0].options[0].label\",\"description\":\"runtime.compactingFrom.need.interview.questions[0].options[0].description\",\"preview\":\"runtime.compactingFrom.need.interview.questions[0].options[0].preview\"}]}]}},\"error\":{\"class\":\"runtime.compactingFrom.error.class\",\"retryable\":true,\"detail\":\"runtime.compactingFrom.error.detail\"}},\"observationGap\":{\"reason\":\"transcript_disabled\"},\"stateSource\":\"hook\",\"turnStartedAt\":\"runtime.turnStartedAt\"},\"observedAt\":\"2026-01-02T03:04:05.000Z\",\"replayed\":true}"
+      "encoded": "{\"sessionId\":\"sessionId\",\"state\":{\"state\":\"working\",\"since\":\"state.since\",\"need\":{\"kind\":\"permission\",\"summary\":\"state.need.summary\",\"ask\":{\"toolName\":\"state.need.ask.toolName\",\"detail\":\"state.need.ask.detail\",\"canAlwaysAllow\":true},\"interview\":{\"questions\":[{\"question\":\"state.need.interview.questions[0].question\",\"header\":\"state.need.interview.questions[0].header\",\"multiSelect\":true,\"options\":[{\"label\":\"state.need.interview.questions[0].options[0].label\",\"description\":\"state.need.interview.questions[0].options[0].description\",\"preview\":\"state.need.interview.questions[0].options[0].preview\"}]}]}},\"outcome\":\"done\",\"error\":{\"class\":\"state.error.class\",\"retryable\":true,\"detail\":\"state.error.detail\"},\"waitingOn\":{\"agents\":1,\"commands\":1,\"timers\":1},\"turnStartedAt\":\"state.turnStartedAt\",\"turnFinishedAt\":\"state.turnFinishedAt\",\"workingMsTotal\":1},\"observedAt\":\"2026-01-02T03:04:05.000Z\",\"replayed\":true}"
     },
     {
       "schema": "SessionObserverIdentityReport",

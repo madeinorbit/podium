@@ -96,6 +96,7 @@ function fixture(scale: number) {
     readAt: null,
     createdAt: stamp,
     activityAt: stamp,
+    finalActivityAt: stamp,
   }
   const hidden = Array.from(
     { length: 32 * scale },

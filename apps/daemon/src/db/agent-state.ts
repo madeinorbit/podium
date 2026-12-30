@@ -10,14 +10,9 @@
  *
  * {@link AgentStateStore.report} sets the session's `sessionAgentState` machine report (POD-7725)
  * once the owner's send gate let the state through. The report's value is kept in `report_values`,
- * which is also "the state last reported": a state equal to it stores nothing. Only the
- * `AgentState` is compared. How, when and through which channel the old state was observed
- * (POD-8052), or how many subagents run during a turn, is not in it and is never reported for
- * itself. There is no time rule. The old form in a report therefore carries the `stateSource` of
- * the last real change, which is what the server reads it for (the source of an ask).
- *
- * What leaves the machine is the old state without `stateObservedAt` and `stateConfidence`
- * (`reportedAgentState`).
+ * which is also "the state last reported": a state equal to it stores nothing. How, when and
+ * through which channel the old state was observed (POD-8052), or how many subagents run during a
+ * turn, is not in it and never leaves the machine. There is no time rule.
  *
  * The row and the report are two transactions, with the gate between them. A daemon killed in
  * between finds the difference at its next start ({@link AgentStateStore.unreported}).
@@ -30,7 +25,7 @@ import { type AgentState, agentStateFromRuntime, asSessionId, type SessionId } f
 import type { MachineReportBody } from '@podium/protocol/daemon'
 import type { SqlStatement } from '@podium/runtime/sqlite'
 import { connectionOf, type DaemonDatabase } from './connection'
-import { machineReportsOf, reportedAgentState } from './report-kinds'
+import { machineReportsOf } from './report-kinds'
 import type { ReportStore } from './reports'
 
 /** The kind of the report, as the report store keys it. */
@@ -43,9 +38,6 @@ export type AgentStateReportBody = Omit<MachineReportBody<'sessionAgentState'>, 
 export interface UnreportedAgentState {
   readonly sessionId: SessionId
   readonly agent: AgentState
-  readonly runtime: ObservedAgentState
-  /** The agent itself said `agent`; `runtime` is only what the old detection saw beside it. */
-  readonly selfReported: boolean
   /** False when no state of the session was reported in this form yet. */
   readonly reported: boolean
 }
@@ -81,7 +73,6 @@ export interface AgentStateStore {
   report(
     sessionId: string,
     agent: AgentState,
-    runtime: ObservedAgentState,
     options?: { readonly replayed?: boolean; readonly again?: boolean },
   ): AgentStateReportBody | undefined
   /** The stored states of the sessions this daemon holds that were not reported as they are. */
@@ -151,12 +142,11 @@ export function openAgentStateStore(
       )
     },
     reported,
-    report(sessionId, agent, runtime, options = {}) {
+    report(sessionId, agent, options = {}) {
       return reports.transaction(() => {
         const body: AgentStateReportBody = {
           sessionId: asSessionId(sessionId),
           state: agent,
-          runtime: reportedAgentState(runtime),
         }
         const row = waiting.get(kind.valueKey(body as never)) as { body: string } | undefined
         const liveWaits =
@@ -169,15 +159,12 @@ export function openAgentStateStore(
     unreported() {
       return (selectHeld.all() as (Row & { session_id: string })[]).flatMap((row) => {
         const agent = agentOf(row)
-        const runtime = observedOf(row)
         const last = reported(row.session_id)
         if (last && isDeepStrictEqual(last.state, agent)) return []
         return [
           {
             sessionId: asSessionId(row.session_id),
             agent,
-            runtime,
-            selfReported: row.self_reported === 1,
             reported: last !== undefined,
           },
         ]

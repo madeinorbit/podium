@@ -1119,9 +1119,9 @@ async function attentionSession(cluster: Cluster, via: number) {
       ])
       expect(answer.refused).toEqual([])
       const row = (await cluster.sessionRow(via, { op: 'read', sessionId })) as {
-        agentState?: { phase?: string }
+        agentState?: { since?: string }
       }
-      if (row.agentState?.phase === phase) return true
+      if (row.agentState?.since === value.since) return true
       await delay(25)
       return false
     })

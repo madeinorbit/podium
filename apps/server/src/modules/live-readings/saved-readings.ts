@@ -46,6 +46,7 @@ import {
   type SessionContextUseSaved,
   type SessionId,
   type SessionStatus,
+  type UserId,
   unknownAgentState,
 } from '@podium/model'
 import type { TopicValueState } from '@podium/protocol'
@@ -55,6 +56,7 @@ import type {
   SavedReadingsRepository,
   SavedSessionActivity,
   SavedSessionActivityRow,
+  SessionPresentRow,
 } from '../../store/saved-readings'
 import type { SavedReadingWakeUpListener } from '../../store/workspace-wake-up'
 
@@ -135,6 +137,23 @@ export interface SessionNow {
   /** As {@link SavedReading.state}: false is last known, or nothing reported yet. */
   readonly live: boolean
   readonly activityAt: string | null
+  /** Whose the session is, from the same row. */
+  readonly ownerUserId: UserId | null
+  /** The saved reading `session.contextUse`, from the same statement; absent before a measurement. */
+  readonly contextUse?: SavedReading<SessionContextUseSaved>
+}
+
+/** The state a session's present row says: {@link SessionNow.state}. */
+export function stateNowOf(
+  row: Pick<SessionPresentRow, 'status' | 'machineId' | 'createdAt' | 'saved'>,
+): AgentState {
+  const { saved, machineId, createdAt } = row
+  const runs = running(row.status)
+  if (!saved) return { state: runs ? 'unknown' : 'idle', since: createdAt }
+  const here = saved.machineId === machineId
+  return agentStateOfSaved(
+    readsAs(TABLES['session.agentState'], saved.value, runs, here) as SessionAgentStateSaved,
+  )
 }
 
 /**
@@ -348,16 +367,21 @@ export class SavedReadings {
     const out = new Map<SessionId, SessionNow>()
     if (ids.length === 0) return out
     for (const row of await this.deps.repository.sessionsPresent(ids)) {
-      const { saved, machineId } = row
-      const runs = running(row.status)
-      const here = saved !== undefined && saved.machineId === machineId
-      const value = saved && readsAs(TABLES['session.agentState'], saved.value, runs, here)
+      const { saved, contextUse, machineId } = row
+      const live = (by: MachineId | undefined): boolean =>
+        running(row.status) && by === machineId && this.linked(machineId, row.linkHolder)
       out.set(row.sessionId, {
-        state: value
-          ? agentStateOfSaved(value as SessionAgentStateSaved)
-          : { state: runs ? 'unknown' : 'idle', since: row.createdAt },
-        live: runs && here && this.linked(saved.machineId, saved.linkHolder),
+        state: stateNowOf(row),
+        live: live(saved?.machineId),
         activityAt: row.activityAt,
+        ownerUserId: row.ownerUserId,
+        ...(contextUse && {
+          contextUse: {
+            state: live(contextUse.machineId) ? ('live' as const) : ('lastKnown' as const),
+            value: contextUse.value,
+            observedAt: contextUse.observedAt,
+          },
+        }),
       })
     }
     return out

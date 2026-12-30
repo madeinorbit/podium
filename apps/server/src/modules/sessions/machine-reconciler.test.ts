@@ -53,7 +53,7 @@ function session(
     title: name,
     origin: { kind: 'spawn' },
     createdAt: '2026-12-01T00:00:00.000Z',
-    lastActiveAt: '2026-12-01T00:00:00.000Z',
+    finalActivityAt: '2026-12-01T00:00:00.000Z',
     geometry: { cols: 80, rows: 24 },
     status,
     credentialId: CREDENTIAL,

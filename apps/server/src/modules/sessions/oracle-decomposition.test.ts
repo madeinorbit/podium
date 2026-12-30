@@ -26,6 +26,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentCommandPrincipal } from '../../command-principal'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { memberFacts } from '../../store/fixtures/test-support'
+import { agentStateNow } from '../../test-support/agent-state-body'
 import { attachHostDaemon, grantMachineUse } from '../../test-support/host-daemon'
 import { reportToServer } from '../../test-support/machine-reports'
 import { runStarted, started } from '../../test-support/session-run'
@@ -336,10 +337,7 @@ describe('oracle: activity flush and cumulative compute', () => {
         state: next,
       })
     }
-    expect(
-      (await o.store.sessions.loadSessions()).find((row) => row.id === sessionId)?.workingMsTotal,
-    ).toBe(7_000)
-    expect((await o.meta(sessionId)).agentState?.workingMsTotal).toBe(7_000)
+    expect((await agentStateNow(o.store, sessionId))?.workingMsTotal).toBe(7_000)
   })
 })
 

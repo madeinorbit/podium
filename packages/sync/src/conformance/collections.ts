@@ -1529,7 +1529,7 @@ export function describeCollectionStore(instantiation: SyncInstantiation): void 
             'S10',
             session('S10', {
               status: 'ended',
-              lastActiveAt: new Date(WORLD_NOW - 10 * 86_400_000).toISOString(),
+              finalActivityAt: new Date(WORLD_NOW - 10 * 86_400_000).toISOString(),
             }),
           )
           const { cache, replica, storage } = await boot(instantiation, server)
@@ -1875,7 +1875,7 @@ export function describeCollectionStore(instantiation: SyncInstantiation): void 
         const server = new CollectionServer()
         withTrees(server)
         // A live session on a closed issue: the session comes with its issue.
-        server.put(SESSION, 'S5', session('S5', { issueId: 'D1', lastActiveAt: RECENTLY }))
+        server.put(SESSION, 'S5', session('S5', { issueId: 'D1', finalActivityAt: RECENTLY }))
         const booted = await boot(instantiation, server, undefined, { warmInstances: 0 })
         await openAndRelease(booted, 'T1', WORLD_NOW + 1)
         booted.memory.memoryWarning()

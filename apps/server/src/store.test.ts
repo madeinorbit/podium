@@ -75,7 +75,9 @@ describe('SessionStore repos', () => {
     'a real migrated store has applied the migration this build’s schema level names',
     async () => {
       const store = await openTestStore(':memory:')
-      expect(latestAppliedMigration(store.database.db)).toBe(schemaLevelMigration(buildSchemaLevel()))
+      expect(latestAppliedMigration(store.database.db)).toBe(
+        schemaLevelMigration(buildSchemaLevel()),
+      )
       await store.close()
     },
   )
@@ -158,6 +160,9 @@ const TEST_MACHINE = asMachineId('machine-under-test')
 
 function row(overrides: Partial<SessionRow> = {}): SessionRow {
   return {
+    // How it stood at its last stop (POD-9451): always read back, null when it left nothing.
+    finalTurnFinishedAt: null,
+    finalState: null,
     id: asSessionId('id-1'),
     ownerUserId: firstAdminMemberId(),
     agentKind: 'claude-code',
@@ -194,7 +199,7 @@ function row(overrides: Partial<SessionRow> = {}): SessionRow {
     spawnFailure: null,
     durableLabel: 'podium-id-1',
     createdAt: '2026-06-09T00:00:00.000Z',
-    lastActiveAt: '2026-06-09T00:00:00.000Z',
+    finalActivityAt: '2026-06-09T00:00:00.000Z',
     geometry: { cols: 80, rows: 24 },
     lastResumedAt: null,
     // The machine column is NOT NULL with no default (POD-318), so every row —
@@ -226,9 +231,6 @@ function row(overrides: Partial<SessionRow> = {}): SessionRow {
     deletedByIssueId: null,
     // Stored session facts the record projects (POD-6764): always read back,
     // defaulted when nothing was reported.
-    agentState: null,
-    // Whether the stored agent state was reported live (POD-7757): always read back.
-    agentStateLive: false,
     agentColor: null,
     observedModel: null,
     observedEffort: null,
@@ -326,16 +328,6 @@ describe('SessionStore sessions', () => {
     await candidate.close()
   })
 
-  it('round-trips optional cumulative compute time and preserves legacy absence', async () => {
-    const store = await openTestStore(':memory:')
-    await seedSessionRow(store, fixtureWriteScope(), row({ workingMsTotal: 123_456 }))
-    expect((await store.sessions.loadSessions())[0]?.workingMsTotal).toBe(123_456)
-
-    await seedSessionRow(store, fixtureWriteScope(), row())
-    expect((await store.sessions.loadSessions())[0]).not.toHaveProperty('workingMsTotal')
-    await store.close()
-  })
-
   it('upserts, loads, updates in place (preserving created_at), and deletes', async () => {
     const file = await tmpDbPath()
     const a = await openTestStore(file)
@@ -343,13 +335,13 @@ describe('SessionStore sessions', () => {
     await seedSessionRow(
       a,
       fixtureWriteScope(),
-      row({ status: 'live', title: 'renamed', lastActiveAt: '2026-06-09T00:05:00.000Z' }),
+      row({ status: 'live', title: 'renamed', finalActivityAt: '2026-06-09T00:05:00.000Z' }),
     )
     await a.close()
 
     const b = await openTestStore(file)
     expect(await b.sessions.loadSessions()).toEqual([
-      row({ status: 'live', title: 'renamed', lastActiveAt: '2026-06-09T00:05:00.000Z' }),
+      row({ status: 'live', title: 'renamed', finalActivityAt: '2026-06-09T00:05:00.000Z' }),
     ])
     await b.sessions.purgeSession(fixtureWriteScope(), asSessionId('id-1'))
     expect(await b.sessions.loadSessions()).toEqual([])

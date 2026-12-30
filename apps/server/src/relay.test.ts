@@ -67,6 +67,7 @@ import { SessionRuntimeGateway } from './modules/sessions/runtime-gateway'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionRow } from './store'
 import { SessionStore } from './store'
+import { agentStateNow } from './test-support/agent-state-body'
 import { permissiveFixturePrincipalAsync } from './test-support/capabilities'
 import { captureLogs } from './test-support/capture-logs'
 import { attachTestClient } from './test-support/client-transport'
@@ -1634,7 +1635,7 @@ describe('SessionRegistry', () => {
     exitCode: 0,
     durableLabel: `podium-${id}`,
     createdAt: '2026-01-01T00:00:00.000Z',
-    lastActiveAt: '2026-01-01T00:00:00.000Z',
+    finalActivityAt: '2026-01-01T00:00:00.000Z',
     lastResumedAt: null,
     archived: false,
     workState: null,
@@ -2271,7 +2272,7 @@ describe('SessionRegistry', () => {
     expect(await store.sessions.loadSessions()).toEqual([])
   })
 
-  it('write-through: an agentState change persists lastActiveAt so recency survives a restart', async () => {
+  it('write-through: an agent state is saved outside the record, and survives a restart', async () => {
     const store = await openTestStore(':memory:', TEST_MACHINE)
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
@@ -2286,10 +2287,10 @@ describe('SessionRegistry', () => {
       sessionId,
       state: { phase: 'working', since: future, nativeSubagentCount: 0 },
     })
-    expect((await store.sessions.loadSessions()).at(0)?.lastActiveAt).toBe(future)
+    expect(await agentStateNow(store, sessionId)).toMatchObject({ state: 'working', since: future })
   })
 
-  it('write-through: running-shell activity persists the row (recency is durable)', async () => {
+  it('write-through: running-shell activity is saved (recency is durable)', async () => {
     const store = await openTestStore(':memory:', TEST_MACHINE)
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
@@ -2319,8 +2320,6 @@ describe('SessionRegistry', () => {
       state: 'live',
       value: { busy: true, active: true, lastHumanInputAt: typedAt },
     })
-    const row = (await store.sessions.loadSessions()).find((r) => r.id === sessionId)
-    expect(row?.lastActiveAt).toBe(typedAt)
   })
 
   it('mints opaque durable session ids (uuid), not the s0 counter', async () => {
@@ -2787,7 +2786,7 @@ describe('SessionRegistry', () => {
           exitCode: null,
           durableLabel: 'podium-good',
           createdAt: '2026-06-09T00:00:00.000Z',
-          lastActiveAt: '2026-06-09T00:00:00.000Z',
+          finalActivityAt: '2026-06-09T00:00:00.000Z',
           lastResumedAt: null,
         }),
     )
@@ -2815,7 +2814,7 @@ describe('SessionRegistry', () => {
           exitCode: null,
           durableLabel: 'podium-bad',
           createdAt: '2026-06-09T00:00:00.000Z',
-          lastActiveAt: '2026-06-09T00:00:00.000Z',
+          finalActivityAt: '2026-06-09T00:00:00.000Z',
           lastResumedAt: null,
         }),
     )
@@ -2974,7 +2973,7 @@ describe('agent state', () => {
     error: { class: 'rate_limit', retryable: true },
   }
 
-  it('agentState from the daemon lands on synced session facts without a legacy push', async () => {
+  it('an agent state from the daemon is saved without a push to the apps', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
     const { sessionId } = await reg.live.sessions.createSession({
@@ -2992,12 +2991,12 @@ describe('agent state', () => {
     expect(client.sent.map((m) => m.type)).not.toContain('sessionAgentStateChanged')
     // Hook events fire often — this must NOT re-broadcast the whole session list.
     expect(client.sent.map((m) => m.type)).not.toContain('sessionsChanged')
-    // Late joiners still see the state via listSessions().
-    expect(
-      (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
-        (s) => s.sessionId === sessionId,
-      )?.agentState,
-    ).toEqual(STATE)
+    // Whoever comes later reads the saved state.
+    expect(await agentStateNow(reg.sessionStore, sessionId)).toMatchObject({
+      state: 'error',
+      since: STATE.since,
+      error: STATE.error,
+    })
   })
   // POD-7682 replaced "rebases daemon tracker resets into the canonical synced total": the daemon
   // owns the total and carries it across its own restarts, so the server adds nothing.
@@ -3036,17 +3035,10 @@ describe('agent state', () => {
     await send('idle', 7_000, '2026-06-12T10:01:02.000Z')
 
     expect(client.sent.map((m) => m.type)).not.toContain('sessionAgentStateChanged')
-    expect(
-      (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
-        (s) => s.sessionId === sessionId,
-      )?.agentState,
-    ).toMatchObject({ workingMsTotal: 7_000 })
+    expect((await agentStateNow(reg.sessionStore, sessionId))?.workingMsTotal).toBe(7_000)
     // A smaller total is the daemon's to explain; the server stores it as told.
     await send('working', 2_000, '2026-06-12T10:02:00.000Z')
-    expect(
-      (await reg.sessionStore.sessions.loadSessions()).find((row) => row.id === sessionId)
-        ?.workingMsTotal,
-    ).toBe(2_000)
+    expect((await agentStateNow(reg.sessionStore, sessionId))?.workingMsTotal).toBe(2_000)
   })
 
   it('stores replayed history without reactions, and reacts to a live change (POD-7682)', async () => {
@@ -3066,7 +3058,7 @@ describe('agent state', () => {
       geometry: { cols: 80, rows: 24 },
     })
     const reactions = vi.fn()
-    reg.bus.on('session.stateChanged', reactions)
+    reg.bus.on('session.agentStateChanged', reactions)
     const errored = {
       phase: 'errored' as const,
       since: '2026-06-12T10:00:00.000Z',
@@ -3078,9 +3070,7 @@ describe('agent state', () => {
       state: errored,
       replayed: true,
     })
-    expect((await reg.live.sessions.sessionById(sessionId))?.agentState).toMatchObject({
-      phase: 'errored',
-    })
+    expect((await agentStateNow(reg.sessionStore, sessionId))?.state).toBe('error')
     expect(reactions).not.toHaveBeenCalled()
     await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
       sessionId,
@@ -4850,8 +4840,8 @@ describe('hibernation', () => {
       })
       expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]).toMatchObject({
         status: 'live',
-        agentState: { phase: 'working' },
       })
+      expect((await agentStateNow(reg.sessionStore, sessionId))?.state).toBe('working')
       daemon.length = 0
 
       const ctx = await sessionCommandCtx(
@@ -4904,9 +4894,7 @@ describe('hibernation', () => {
           disposition: 'queued',
         })
       }
-      expect((await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.agentState?.phase).toBe(
-        'working',
-      )
+      expect((await agentStateNow(reg.sessionStore, sessionId))?.state).toBe('working')
       expect(clockOffset).toBe(0)
     } finally {
       await reg.dispose()
@@ -5637,9 +5625,6 @@ describe('hibernation', () => {
         idle: { kind: 'done' },
       },
     })
-    // biome-ignore lint/suspicious/noExplicitAny: reach into the private map on purpose
-    const internal = (reg as any).live.sessions.sessions.get(sessionId)
-    internal.lastActiveAt = new Date(Date.now() - 3_600_000).toISOString()
     const before = daemon.length
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
       type: 'hostMetrics',
@@ -6303,7 +6288,23 @@ describe('versioned drafts (POD-2045)', () => {
 })
 
 describe('SessionRegistry read state (#124)', () => {
-  it('a fresh session is unread; markSessionRead clears it and persists across reload', async () => {
+  /** The agent finishes a turn and its session stops: a result to read, on the record. */
+  const finishesAndStops = async (reg: SessionRegistry, sessionId: SessionId) => {
+    const machineId = reg.sessionStore.hostMachine!.id
+    const at = new Date(Date.now() - 1_000).toISOString()
+    await reportToServer(reg, machineId, 'sessionAgentState', {
+      sessionId,
+      state: { state: 'idle', since: at, outcome: 'done', turnFinishedAt: at },
+      observedAt: at,
+    })
+    await reg.gateway.routeDaemonFrame(machineId, { type: 'agentExit', sessionId, code: 0 })
+    await vi.waitFor(async () =>
+      expect((await reg.sessionStore.sessions.getSession(sessionId))?.finalTurnFinishedAt).toBe(at),
+    )
+    await reg.sessionFollower.catchUp(sessionId)
+  }
+
+  it('a finished turn is unread, a fresh session is not; markSessionRead clears it and persists across reload', async () => {
     const store = await openTestStore(':memory:', TEST_MACHINE)
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
@@ -6314,6 +6315,9 @@ describe('SessionRegistry read state (#124)', () => {
     await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
 
+    // Nothing to read before a turn finished (design section 11, point 9).
+    expect((await clientSessionViews(reg))[0]?.unread).toBe(false)
+    await finishesAndStops(reg, sessionId)
     const before = (await clientSessionViews(reg))[0]
     expect(before?.readAt).toBeNull()
     expect(before?.unread).toBe(true)
@@ -6376,6 +6380,7 @@ describe('SessionRegistry read state (#124)', () => {
     })
     await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
+    await finishesAndStops(reg, sessionId)
     await reg.live.sessions.markSessionRead(
       reg.live.sessions.serverWriter,
       firstAdminMemberId(),
@@ -6494,12 +6499,13 @@ describe('SessionRegistry snooze', () => {
       until: null,
     })
 
-    // needs_user -> idle/question is still attention: snooze survives.
+    // A failed agent still needs the person: snooze survives. (A question in plain text at a
+    // turn's end does not any more, POD-9385.)
     await reportToServer(
       reg,
       reg.sessionStore.hostMachine!.id,
       'sessionAgentState',
-      agentState(sessionId, 'idle', { idle: { kind: 'question' } }),
+      agentState(sessionId, 'errored', { error: { class: 'server_error', retryable: false } }),
     )
     expect(await reg.sessionStore.sessions.listSnoozes(firstAdminMemberId())).toEqual({
       [sessionId]: null,
@@ -6536,7 +6542,7 @@ describe('SessionRegistry snooze', () => {
           exitCode: null,
           durableLabel: 'd',
           createdAt: '2026-06-19T00:00:00.000Z',
-          lastActiveAt: '2026-06-19T00:00:00.000Z',
+          finalActivityAt: '2026-06-19T00:00:00.000Z',
           lastResumedAt: null,
           archived: false,
           workState: null,
@@ -6576,7 +6582,7 @@ describe('SessionRegistry boot over model rows at feed head 0', () => {
           exitCode: null,
           durableLabel: 'd',
           createdAt: '2026-06-19T00:00:00.000Z',
-          lastActiveAt: '2026-06-19T00:00:00.000Z',
+          finalActivityAt: '2026-06-19T00:00:00.000Z',
           lastResumedAt: null,
           archived: false,
           workState: null,

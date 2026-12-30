@@ -74,35 +74,15 @@ export function activityAfter(
 }
 
 /**
- * THE STOP RULE (POD-8055): a write that takes a session out of the running set (`starting` or
- * `live` to `hibernated` or `exited`) moves its last-active time forward to its saved activity
- * time when that is newer, so the record of a stopped session carries its true final activity.
- * The record is not rewritten while the session works (no heartbeat); this is where the activity
- * between its events reaches the record. Returns the new time, or undefined to write nothing: an
- * idle session whose activity is at or before its last-active time keeps it, and stays read.
- *
- * The session repository calls it for every such write, in the write's transaction, with the
- * saved reading read there (`SessionRepositoryPorts.savedActivity`). A final value that arrives
- * after the stop is the activity report's (`reportActivity`), which moves the time the same way.
- */
-export function lastActiveAtStop(
-  lastActiveAt: string,
-  activity: Pick<SessionActivity, 'activityAt'> | undefined,
-): string | undefined {
-  const at = activityMs(activity?.activityAt)
-  return at > activityMs(lastActiveAt) ? new Date(at).toISOString() : undefined
-}
-
-/**
  * THE SHELL RULE'S ACTIVITY INPUTS, from the saved activity whatever its state (the one function
  * the tab release, the stop and the freed worktree use). `hasInput`: an input was ever reported.
  * The quiet time is 0 while the saved value says active; otherwise the time since the latest of
- * the last input, the last output, the server's own last start or wake and the last-active time.
+ * the last input, the last output, the server's own last start or wake and the last stop's activity.
  * The read answers a session that does not run as not active.
  */
 export function shellActivityInputs(
   nowMs: number,
-  s: { readonly lastActiveAt: string; readonly terminal: { readonly lastResumedAtMs: number } },
+  s: { readonly finalActivityAt: string; readonly terminal: { readonly lastResumedAtMs: number } },
   activity: SessionActivity | undefined,
 ): { hasInput: boolean; quietMs: number } {
   return {
@@ -111,7 +91,7 @@ export function shellActivityInputs(
       activity?.active === true
         ? 0
         : shellQuietMs(nowMs, {
-            lastActiveAt: s.lastActiveAt,
+            finalActivityAt: s.finalActivityAt,
             lastResumedAtMs: s.terminal.lastResumedAtMs,
             lastInputAtMs: activityMs(activity?.lastInputAt),
             lastOutputAtMs: activityMs(activity?.lastOutputAt),

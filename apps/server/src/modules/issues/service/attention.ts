@@ -781,7 +781,7 @@ export class IssueAttentionModule {
     const readMs = Date.parse(viewerReadAt ?? '')
     if (!Number.isFinite(readMs)) return 'precondition'
     if (readMs > nowMs - AUTO_ARCHIVE_READ_WINDOW_MS) return 'not-due'
-    const sessions = await this.store.sessionsFor(row)
+    const sessions = await this.store.factsFor(row)
     if (this.store.computeUnread(row, sessions, viewerReadAt)) return 'precondition'
     await this.autoArchive(row, principal)
     return 'applied'

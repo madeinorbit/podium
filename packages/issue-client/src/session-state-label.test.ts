@@ -14,7 +14,7 @@ describe('CLI session state over the derived reconnecting', () => {
       agentKind: 'codex',
       status,
       machineOnline,
-      agentState: { phase: 'working' },
+      agentState: { state: 'working' },
     })
 
   it.each([
@@ -29,7 +29,7 @@ describe('CLI session state over the derived reconnecting', () => {
     expect(label === 'reconnecting').toBe(isSessionReconnecting(status, online))
   })
 
-  it('names the phase of a live session whose machine is online', () => {
+  it('names the state of a live session whose machine is online', () => {
     expect(sessionStateLabel(row('live', true))).toBe('working')
     expect(sessionStateLabel(row('live', false))).toBe('reconnecting')
   })

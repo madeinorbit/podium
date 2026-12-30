@@ -301,11 +301,11 @@ describe('validateStructure', () => {
       ...schema.session,
       collapse: {
         ...collapse,
-        fields: collapse.fields.filter((field) => field !== 'lastActiveAt'),
+        fields: collapse.fields.filter((field) => field !== 'activityAt'),
       },
     }
     expect(validateStructure(schema).join('\n')).toMatch(
-      /collapse\.recency "lastActiveAt" is not among its fields/,
+      /collapse\.recency "activityAt" is not among its fields/,
     )
   })
 
@@ -488,7 +488,7 @@ describe('the resume-twin collapse (session.collapse)', () => {
   type Twin = {
     sessionId: string
     status: string
-    lastActiveAt: string
+    activityAt: string
     resume?: { kind: string; value: string }
   }
   const ref = { kind: 'codex-thread', value: 't-1' }
@@ -521,41 +521,41 @@ describe('the resume-twin collapse (session.collapse)', () => {
 
   const cases: Record<string, Twin[]> = {
     'rank beats recency (all inactive: collapses)': [
-      { sessionId: 'a', status: 'hibernated', lastActiveAt: at(1), resume: ref },
-      { sessionId: 'b', status: 'exited', lastActiveAt: at(5), resume: ref },
+      { sessionId: 'a', status: 'hibernated', activityAt: at(1), resume: ref },
+      { sessionId: 'b', status: 'exited', activityAt: at(5), resume: ref },
     ],
     'a rank tie keeps the most recent (collapses)': [
-      { sessionId: 'a', status: 'hibernated', lastActiveAt: at(1), resume: ref },
-      { sessionId: 'b', status: 'hibernated', lastActiveAt: at(5), resume: ref },
+      { sessionId: 'a', status: 'hibernated', activityAt: at(1), resume: ref },
+      { sessionId: 'b', status: 'hibernated', activityAt: at(5), resume: ref },
     ],
     'a group with a live row is kept in full (does NOT collapse)': [
-      { sessionId: 'a', status: 'hibernated', lastActiveAt: at(1), resume: ref },
-      { sessionId: 'b', status: 'live', lastActiveAt: at(5), resume: ref },
+      { sessionId: 'a', status: 'hibernated', activityAt: at(1), resume: ref },
+      { sessionId: 'b', status: 'live', activityAt: at(5), resume: ref },
     ],
     'starting also keeps the group': [
-      { sessionId: 'a', status: 'exited', lastActiveAt: at(1), resume: ref },
-      { sessionId: 'b', status: 'hibernated', lastActiveAt: at(2), resume: ref },
+      { sessionId: 'a', status: 'exited', activityAt: at(1), resume: ref },
+      { sessionId: 'b', status: 'hibernated', activityAt: at(2), resume: ref },
       {
         sessionId: 'c',
         status: 'exited',
-        lastActiveAt: at(3),
+        activityAt: at(3),
         resume: { kind: 'codex-thread', value: 't-2' },
       },
       {
         sessionId: 'd',
         status: 'starting',
-        lastActiveAt: at(4),
+        activityAt: at(4),
         resume: { kind: 'codex-thread', value: 't-2' },
       },
     ],
     'rows without a ref are never merged': [
-      { sessionId: 'a', status: 'exited', lastActiveAt: at(1) },
-      { sessionId: 'b', status: 'exited', lastActiveAt: at(2) },
+      { sessionId: 'a', status: 'exited', activityAt: at(1) },
+      { sessionId: 'b', status: 'exited', activityAt: at(2) },
     ],
     'three twins keep one': [
-      { sessionId: 'a', status: 'exited', lastActiveAt: at(9), resume: ref },
-      { sessionId: 'b', status: 'hibernated', lastActiveAt: at(2), resume: ref },
-      { sessionId: 'c', status: 'hibernated', lastActiveAt: at(3), resume: ref },
+      { sessionId: 'a', status: 'exited', activityAt: at(9), resume: ref },
+      { sessionId: 'b', status: 'hibernated', activityAt: at(2), resume: ref },
+      { sessionId: 'c', status: 'hibernated', activityAt: at(3), resume: ref },
     ],
   }
 

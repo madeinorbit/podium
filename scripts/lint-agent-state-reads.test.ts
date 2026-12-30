@@ -4,7 +4,6 @@ import {
   checkTree,
   findings,
   phaseReads,
-  remaining,
   sourceReads,
 } from './lint-agent-state-reads'
 
@@ -22,11 +21,9 @@ describe('agent state read boundary', () => {
       'kind === "idle"',
     ]) {
       const source = 'const alias = s.agentState\nconst kind = s.agentPhase\nconst bad = ' + read
-      expect(findings([[path, source]], { [path]: [1, 'POD-9453'] })[0]).toContain(path + ':3:')
+      expect(findings([[path, source]]).at(-1)).toContain(path + ':3:')
     }
-    expect(findings([[path, '\nconst {phase} = session.agentState']], {})[0]).toContain(
-      path + ':2:',
-    )
+    expect(findings([[path, '\nconst {phase} = session.agentState']])[0]).toContain(path + ':2:')
   })
   it('allows the owners, tests, request and error content and motion phases', () => {
     for (const file of [
@@ -56,21 +53,13 @@ describe('agent state read boundary', () => {
       phaseReads(path, "const {phase} = page; session.agentState?.need; page.phase === 'loading'"),
     ).toEqual([])
   })
-  it('rejects additions, reductions and deleted files until the list shrinks', () => {
-    const debt = { [path]: [1, 'POD-9453'] } as const
-    const read = 's.agentState?.phase\n'
-    expect(findings([[path, read]], debt)).toEqual([])
-    expect(findings([[path, read + read]], debt)[0]).toContain(path + ':2:')
-    expect(findings([[path, '']], debt)[0]).toContain('Shrink')
-    expect(findings([], debt)[0]).toContain('remove')
-  })
   it('lets a client take the state from the join alone', () => {
     const feed = 'const word = live\n  .sessionActivityOf(id)?.last?.agent'
-    expect(findings([[path, feed]], {})).toEqual([
+    expect(findings([[path, feed]])).toEqual([
       path + ':2: reads sessionActivityOf. Read agentNow, standing or turnFinishedAt.',
     ])
-    expect(sourceReads(path, 'agentStateOfRecord(row.agentState)')).toEqual([
-      { line: 1, name: 'agentStateOfRecord' },
+    expect(sourceReads(path, 'agentStateFromRuntime(row.agentState)')).toEqual([
+      { line: 1, name: 'agentStateFromRuntime' },
     ])
     for (const [name, files] of Object.entries(CLIENT_SOURCES)) {
       for (const file of files) expect(sourceReads(file, `x.${name}`)).toEqual([])
@@ -79,14 +68,7 @@ describe('agent state read boundary', () => {
     }
     expect(sourceReads(path, 'session.agentNow.state; session.standing.word')).toEqual([])
   })
-  it('has no client file left that reads the old phase', () => {
-    expect(
-      Object.keys(remaining).filter((file) =>
-        /^(apps\/(web|mobile)|packages\/client-(core|graph))\//.test(file),
-      ),
-    ).toEqual([])
-  })
-  it('matches exactly the remaining readers in the tree', () => {
+  it('finds no reader in the tree', () => {
     expect(checkTree()).toEqual([])
   }, 30000)
 })

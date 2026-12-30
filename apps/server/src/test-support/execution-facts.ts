@@ -7,6 +7,10 @@ import type { SessionStore } from '../store'
 export function executionFactsOf(store: SessionStore): IssueCommandDeps['executionFacts'] {
   return {
     rows: async (ids) => await readIssues(store.issues, ids),
-    store: { grants: store.grants, sessions: store.sessions },
+    store: {
+      grants: store.grants,
+      sessions: store.sessions,
+      savedReadings: store.savedReadings,
+    },
   }
 }

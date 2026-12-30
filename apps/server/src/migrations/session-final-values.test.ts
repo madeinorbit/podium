@@ -12,7 +12,10 @@ import { runDrizzleMigrations } from '.'
 import { DRIZZLE_MIGRATIONS } from './drizzle-manifest.generated'
 import { migratePg } from './pg'
 import { PG_MIGRATIONS } from './pg/manifest.generated'
+import { SCHEMA_LEVEL } from './schema-window'
 
+/** The schema level of the build before this release: one below this build's. */
+const LEVEL_BEFORE = SCHEMA_LEVEL - 1
 const LAST_ACTIVE = '2026-12-01T10:00:00.000Z'
 const SINCE = '2026-12-01T09:00:00.000Z'
 const need = { kind: 'permission', summary: 'Run "the tests"?', ask: { toolName: 'Bash' } } as const
@@ -175,6 +178,36 @@ describe('the final values migration', () => {
     }
   })
 
+  // During a roll, and after a rollback, the build before this release runs on the migrated
+  // database: it stores the running state and time in their old columns and knows no final value.
+  // Its flag of who asks the user stays where it was until the next release fills the rows again.
+  it('leaves a SQLite database the build before it still writes and reads (POD-9453)', () => {
+    const { db, plant } = sqlite()
+    try {
+      runDrizzleMigrations(db, DRIZZLE_MIGRATIONS)
+      plant('old-build', { state: state('working'), final: null, asks: false })
+      db.prepare(
+        "UPDATE sessions SET status = 'hibernated', agent_state_json = ?, last_active_at = ? WHERE workspace_id = 'ws-a' AND id = 'old-build'",
+      ).run(JSON.stringify(state('needs_user', { need })), SINCE)
+      expect(
+        db
+          .prepare(
+            'SELECT status, last_active_at AS at, agent_state_json AS state, final_state_json AS final, asks_user AS asks FROM sessions',
+          )
+          .get(),
+      ).toEqual({
+        status: 'hibernated',
+        at: SINCE,
+        state: JSON.stringify(state('needs_user', { need })),
+        final: null,
+        asks: 0,
+      })
+      expect(db.prepare('SELECT floor FROM schema_floor').get()).toEqual({ floor: LEVEL_BEFORE })
+    } finally {
+      db.close()
+    }
+  })
+
   it('takes a moment for 10,000 sessions on SQLite (7)', () => {
     const { db, plant, migrate } = sqlite()
     try {
@@ -269,6 +302,27 @@ describe('the final values migration', () => {
         expect(generations.map((row) => ({ ...row, generation: Number(row.generation) }))).toEqual(
           GENERATIONS,
         )
+      })
+    })
+
+    it('leaves a database the build before it still writes and reads (POD-9453)', async () => {
+      await withPg(async ({ client, plant }) => {
+        await migratePg(client, PG_MIGRATIONS)
+        await plant([['old-build', { state: state('working'), final: null, asks: false }]])
+        // On Postgres that build's own statement sets the flag, by its rule.
+        await client`UPDATE sessions SET status = 'hibernated', last_active_at = ${SINCE},
+            agent_state_json = ${client.json(state('needs_user', { need }) as never)}, asks_user = true
+          WHERE workspace_id = 'ws-a' AND id = 'old-build'`
+        const [row] = await client`SELECT status, agent_state_json AS state,
+            final_state_json AS final, asks_user AS asks FROM sessions`
+        expect(row).toEqual({
+          status: 'hibernated',
+          state: state('needs_user', { need }),
+          final: null,
+          asks: true,
+        })
+        const [floor] = await client`SELECT floor FROM schema_floor`
+        expect(Number(floor?.floor)).toBe(LEVEL_BEFORE)
       })
     })
 

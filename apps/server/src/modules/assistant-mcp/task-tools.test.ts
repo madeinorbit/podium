@@ -23,6 +23,7 @@ import {
 import type { PendingInteractionWire } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { clientRefusalCode } from '../../client-refusal'
+import { saveAgentState } from '../../test-support/agent-state-body'
 import { fixtureInventory } from '../../test-support/daemon-inventory'
 import { sessionColumns } from '../../test-support/session-columns'
 import { seedSessionRow } from '../../test-support/session-row-seed'
@@ -175,15 +176,17 @@ async function setup() {
     /** What the machine reported of the agent, and the conversation it sent. */
     reported: async (
       id: SessionId,
-      row: { agentState: AgentRuntimeState; lastActiveAt: string },
+      row: { agentState: AgentRuntimeState; finalActivityAt: string },
       items: readonly Partial<TranscriptItem>[],
     ) => {
+      const { agentState, ...columns } = row
       const before = await o.store.sessions.getSession(id)
       if (!before) throw new Error('no session')
       await o.reg.live.sessions.serverWriter.commit({
         write: async (scope) =>
-          await seedSessionRow(o.store, scope, { ...before, status: 'live', ...row } as never),
+          await seedSessionRow(o.store, scope, { ...before, status: 'live', ...columns } as never),
       })
+      await saveAgentState(o.store, id, agentState)
       await storeSql(o.store).transaction(
         async () =>
           await o.store.chatItems.append(
@@ -193,10 +196,10 @@ async function setup() {
               cursor: `native-${at}`,
               role: 'assistant' as const,
               text: '',
-              ts: row.lastActiveAt,
+              ts: row.finalActivityAt,
               ...item,
             })),
-            { now: Date.parse(row.lastActiveAt) },
+            { now: Date.parse(row.finalActivityAt) },
           ),
       )
     },
@@ -560,7 +563,7 @@ describe('a finished turn (POD-9404)', () => {
       task.sessionId,
       {
         agentState: state({ idle: { kind: 'done', summary: 'See /home/robin/notes.' } }),
-        lastActiveAt: ENDED,
+        finalActivityAt: ENDED,
       },
       [
         { role: 'user', text: 'finishes' },
@@ -620,30 +623,28 @@ describe('a finished turn (POD-9404)', () => {
     expect(turnOf({ ...seat, agentState })?.state).toBe(expected)
   })
 
-  it('an earlier message never stands in for an answer that is not stored yet', async () => {
+  it('the answer is the last thing the stored conversation holds of the turn', async () => {
     const sessionId = asSessionId(derivedUuid('s'))
-    const turn = (summary?: string) =>
-      turnOf({
-        sessionId,
-        word: 'idle',
-        status: 'live',
-        agentState: { state: 'idle', since: ENDED, outcome: 'done', turnStartedAt: AT },
-        quote: summary,
-      })
-    const answer = async (items: object[], summary?: string) =>
+    const turn = turnOf({
+      sessionId,
+      word: 'idle',
+      status: 'live',
+      agentState: { state: 'idle', since: ENDED, outcome: 'done', turnStartedAt: AT },
+    })
+    const answer = async (items: object[]) =>
       await lastAnswer(
         {
           transcripts: { read: async () => ({ items }) as never },
           member: firstAdminMemberId(),
           shown: (text) => text,
         },
-        turn(summary),
+        turn,
         20,
       )
     const said = { role: 'assistant', text: 'I look at it first.' }
-    expect(await answer([said], 'It is fixed.')).toMatchObject({
-      cut: true,
-      agentText: { text: 'It is fixed.' },
+    expect(await answer([said])).toMatchObject({
+      cut: false,
+      agentText: { text: 'I look at it first.' },
     })
     expect(await answer([said, { role: 'user', text: 'Go on' }])).toBeNull()
     expect(await answer([{ role: 'assistant', text: 'One line.\nAnother long line.' }])).toEqual({

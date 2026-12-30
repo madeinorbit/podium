@@ -24,7 +24,7 @@
 
 import type { JsonSchemaType } from '@modelcontextprotocol/server'
 import { type IssueDeckNode, TASK_WORD_LABEL, TASK_WORDS, type TaskWord } from '@podium/model'
-import { seatState, type Turn, type TurnSeat, taskTurnOf } from '../assistant-connections/turn'
+import { type Turn, type TurnSeat, taskTurnOf } from '../assistant-connections/turn'
 import type { LocalRefreshChange } from '../local-refresh'
 import { isRunning } from './run-control'
 import {
@@ -148,7 +148,7 @@ async function readNow(ctx: AssistantToolContext, task: Watched): Promise<void> 
     const session = await ctx.runs.session(seat.sessionId)
     if (session) {
       const { id: sessionId, status, agentState } = session
-      seats.push({ sessionId, status, word: seat.word, ...seatState(agentState) })
+      seats.push({ sessionId, status, word: seat.word, agentState })
     }
     if (session?.turn) {
       turns[seat.sessionId] = `${session.turn}${isRunning(session) && session.turnOpen ? '+' : ''}`

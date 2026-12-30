@@ -57,7 +57,7 @@ async function fixture(size: number) {
           exitCode: null,
           durableLabel: `workflow-${id}`,
           createdAt: AT,
-          lastActiveAt: AT,
+          finalActivityAt: AT,
           lastResumedAt: null,
           archived: false,
           workState: null,

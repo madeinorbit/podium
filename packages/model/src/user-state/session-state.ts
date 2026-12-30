@@ -50,9 +50,9 @@ import { parseUserEntityKey, userEntityKey } from '../ids/keys'
  * `readAt: null` and an ABSENT ROW are the same thing ("never opened"), which is
  * why `markUnread` deletes the row rather than writing a null: two spellings of
  * one fact is how a per-user table acquires a second meaning nobody documented.
- * The derived `unread` flag (`readAt == null || lastActiveAt > readAt`) is
+ * The derived `unread` flag (a finished turn later than `readAt`) is
  * computed at PROJECTION time from this row plus the session's shared
- * `lastActiveAt` — it is not stored, because it is a fact about a reader and a
+ * last finished turn — it is not stored, because it is a fact about a reader and a
  * session together.
  */
 export const SessionReadState = perUserKey(SessionIdField).extend({

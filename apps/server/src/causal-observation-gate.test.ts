@@ -18,12 +18,13 @@
  * `agentObservationRebind` and their acks), whose acceptance check now runs on the daemon.
  */
 import type { AgentRuntimeState, MachineId, SessionId } from '@podium/model'
-import { asMachineId } from '@podium/model'
+import { agentStateOfSaved, asMachineId, savedOfAgentState } from '@podium/model'
 import type { AgentObservation } from '@podium/protocol'
 import type { ControlMessage, RuntimeEvent } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './live/relay'
 import type { SessionStore } from './store'
+import { agentStateNow, newForm } from './test-support/agent-state-body'
 import { daemonObserver } from './test-support/daemon-observer'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { reportAnyToServer, reportToServer } from './test-support/machine-reports'
@@ -44,6 +45,9 @@ const runtime = (
 })
 const needsYou = (second: number) =>
   runtime('needs_user', second, { need: { kind: 'question', summary: 'Which file?' } })
+
+/** The state the server saves of a report, as it reads it back. */
+const stated = (old: AgentRuntimeState) => agentStateOfSaved(savedOfAgentState(newForm(old), at(0)))
 
 const registries: SessionRegistry[] = []
 afterEach(async () => {
@@ -87,11 +91,10 @@ async function harness() {
   // POD-7725: a report is saved (resolves undefined) or refused (resolves the reason).
   const report = (sessionId: SessionId, state: AgentRuntimeState, from: MachineId = machineId) =>
     reportToServer(reg, from, 'sessionAgentState', { sessionId, state })
-  const stored = async (sessionId: SessionId) =>
-    (await reg.live.sessions.sessionById(sessionId))?.agentState
+  const stored = async (sessionId: SessionId) => await agentStateNow(store, sessionId)
   const stateChanges: Array<{ sessionId: SessionId; prev?: string; next: string }> = []
-  reg.bus.on('session.stateChanged', ({ sessionId, prev, next }) => {
-    stateChanges.push({ sessionId, ...(prev ? { prev: prev.phase } : {}), next: next.phase })
+  reg.bus.on('session.agentStateChanged', ({ sessionId, prev, next }) => {
+    stateChanges.push({ sessionId, ...(prev ? { prev: prev.state } : {}), next: next.state })
   })
   const activity: SessionId[] = []
   reg.bus.on('issue.sessionDerived', (event) => {
@@ -117,21 +120,18 @@ describe('sessionAgentState: the server stores the value it is told', () => {
     const sessionId = await h.live()
     const working = await h.report(sessionId, runtime('working', 1))
     expect(working).toBeUndefined()
-    expect(await h.stored(sessionId)).toEqual(runtime('working', 1))
+    expect(await h.stored(sessionId)).toEqual(stated(runtime('working', 1)))
 
     const asked = await h.report(sessionId, needsYou(2))
     expect(asked).toBeUndefined()
-    const record = await h.reg.live.sessions.sessionById(sessionId)
-    expect(record?.agentState).toEqual(needsYou(2))
     // The daemon's working time total is stored as told.
-    expect(
-      (await h.store.sessions.loadSessions()).find((row) => row.id === sessionId)?.workingMsTotal,
-    ).toBe(2000)
+    expect(await h.stored(sessionId)).toEqual(stated(needsYou(2)))
+    expect((await h.stored(sessionId))?.workingMsTotal).toBe(2000)
     // One bus event and one issue activity per change. Notices are the notify service's, which
     // reads this one bus event (its own tests cover the routes).
     expect(h.stateChanges.filter((c) => c.sessionId === sessionId)).toEqual([
-      { sessionId, next: 'working' },
-      { sessionId, prev: 'working', next: 'needs_user' },
+      { sessionId, prev: 'unknown', next: 'working' },
+      { sessionId, prev: 'working', next: 'blocked' },
     ])
     expect(h.activity.filter((id) => id === sessionId)).toHaveLength(2)
   })
@@ -147,13 +147,13 @@ describe('sessionAgentState: the server stores the value it is told', () => {
     expect(h.activity.filter((id) => id === sessionId)).toHaveLength(1)
   })
 
-  it('refuses a report from another machine; saves and drops one for a hibernated or exited session', async () => {
+  it('refuses a report from another machine; one for a hibernated or exited session is what it did last, and starts nothing', async () => {
     const h = await harness()
     // Another machine reports a session that runs here: refused as not its own.
     const here = await h.live()
     await h.report(here, runtime('working', 1))
     expect(await h.report(here, needsYou(2), asMachineId('another-machine'))).toBe('not-yours')
-    expect(await h.stored(here)).toEqual(runtime('working', 1))
+    expect(await h.stored(here)).toEqual(stated(runtime('working', 1)))
 
     const parked = await h.live('thread-parked')
     await h.report(parked, runtime('idle', 1, { idle: { kind: 'done' } }))
@@ -162,16 +162,17 @@ describe('sessionAgentState: the server stores the value it is told', () => {
     })
     const late = await h.report(parked, needsYou(3))
     expect(late).toBeUndefined()
-    expect((await h.stored(parked))?.phase).toBe('idle')
+    // It stopped asking: its record says so from now on (POD-9451), as every client reads it.
+    expect((await h.stored(parked))?.state).toBe('blocked')
+    expect((await h.store.sessions.getSession(parked))?.finalState?.state).toBe('blocked')
 
     const gone = await h.live()
     await h.report(gone, runtime('working', 1))
     await h.route({ type: 'agentExit', sessionId: gone, code: 0 })
-    const stateAfterExit = await h.stored(gone)
     const afterExit = await h.report(gone, needsYou(4))
     expect(afterExit).toBeUndefined()
-    expect(await h.stored(gone)).toEqual(stateAfterExit)
-    expect(h.stateChanges.filter((c) => c.next === 'needs_user')).toEqual([])
+    expect((await h.stored(gone))?.state).toBe('blocked')
+    expect(h.stateChanges.filter((c) => c.next === 'blocked')).toEqual([])
   })
 
   it('after a backlog holds the final state and every turn event, with no late "needs you"', async () => {
@@ -208,7 +209,7 @@ describe('sessionAgentState: the server stores the value it is told', () => {
     const final = runtime('idle', 35, { idle: { kind: 'done' } })
     await h.report(sessionId, final)
 
-    expect(await h.stored(sessionId)).toEqual(final)
+    expect(await h.stored(sessionId)).toEqual(stated(final))
     const turns = (await h.store.events.listRuntimeEvents(sessionId)).filter((e) => e.t === 'turn')
     expect(turns.map((e) => (e as { ev: { ev: string; turnEpoch: number } }).ev)).toEqual([
       expect.objectContaining({ ev: 'started', turnEpoch: 1 }),
@@ -219,7 +220,7 @@ describe('sessionAgentState: the server stores the value it is told', () => {
       expect.objectContaining({ ev: 'completed', turnEpoch: 3 }),
     ])
     // No "needs you" reached the bus, so no notice can follow.
-    expect(h.stateChanges.filter((c) => c.next === 'needs_user')).toEqual([])
+    expect(h.stateChanges.filter((c) => c.next === 'blocked')).toEqual([])
   })
 })
 

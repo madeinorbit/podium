@@ -57,7 +57,7 @@ import { openTestStore } from './test-support/open-test-store'
 import { seedMailboxRow } from './test-support/seed-issue-mail'
 import { seedMessage } from './test-support/seed-message'
 import { seedRows } from './test-support/seed-rows'
-import { metasAsFacts, sessionReadPorts } from './test-support/session-facts'
+import { type FixtureSession, metasAsFacts, sessionReadPorts } from './test-support/session-facts'
 import { seedSessionRow } from './test-support/session-row-seed'
 import { uploadMoveTestWorker } from './test-support/upload-move-worker'
 import { recordUploadClaim } from './test-support/upload-row'
@@ -169,7 +169,7 @@ const sess = (cwd: string, phase = 'working'): SessionMeta =>
     cwd,
     status: 'live',
     createdAt: 't',
-    lastActiveAt: 't',
+    finalActivityAt: 't',
     origin: { kind: 'spawn' },
     archived: false,
     agentState: { phase, since: 't', nativeSubagentCount: 0 },
@@ -311,7 +311,7 @@ describe('IssueService CRUD', () => {
     // deletion, asserted rather than assumed. The MEMBERSHIP RULE is unchanged
     // and still lives in `sessionsForIssue` (two of these three sessions are
     // members) — what changed is that the issue payload no longer carries the
-    // answer, so a session's `lastActiveAt` cannot dirty it.
+    // answer, so a session's activity cannot dirty it.
     const sessions = [sess('/r/wt', 'working'), sess('/r/wt/pkg', 'idle'), sess('/elsewhere')]
     const { svc, store, deps } = await harness(sessions)
     const wire = await svc.crud.create(svc.reports.store.serverWriter, {
@@ -584,8 +584,18 @@ describe('IssueService unread (#124)', () => {
     expect((await store.events.listEventsSince(0, { kinds: ['issue.unread'] })).length).toBe(1)
   })
 
-  it('derives unread from the latest of updatedAt / member-session lastActiveAt vs readAt', async () => {
-    const activeSess = { ...sess('/r/wt'), lastActiveAt: '2026-06-05T00:00:00.000Z' }
+  it('derives unread from the latest of updatedAt / the last finished turn of a member session vs readAt', async () => {
+    const activeSess: FixtureSession = {
+      ...sess('/r/wt'),
+      agentState: {
+        state: 'idle',
+        since: '2026-06-05T00:00:00.000Z',
+        outcome: 'done',
+        turnFinishedAt: '2026-06-05T00:00:00.000Z',
+      },
+      // It did something after the turn ended: nothing to read.
+      activityAt: '2026-06-20T00:00:00.000Z',
+    }
     const { svc, store } = await harness([activeSess])
     const w = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
@@ -616,9 +626,9 @@ describe('IssueService unread (#124)', () => {
       )
       return svc.reports.unreadFor(w.id)
     }
-    // readAt AFTER all activity → read.
+    // readAt AFTER the last result → read.
     expect(await withReadAt('2026-06-06T00:00:00.000Z', '2026-06-01T00:00:00.000Z')).toBe(false)
-    // A member session went active AFTER readAt → unread again.
+    // A member session finished a turn AFTER readAt → unread again.
     expect(await withReadAt('2026-06-04T00:00:00.000Z', '2026-06-01T00:00:00.000Z')).toBe(true)
     // updatedAt itself postdates readAt → unread.
     expect(await withReadAt('2026-06-06T00:00:00.000Z', '2026-06-10T00:00:00.000Z')).toBe(true)
@@ -1313,7 +1323,7 @@ describe('IssueService archive cascade to sessions (#133)', () => {
   })
 
   it('the S5 auto-archive sweep also archives member sessions so the worktree row disappears', async () => {
-    const member = { ...sess('/r/wt'), lastActiveAt: '2026-06-20T00:00:00.000Z' }
+    const member = { ...sess('/r/wt'), finalActivityAt: '2026-06-20T00:00:00.000Z' }
     const { svc, setSessionArchived } = await harness([member])
     const w = await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
@@ -1631,7 +1641,7 @@ describe('archive frees the worktree, keeping the branch (POD-567)', () => {
           exitCode: null,
           durableLabel: 'squatter',
           createdAt: '2026-06-30T00:00:00.000Z',
-          lastActiveAt: '2026-06-30T00:00:00.000Z',
+          finalActivityAt: '2026-06-30T00:00:00.000Z',
           lastResumedAt: null,
           machineId: h.store.hostMachine!.id,
           issueId: other.id,
@@ -4547,18 +4557,19 @@ describe('IssueService.tree (issue #82)', () => {
       agentKind: 'grok',
       model: 'grok-4.5',
       status: 'live',
-      phase: 'working',
+      state: 'working',
       coordinator: true,
     })
     const rev = t.root.sessions.find((s) => s.sessionId === 'sess-rev')!
     expect(rev.coordinator).toBeUndefined()
-    expect(rev.phase).toBe('idle')
+    expect(rev.state).toBe('idle')
     expect(t.root.children[0]!.sessions).toEqual([
       expect.objectContaining({
         sessionId: asSessionId('sess-child'),
         agentKind: 'claude-code',
         status: 'exited',
-        phase: 'working',
+        // It stopped in the middle of its turn.
+        state: 'idle',
       }),
     ])
   })
@@ -6971,7 +6982,7 @@ describe('IssueService agent mail (#103)', () => {
           durableLabel: 'podium-sNew',
           // Started AFTER the message was sent and consumed.
           createdAt: '2026-06-30T01:00:00.000Z',
-          lastActiveAt: '2026-06-30T01:00:00.000Z',
+          finalActivityAt: '2026-06-30T01:00:00.000Z',
           lastResumedAt: null,
           spawnedBy: null,
           machineId: asMachineId('m1'),
@@ -7013,7 +7024,7 @@ describe('IssueService agent mail (#103)', () => {
           exitCode: null,
           durableLabel: 'podium-sLate',
           createdAt: '2026-06-30T01:00:00.000Z',
-          lastActiveAt: '2026-06-30T01:00:00.000Z',
+          finalActivityAt: '2026-06-30T01:00:00.000Z',
           lastResumedAt: null,
           spawnedBy: null,
           machineId: asMachineId('m1'),
@@ -7088,7 +7099,7 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
           exitCode: null,
           durableLabel: meta.sessionId,
           createdAt: CLOSED_AT,
-          lastActiveAt: CLOSED_AT,
+          finalActivityAt: CLOSED_AT,
           lastResumedAt: null,
           machineId: meta.machineId!,
           archived: false,
@@ -7329,7 +7340,7 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
       exitCode: null,
       durableLabel: 'podium-persisted-busy',
       createdAt: CLOSED_AT,
-      lastActiveAt: CLOSED_AT,
+      finalActivityAt: CLOSED_AT,
       lastResumedAt: null,
       spawnedBy: null,
       machineId: h.store.hostMachine!.id,

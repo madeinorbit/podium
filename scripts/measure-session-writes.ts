@@ -257,9 +257,11 @@ const busiest = Object.entries(after.tables)
 const captureKinds = delta(before.captureKinds, after.captureKinds)
 const captureSources = delta(before.captureSources, after.captureSources)
 const reports = delta(before.reports, after.reports)
-const sessionRows = await sql.unsafe<{ id: string; status: string; last_active_at: string | null }>(
-  'SELECT id, status, last_active_at FROM sessions',
-)
+const sessionRows = await sql.unsafe<{
+  id: string
+  status: string
+  final_activity_at: string | null
+}>('SELECT id, status, final_activity_at FROM sessions')
 let standIn = ''
 try {
   standIn = readFileSync(standInLog, 'utf8').split('\n').slice(0, 6).join('\n')
@@ -282,7 +284,7 @@ const result = {
     reports: Object.fromEntries(Object.entries(reports).map(([k, v]) => [k, perMinute(v)])),
   },
   busiestTablesPerMinute: busiest,
-  sessionRows: sessionRows.map((r) => ({ status: r.status, lastActiveAt: r.last_active_at })),
+  sessionRows: sessionRows.map((r) => ({ status: r.status, finalActivityAt: r.final_activity_at })),
   standInLogHead: standIn,
 }
 console.log(`SESSION-WRITES-RESULT ${JSON.stringify(result)}`)

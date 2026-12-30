@@ -5,7 +5,6 @@ import type { IssueViewModel } from '@podium/client-core/replica'
  *  records arrive (POD-6921). */
 export type LaunchIssueRow = IssueViewModel & { description: string; brief?: string }
 
-import { rawSessionActivity } from '@podium/client-core/session-values'
 import {
   type AgentKind,
   actorUser,
@@ -67,7 +66,7 @@ export function startingSessionRow(args: LaunchRowArgs): StartingSessionRow {
     ...(args.credentialId !== undefined ? { credentialId: args.credentialId } : {}),
     status: 'starting',
     createdAt: args.nowIso,
-    ...rawSessionActivity(args.nowIso),
+    finalActivityAt: args.nowIso,
     origin: { kind: 'spawn' },
     archived: false,
     issueId: args.issueId,

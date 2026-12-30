@@ -13,6 +13,7 @@ import type { AgentRuntimeState, SessionId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
 import { AutoContinueController } from './auto-continue'
 import { SessionRegistry } from './live/relay'
+import { agentStateNow } from './test-support/agent-state-body'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
@@ -101,7 +102,7 @@ describe('observation checkpoint reads', () => {
     expect(await reg.live.sessions.hibernateSession({ sessionId })).toMatchObject({ ok: true })
     expect(await store.observationCheckpoints.get(sessionId)).toEqual(rebound)
 
-    // Rebooted: boot restores the agent state the daemon reported (POD-7682), from the row.
+    // Rebooted: the agent state the daemon reported (POD-7682) is read from its saved row.
     const sessionB = await boundSession(reg, '/other')
     await reportToServer(
       reg,
@@ -115,18 +116,13 @@ describe('observation checkpoint reads', () => {
     })
     await reg.dispose()
     const restarted = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-    expect((await sessionOf(restarted, sessionB))?.agentState).toMatchObject({
-      phase: 'idle',
-      since: at(10),
-    })
+    expect(await agentStateNow(store, sessionB)).toMatchObject({ state: 'idle', since: at(10) })
 
     await restarted.dispose()
     await store.close()
   })
 
-  it('restores the retry loop of an error reported live, not of a replayed one', async () => {
-    // The server's copy of the checkpoint told a live state from replayed history at boot
-    // (its last accepted live cursor); since POD-7757 the session row keeps the report's mark.
+  it('restores the retry loop of an error reported live, not of a replayed one, from saved rows (POD-9453)', async () => {
     const store = await openTestStore(':memory:')
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg)
@@ -138,29 +134,38 @@ describe('observation checkpoint reads', () => {
       nativeSubagentCount: 0,
       error: { class: 'server_error', retryable: true },
     }
-    const live = await boundSession(reg, '/live')
+    const retried = await boundSession(reg, '/live')
     const replayed = await boundSession(reg, '/replayed')
-    await reportToServer(reg, machineId, 'sessionAgentState', { sessionId: live, state: errored })
+    const final = await boundSession(reg, '/final')
+    const idling = await boundSession(reg, '/idle')
+    await reportToServer(reg, machineId, 'sessionAgentState', {
+      sessionId: retried,
+      state: errored,
+    })
     await reportToServer(reg, machineId, 'sessionAgentState', {
       sessionId: replayed,
       state: errored,
       replayed: true,
     })
-    const rows = await store.sessions.loadSessions()
-    expect(rows.find((row) => row.id === live)?.agentStateLive).toBe(true)
-    expect(rows.find((row) => row.id === replayed)?.agentStateLive).toBe(false)
+    await reportToServer(reg, machineId, 'sessionAgentState', {
+      sessionId: final,
+      state: { ...errored, error: { class: 'billing_error', retryable: false } },
+    })
+    await reportToServer(reg, machineId, 'sessionAgentState', { sessionId: idling, state: idle })
     await reg.dispose()
 
     const restored = vi.spyOn(AutoContinueController.prototype, 'onSessionRestored')
     try {
       const restarted = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-      const ids = restored.mock.calls.map(([sessionId]) => sessionId)
-      expect(ids).toContain(live)
-      expect(ids).not.toContain(replayed)
-      // Both still show the error: the mark decides only whether a restart retries it.
-      expect((await sessionOf(restarted, replayed))?.agentState).toMatchObject({
-        phase: 'errored',
-      })
+      // Only the one that was reported live asks for its loop.
+      expect(restored.mock.calls.map(([id]) => id)).toEqual([retried])
+      const controller = restored.mock.contexts[0] as AutoContinueController
+      expect([retried, replayed, final, idling].map((id) => controller.isActive(id))).toEqual([
+        true,
+        false,
+        false,
+        false,
+      ])
       await restarted.dispose()
     } finally {
       restored.mockRestore()

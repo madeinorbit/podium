@@ -1,6 +1,6 @@
 /**
  * THE BODY OF A `sessionAgentState` REPORT IN A TEST (POD-9448), from the old form most tests say
- * the state in: the daemon reports both forms, the new one made from the old, with a time of
+ * the state in: the daemon reports the new form, made from the old here, with a time of
  * observation that rises with every report. A body that already is one passes unchanged.
  */
 import {
@@ -8,10 +8,10 @@ import {
   type AgentState,
   agentStateFromRuntime,
   type SessionId,
-  type SessionMeta,
   savedOfAgentState,
 } from '@podium/model'
 import type { MachineReportBody } from '@podium/protocol/daemon'
+import { sessionNowOf } from '../modules/live-readings/session-now'
 import type { SessionStore } from '../store'
 
 /** What a test may say instead of the whole body. */
@@ -31,7 +31,7 @@ function nextTime(): string {
 
 /** The new form of one old state. The daemon knows the state before it and so which turn ended; here
  *  a verdict or an error says that one did, at the state's own time. */
-function newForm(old: AgentRuntimeState): AgentState {
+export function newForm(old: AgentRuntimeState): AgentState {
   const state = agentStateFromRuntime(old)
   const ended = state.state === 'error' || (state.outcome === 'done' && old.idle !== undefined)
   return ended ? { turnFinishedAt: state.since, ...state } : state
@@ -44,7 +44,6 @@ export function agentStateBody(
   return {
     ...body,
     state: newForm(body.state),
-    runtime: body.state,
     observedAt: nextTime(),
   }
 }
@@ -78,15 +77,30 @@ export async function saveAgentState(
   )
 }
 
+/** What the session's agent does now, by its saved row. */
+export const agentStateNow = async (
+  store: SessionStore,
+  sessionId: SessionId,
+): Promise<AgentState | undefined> => (await sessionNowOf(store, sessionId))?.state
+
 /** What a fixture's session does now, as `SavedReadings.sessionNow` reads its saved row. */
 export function fixtureNow(
-  session: Pick<SessionMeta, 'status' | 'agentState'> | undefined,
-): { state: AgentState } | undefined {
+  session:
+    | {
+        readonly status: string
+        readonly agentState?: AgentState | AgentRuntimeState | undefined
+        readonly activityAt?: string | undefined
+      }
+    | undefined,
+): { state: AgentState; activityAt: string | null } | undefined {
   if (!session) return undefined
-  const saved = session.agentState
-    ? agentStateFromRuntime(session.agentState)
-    : ({ state: 'unknown', since: '' } as const)
+  const { agentState, activityAt = null } = session
+  const saved: AgentState = !agentState
+    ? { state: 'unknown', since: '' }
+    : 'phase' in agentState
+      ? agentStateFromRuntime(agentState)
+      : agentState
   const runs = session.status === 'live' || session.status === 'starting'
   const stays = runs || saved.state === 'blocked' || saved.state === 'error'
-  return { state: stays ? saved : { state: 'idle', since: saved.since } }
+  return { state: stays ? saved : { state: 'idle', since: saved.since }, activityAt }
 }

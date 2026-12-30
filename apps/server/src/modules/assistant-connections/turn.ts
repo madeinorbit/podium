@@ -8,9 +8,7 @@
  */
 
 import {
-  type AgentRuntimeState,
   type AgentState,
-  agentStateFromRuntime,
   formatAgentError,
   type SessionId,
   type SessionWord,
@@ -38,16 +36,6 @@ export interface TurnSeat {
   /** The row's own status. */
   readonly status: string
   readonly agentState?: AgentState | undefined
-  /** The end of the last answer, as the machine reported it with the state. */
-  readonly quote?: string | undefined
-}
-
-/** A seat's state from the session's row, which still holds it in its old form. */
-export function seatState(
-  stored: AgentRuntimeState | null | undefined,
-): Pick<TurnSeat, 'agentState' | 'quote'> {
-  if (!stored) return {}
-  return { agentState: agentStateFromRuntime(stored), quote: stored.idle?.summary }
 }
 
 export interface Turn {
@@ -60,14 +48,12 @@ export interface Turn {
   readonly failure: string | null
   /** It works, waits inside the turn for an answer, or something it started still runs. */
   readonly open: boolean
-  /** The end of the answer or all of it, as the agent's state quotes it. */
-  readonly quote?: string
 }
 
 const RUNS: ReadonlySet<string> = new Set(['live', 'starting', 'reconnecting'])
 
 /** An agent's latest turn; null before its first one, and when its state is not known. */
-export function turnOf({ sessionId, word, status, agentState, quote }: TurnSeat): Turn | null {
+export function turnOf({ sessionId, word, status, agentState }: TurnSeat): Turn | null {
   const startedAt = agentState?.turnStartedAt ?? null
   const turn = {
     sessionId,
@@ -91,12 +77,10 @@ export function turnOf({ sessionId, word, status, agentState, quote }: TurnSeat)
   // What it did between turns, compacting for one, does not undo the turn's end.
   const ended = agentState.turnFinishedAt
   if (agentState.outcome === undefined && !(ended !== undefined && ended >= startedAt)) return null
-  const said = quote?.trim()
   return {
     ...turn,
     state: 'finished',
     finishedAt: ended !== undefined && ended >= startedAt ? ended : turn.finishedAt,
-    ...(said ? { quote: said } : {}),
   }
 }
 
@@ -127,19 +111,18 @@ export interface TurnAnswer {
   /** The conversation it is from: `read_messages` takes it. */
   readonly conversation: SessionId
   readonly at: string | null
-  /** There is, or may be, more of it. */
+  /** There is more of it. */
   readonly cut: boolean
   readonly agentText: { readonly text: string }
 }
-
-const flat = (text: string): string => text.replace(/\s+/g, ' ').trim()
 
 /**
  * THE LAST THING THE AGENT SAID IN A TURN THAT IS OVER, masked, at most `max` characters; null
  * while the turn is open or when it said nothing.
  *
- * The stored conversation can be a moment behind the state. So a message counts as the answer
- * only when it holds the words the state quotes; until then the quote itself is the answer.
+ * It is the last answer the stored conversation holds. That can be a moment behind the state: an
+ * answer that has not arrived yet is missing, or an earlier message of the same turn stands for it,
+ * until the next read.
  */
 export async function lastAnswer(
   read: {
@@ -151,7 +134,7 @@ export async function lastAnswer(
   max: number,
 ): Promise<TurnAnswer | null> {
   if (!turn || turn.open) return null
-  const { sessionId, quote } = turn
+  const { sessionId } = turn
   const { items } = await read.transcripts.read(
     { sessionId, direction: 'before', limit: ITEMS_READ },
     { kind: 'user', id: read.member },
@@ -165,16 +148,12 @@ export async function lastAnswer(
     said = { text: item.text.trim(), at: item.ts ?? turn.finishedAt }
     break
   }
-  const holdsQuote =
-    quote === undefined || flat(said?.text ?? '').includes(flat(quote.replace(/(?:…|\.{3})$/, '')))
-  const whole = said !== undefined && holdsQuote
-  const answer = whole ? said : quote && { text: quote, at: turn.finishedAt }
-  if (!answer) return null
-  const page = pageOf(read.shown(answer.text), 0, max)
+  if (!said) return null
+  const page = pageOf(read.shown(said.text), 0, max)
   return {
     conversation: sessionId,
-    at: answer.at,
-    cut: !whole || page.nextOffset !== null,
+    at: said.at,
+    cut: page.nextOffset !== null,
     agentText: { text: page.text.trimEnd() },
   }
 }

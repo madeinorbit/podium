@@ -126,12 +126,12 @@ import {
 import { DurableStops } from '../modules/credentials/durable-stops'
 import { recordFoundLogins } from '../modules/credentials/found-logins'
 import {
-  CREDENTIAL_TURN_BOUNDARY,
+  betweenTurns,
   type FetchLike as CredentialFetch,
   CredentialHealth,
   classifyCredentialFailure,
   standingOf,
-  TURN_RAN,
+  turnRan,
 } from '../modules/credentials/health'
 import {
   NATIVE_LOGIN_REPORT_NUDGE,
@@ -2604,8 +2604,8 @@ export class SessionRegistry {
       sessions: {
         liveSessionIds: (credentialId) =>
           this.store.sessions.liveSessionIdsOnCredential(credentialId),
-        // From the session's facts, not the projected view: the status and phase
-        // are all this needs. (The view once answered nothing with no active
+        // From the session's facts, not the projected view: the status and the agent's
+        // state are all this needs. (The view once answered nothing with no active
         // admin, so with the only admin disabled none was stopped: POD-7594's
         // sole-admin trace, fixed in the view by POD-7597.)
         standing: async (sessionId) => {
@@ -3001,7 +3001,7 @@ export class SessionRegistry {
     })
     concertmasterMark.install(concertmaster)
     this.bus.on(
-      'session.stateChanged',
+      'session.agentStateChanged',
       async (event) => await concertmasterAttention.stateChanged(event),
     )
     // A Concertmaster's desktop (POD-7526): the api services' own, from rows; its actions are
@@ -3535,12 +3535,10 @@ export class SessionRegistry {
     // CREDENTIAL HEALTH ON THE SESSION STREAM (§7, §8). An error that names the
     // credential (a rejection, a limit) is noted; a turn boundary runs a restart
     // or stop that was waiting for it.
-    this.bus.on('session.stateChanged', ({ sessionId, prev, next, ownerUserId }) => {
-      const boundary = CREDENTIAL_TURN_BOUNDARY.has(next.phase)
-      const enteredError = next.phase === 'errored' && next.error && prev?.phase !== 'errored'
-      if (!(boundary && !CREDENTIAL_TURN_BOUNDARY.has(prev?.phase ?? 'unknown')) && !enteredError) {
-        return
-      }
+    this.bus.on('session.agentStateChanged', ({ sessionId, prev, next, ownerUserId }) => {
+      const boundary = betweenTurns(next)
+      const enteredError = next.state === 'error' && next.error && prev?.state !== 'error'
+      if (!(boundary && !betweenTurns(prev)) && !enteredError) return
       void (async () => {
         // Facts, not the projected view: the credential is all this needs.
         const session = await sessionsSvc.readSessionFactsById(sessionId)
@@ -3558,7 +3556,7 @@ export class SessionRegistry {
           }
         }
         // A turn that worked to its end proves a login on the machine works again (POD-8420).
-        if (credentialId && prev?.phase === 'working' && TURN_RAN.has(next.phase)) {
+        if (credentialId && turnRan(prev, next)) {
           await credentialHealth.noteTurnRan({
             credentialId,
             ...(ownerUserId ? { actorUserId: ownerUserId } : {}),

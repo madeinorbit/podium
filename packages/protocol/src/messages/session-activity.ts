@@ -17,10 +17,8 @@
  *
  * The two windows are shared constants, not settings.
  *
- * THE LAST-ACTIVE TIME is not reported (POD-8055): the session record's `lastActiveAt` is written by
- * the server on the events that matter (creation, a change of the state word, a submit, a shell's
- * busy edge, the session leaving the running set). The fine activity time between those events is
- * this report's `activityAt`, the saved reading `session.activity`.
+ * THE LAST-ACTIVE TIME of a running session is this report's `activityAt`; the session record says it
+ * only once the session has stopped (`finalActivityAt`, POD-9451).
  */
 import { SessionContextUseSaved, SessionIdField } from '@podium/model'
 import { z } from 'zod'

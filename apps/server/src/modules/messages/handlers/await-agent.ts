@@ -32,7 +32,7 @@ import type { awaitAgentContract, ContractInput } from '@podium/commands'
 import type { AgentState, SessionId, SessionMeta } from '@podium/model'
 import { isSpawnedBy, shownSessionStatus, stillAtWork } from '@podium/model'
 import type { Capability } from '../../../issue-authz'
-import { stateOfSession } from '../../live-readings/session-now'
+import { presentOf } from '../../live-readings/session-now'
 import type { MailHandlerContext } from './context'
 
 export async function awaitAgentHandler(
@@ -132,7 +132,8 @@ async function awaitSettled(
       })
     }
     // A child on its way, of which only its start is recorded, says nothing yet.
-    const state = stateOfSession(s, (await deps.sessionNow(sessionId))?.state) ?? NOTHING_KNOWN
+    const present = presentOf(s, await deps.sessionNow(sessionId))
+    const state = present.agentState ?? NOTHING_KNOWN
     // Rich agent ack first (it carries WHAT the child did): the child's most
     // recent ack addressed back to this caller since the wait began. Wins over
     // exit/settle classification — reported-then-exited is acked, not gone.
@@ -144,7 +145,7 @@ async function awaitSettled(
         done: true,
         result: 'acked',
         ack: await access.wire(ack),
-        snapshot: await snap(s, state, deps),
+        snapshot: await snap(s, state, present.activityAt, deps),
       })
     }
     // Exit without a fresh report: process gone, nothing for the parent to
@@ -155,7 +156,7 @@ async function awaitSettled(
         isParent,
         caller,
         sessionId,
-        { done: true, result: 'gone', snapshot: await snap(s, state, deps) },
+        { done: true, result: 'gone', snapshot: await snap(s, state, present.activityAt, deps) },
         state,
         s.status,
       )
@@ -167,7 +168,7 @@ async function awaitSettled(
         isParent,
         caller,
         sessionId,
-        { done: true, result: 'blocked', snapshot: await snap(s, state, deps) },
+        { done: true, result: 'blocked', snapshot: await snap(s, state, present.activityAt, deps) },
         state,
         s.status,
       )
@@ -179,14 +180,14 @@ async function awaitSettled(
         isParent,
         caller,
         sessionId,
-        { done: true, result: 'done', snapshot: await snap(s, state, deps) },
+        { done: true, result: 'done', snapshot: await snap(s, state, present.activityAt, deps) },
         state,
         s.status,
       )
     }
     if (Date.now() >= deadline) {
       const result = state.state === 'unknown' ? 'unknown' : 'working'
-      return { done: false, result, snapshot: await snap(s, state, deps) }
+      return { done: false, result, snapshot: await snap(s, state, present.activityAt, deps) }
     }
     await wake.next(deadline)
   }
@@ -195,6 +196,7 @@ async function awaitSettled(
 async function snap(
   s: SessionMeta,
   { state, need, error, waitingOn }: AgentState,
+  activityAt: string,
   deps: MailHandlerContext['deps'],
 ): Promise<Record<string, unknown>> {
   const connected = s.machineId ? await deps.connectedMachines?.() : undefined
@@ -210,8 +212,7 @@ async function snap(
     ...(error ? { error } : {}),
     title: s.title,
     ...(s.issueId ? { issueId: s.issueId } : {}),
-    // The record's time (POD-8055): in a long turn, the turn's start or the last submit.
-    ...(s.lastActiveAt ? { lastActiveAt: s.lastActiveAt } : {}),
+    activityAt,
     ...(s.queuedMessageCount ? { queuedMessageCount: s.queuedMessageCount } : {}),
   }
 }

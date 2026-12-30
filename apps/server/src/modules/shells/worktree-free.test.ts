@@ -60,7 +60,7 @@ beforeEach(async () => {
     exitCode: null,
     durableLabel: 'shell-free-label',
     createdAt: AT,
-    lastActiveAt: AT,
+    finalActivityAt: AT,
     lastResumedAt: null,
     machineId: store.hostMachine!.id,
     archived: false,

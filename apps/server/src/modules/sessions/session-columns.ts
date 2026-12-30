@@ -71,21 +71,17 @@ export const SESSION_COLUMN_OWNER = {
   status: 'machine',
   exitCode: 'machine',
   spawnFailure: 'machine',
-  agentStateJson: 'machine',
-  agentStateLive: 'machine',
   asksUser: 'machine',
   hasTranscript: 'machine',
   // What became of the history from before the item store (POD-9060): the machine role writes
   // the daemon's report, for a session of that machine.
   historyState: 'machine',
   historyProblem: 'machine',
-  lastActiveAt: 'machine',
   // Written by the repository with every stop and start, whoever asks for it (POD-9451).
   finalActivityAt: 'machine',
   finalTurnFinishedAt: 'machine',
   finalStateJson: 'machine',
   startsWithPrompt: 'machine',
-  workingMsTotal: 'machine',
   agentColor: 'machine',
   observedModel: 'machine',
   observedEffort: 'machine',
@@ -125,6 +121,12 @@ export const SESSION_COLUMN_OWNER = {
   startRunJson: 'both',
   pendingConversationMoveJson: 'both',
   adoptMoveId: 'both',
+  // Retired (POD-9453): read and written by nothing of this build, but for the NOT NULL
+  // `last_active_at` of a new row.
+  agentStateJson: 'machine',
+  agentStateLive: 'machine',
+  lastActiveAt: 'machine',
+  workingMsTotal: 'machine',
   // tombstone
   deletedAt: 'tombstone',
   deletedByIssueId: 'tombstone',

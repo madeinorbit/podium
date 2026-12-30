@@ -35,7 +35,7 @@
 import { createHash } from 'node:crypto'
 import type { CallToolResult, JsonSchemaType, ToolAnnotations } from '@modelcontextprotocol/server'
 import {
-  type AgentRuntimeState,
+  type AgentState,
   asIssueId,
   asSessionId,
   awaitingMergeOf,
@@ -158,8 +158,8 @@ export type TaskReport = IssueReport & {
     headless?: boolean
     agentKind?: string
     status?: string
-    lastActiveAt?: string
-    agentState?: AgentRuntimeState
+    activityAt?: string
+    agentState?: AgentState
     offer?: SessionOffer | null
   }>
 }
@@ -1562,8 +1562,7 @@ const getTask: AssistantTool = {
       turn,
       result,
       lastActivityAt: (report.sessions ?? []).reduce(
-        (latest, { lastActiveAt }) =>
-          lastActiveAt && lastActiveAt > latest ? lastActiveAt : latest,
+        (latest, { activityAt }) => (activityAt && activityAt > latest ? activityAt : latest),
         report.updatedAt,
       ),
       sessions: await sessionRuns(ctx, report, state.node),

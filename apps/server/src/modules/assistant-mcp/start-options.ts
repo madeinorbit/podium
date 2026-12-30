@@ -27,7 +27,7 @@ import {
 } from '@podium/harness/browser'
 import {
   type AgentKind,
-  type AgentRuntimeState,
+  type AgentState,
   agentExecutionRejection,
   type IssueDeckNode,
   type IssueReport,
@@ -46,7 +46,7 @@ import type { CommandPrincipal } from '../../command-principal'
 import { machineUseDecision, ownershipSnapshotFromMachines } from '../../machine-access'
 import { ModelValidationError } from '../../model-validation'
 import type { RememberedChoices } from '../../store/assistant-connections'
-import { seatState, type TurnSeat, type TurnState, turnOf } from '../assistant-connections/turn'
+import { type TurnSeat, type TurnState, turnOf } from '../assistant-connections/turn'
 import type { MachineUseResolver } from '../machines/service'
 import { literal, ToolRefusal } from './tool-refusal'
 import type { AssistantRepo, AssistantToolContext } from './tools'
@@ -1074,7 +1074,7 @@ interface LiveSession {
   readonly sessionId: SessionId
   readonly status?: string
   readonly machineId?: MachineId
-  readonly agentState?: AgentRuntimeState
+  readonly agentState?: AgentState
 }
 
 /** The agents seated on a task, as their turns are read (`turnOf`). */
@@ -1086,7 +1086,7 @@ export function turnSeats(
   return node.sessions.map(({ sessionId, word, status }) => {
     const row = live.get(sessionId)
     // The row's own status: the deck shows both a start and a run as reconnecting.
-    return { sessionId, word, status: row?.status ?? status, ...seatState(row?.agentState) }
+    return { sessionId, word, status: row?.status ?? status, agentState: row?.agentState }
   })
 }
 

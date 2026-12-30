@@ -78,7 +78,7 @@ async function sessionRow(
     exitCode: null,
     durableLabel: `podium-${id}`,
     createdAt: at(0),
-    lastActiveAt: at(0),
+    finalActivityAt: at(0),
     lastResumedAt: null,
     archived: false,
     workState: null,

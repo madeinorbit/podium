@@ -120,14 +120,14 @@ export interface ShellLifetimeDecision {
 export function shellQuietMs(
   nowMs: number,
   stamps: {
-    lastActiveAt: string
+    finalActivityAt: string
     lastResumedAtMs: number
     lastInputAtMs: number
     lastOutputAtMs: number
   },
 ): number {
   const parsed = [
-    Date.parse(stamps.lastActiveAt),
+    Date.parse(stamps.finalActivityAt),
     stamps.lastResumedAtMs,
     stamps.lastInputAtMs,
     stamps.lastOutputAtMs,

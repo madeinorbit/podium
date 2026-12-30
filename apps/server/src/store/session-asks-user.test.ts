@@ -107,7 +107,7 @@ describe('sessions.asks_user follows every writer of its inputs', () => {
       spawnFailure: null,
       durableLabel: `podium-${id}`,
       createdAt: at(-600),
-      lastActiveAt: at(-1),
+      finalActivityAt: at(-1),
       geometry: { cols: 120, rows: 40 },
       archived: false,
       workState: null,
@@ -259,7 +259,7 @@ describe('sessions.asks_user follows every writer of its inputs', () => {
     await follows(id, false)
   })
 
-  it('follows the final state, and nothing the agent state of the row says (POD-9451)', async () => {
+  it('follows the final state (POD-9451)', async () => {
     const id = 's-states'
     for (const [finalState, asks] of [
       [null, false],
@@ -269,12 +269,6 @@ describe('sessions.asks_user follows every writer of its inputs', () => {
     ] as const) {
       await upsert(id, { finalState })
       await follows(id, asks)
-    }
-    for (const phase of ['needs_user', 'errored'] as const) {
-      await store.sessions.updateColumns(fixtureWriteScope(), asSessionId(id), {
-        agentStateJson: JSON.stringify(state(phase)),
-      })
-      await follows(id, false)
     }
   })
 
@@ -461,7 +455,7 @@ describe.runIf(testStoreEngine() === 'pg')('asks_user maintenance on Postgres (P
         spawnFailure: null,
         durableLabel: `podium-${id}`,
         createdAt: at(-600),
-        lastActiveAt: at(-1),
+        finalActivityAt: at(-1),
         geometry: { cols: 120, rows: 40 },
         archived: false,
         workState: null,

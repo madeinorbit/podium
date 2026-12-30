@@ -59,7 +59,7 @@ const row = (id: string, extra: Partial<SessionRow>): SessionRow => ({
   spawnFailure: null,
   durableLabel: `label-${id}`,
   createdAt: '2026-08-20T09:00:00.000Z',
-  lastActiveAt: DIED_AT,
+  finalActivityAt: DIED_AT,
   geometry: { cols: 80, rows: 24 },
   archived: false,
   workState: null,

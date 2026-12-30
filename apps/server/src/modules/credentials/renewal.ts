@@ -89,7 +89,7 @@ async function restartRenewedSessions(
   for (const sessionId of await store.sessions.liveSessionIdsOnCredential(credentialId)) {
     const row = await store.sessions.getSession(sessionId)
     if (!row || row.deletedAt || row.stopping) continue
-    if (standingOf(row) === 'not-running') continue
+    if (standingOf({ status: row.status }) === 'not-running') continue
     try {
       // The server's own write, set off by a renewal (a plain command).
       await asSystemWrite(

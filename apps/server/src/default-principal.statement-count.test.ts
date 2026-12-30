@@ -13,6 +13,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './live/relay'
 import type { SessionStore } from './store'
 import { memberFacts } from './store/fixtures/test-support'
+import { agentStateNow } from './test-support/agent-state-body'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { reportHandshake, reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
@@ -129,9 +130,12 @@ const pin: StatementPin<Fixture> = {
     await settle(f.reg)
     return refusal
   },
-  check: (refusal, f) => {
+  check: async (refusal, f) => {
     expect(refusal).toBeUndefined()
-    expect(f.reg.live.sessions.sessions.get(f.ids[0]!)?.agentState).toMatchObject(asking)
+    expect(await agentStateNow(f.store, f.ids[0]!)).toMatchObject({
+      state: 'blocked',
+      need: asking.need,
+    })
     f.checkOwnerReads()
   },
   teardown: async (f) => {
@@ -156,4 +160,6 @@ describe('the owner per state report: pinned at 5 and 200 sessions', () => {
 // owner's settings once: the integrated report costs 42 statements at both sizes.
 // POD-9448: the state is saved in session_agent_state (one upsert), and a session that is still
 // starting asks once whether a later run has started: 42 -> 44.
-const AGENT_STATE = 44
+// POD-9453: no write of the session row and so no change log, no capture drain and no record
+// builds for it; the fleet's count reads the saved states of the running sessions in one: 44 -> 37.
+const AGENT_STATE = 37

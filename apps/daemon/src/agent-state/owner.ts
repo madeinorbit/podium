@@ -182,63 +182,6 @@ function turnRefusal(order: SessionOrder, event: StateEvent): string | undefined
   return undefined
 }
 
-/**
- * The old form of a state the agent reported itself, for the report's field `runtime`. It goes
- * with that field (POD-9453). Made from the state and not taken from the old detection, which can
- * be behind it. Only what `AgentState` does not hold comes from there: the subagents.
- */
-function oldFormOf(agent: AgentState, seen: ObservedAgentState): ObservedAgentState {
-  const { nativeSubagentCount, nativeSubagents } = seen
-  const base = {
-    since: agent.since,
-    nativeSubagentCount,
-    ...(nativeSubagents && { nativeSubagents }),
-    ...(agent.workingMsTotal !== undefined && { workingMsTotal: agent.workingMsTotal }),
-    ...(agent.turnStartedAt !== undefined && { turnStartedAt: agent.turnStartedAt }),
-    // Each request it reports is one of its own, never the same one read off the screen again.
-    stateSource: 'hook' as const,
-  }
-  switch (agent.state) {
-    case 'working':
-    case 'unknown':
-      return { ...base, phase: agent.state }
-    case 'blocked': {
-      const { kind, ...content } = agent.need ?? { kind: 'permission' as const }
-      // The old form knows a plan as the permission its tool asks for, and a sign-in not at all.
-      if (kind === 'plan') {
-        const toolName = 'ExitPlanMode'
-        return {
-          ...base,
-          phase: 'needs_user',
-          need: { kind: 'permission', summary: toolName, ask: { toolName } },
-        }
-      }
-      return {
-        ...base,
-        phase: 'needs_user',
-        need: { ...content, kind: kind === 'auth' ? 'question' : kind },
-      }
-    }
-    case 'idle': {
-      const agents = agent.waitingOn?.agents ?? 0
-      if (agents > 0) {
-        const { nativeSubagents: _list, ...rest } = base
-        const list = nativeSubagents?.length === agents ? { nativeSubagents } : {}
-        return {
-          ...rest,
-          ...list,
-          phase: 'working',
-          nativeSubagentCount: agents,
-          awaitingSubagents: true,
-        }
-      }
-      return { ...base, phase: 'idle', ...(agent.outcome && { idle: { kind: agent.outcome } }) }
-    }
-    case 'error':
-      return { ...base, phase: 'errored', ...(agent.error && { error: agent.error }) }
-  }
-}
-
 export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwner {
   const now = deps.now ?? Date.now
   const orders = new Map<SessionId, SessionOrder>()
@@ -247,10 +190,7 @@ export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwne
   const listeners = new Set<AgentStateListener>()
   const createGate = deps.gate ?? createSendGate
   /** What each session's gate may still hold, and whether a live change is in it. */
-  const sending = new Map<
-    SessionId,
-    { gate: ReturnType<typeof createSendGate>; runtime: ObservedAgentState; live: boolean }
-  >()
+  const sending = new Map<SessionId, { gate: ReturnType<typeof createSendGate>; live: boolean }>()
 
   const report = (...args: Parameters<AgentStateStore['report']>): void => {
     try {
@@ -263,12 +203,7 @@ export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwne
     }
   }
 
-  const offer = (
-    sessionId: SessionId,
-    agent: AgentState,
-    runtime: ObservedAgentState,
-    replayed: boolean,
-  ): void => {
+  const offer = (sessionId: SessionId, agent: AgentState, replayed: boolean): void => {
     let held = sending.get(sessionId)
     if (!held) {
       const opened = {
@@ -277,16 +212,14 @@ export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwne
           send: (state) => {
             const wasLive = opened.live
             opened.live = false
-            report(sessionId, state, opened.runtime, { replayed: !wasLive })
+            report(sessionId, state, { replayed: !wasLive })
           },
         }),
-        runtime,
         live: false,
       }
       held = opened
       sending.set(sessionId, held)
     }
-    held.runtime = runtime
     // Back at the state last reported, nothing live is left to tell.
     const known = isDeepStrictEqual(deps.store.reported(sessionId)?.state, agent)
     held.live = !known && (held.live || !replayed)
@@ -336,7 +269,7 @@ export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwne
       log.error('agent state not stored', { sessionId, err: error })
       return undefined
     }
-    if (!selfReported) offer(sessionId, agent, value, replayed)
+    if (!selfReported) offer(sessionId, agent, replayed)
     tell(sessionId, value, replayed)
     return value
   }
@@ -358,10 +291,8 @@ export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwne
 
   // A state the last daemon stored and did not report: it was held by the gate when the daemon
   // stopped, or no build reported it in this form yet. The latter starts nothing on the server.
-  for (const { sessionId, agent, runtime, selfReported, reported } of deps.store.unreported())
-    report(sessionId, agent, selfReported ? oldFormOf(agent, runtime) : runtime, {
-      replayed: !reported,
-    })
+  for (const { sessionId, agent, reported } of deps.store.unreported())
+    report(sessionId, agent, { replayed: !reported })
 
   return {
     observe(sessionId, event) {
@@ -454,7 +385,7 @@ export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwne
       }
       // Never history: a restarted daemon is told the present state again, and only one that
       // differs from the stored state gets here.
-      offer(sessionId, agent, oldFormOf(agent, seen), false)
+      offer(sessionId, agent, false)
       // The old form did not change. Who reads the agent's own word asks `readAgent`.
       tell(sessionId, seen, false)
     },
@@ -474,11 +405,8 @@ export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwne
     end,
     restate(sessionId) {
       end(sessionId)
-      const runtime = deps.store.read(sessionId)
       const agent = deps.store.readAgent(sessionId)
-      if (!runtime || !agent) return
-      const old = deps.store.selfReported(sessionId) ? oldFormOf(agent, runtime) : runtime
-      report(sessionId, agent, old, { replayed: true, again: true })
+      if (agent) report(sessionId, agent, { replayed: true, again: true })
     },
     onChange(listener) {
       listeners.add(listener)

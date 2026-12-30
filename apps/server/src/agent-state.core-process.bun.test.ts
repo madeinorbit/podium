@@ -10,7 +10,7 @@
  */
 import { expect, test } from 'bun:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { type AgentRuntimeState, asSessionId } from '@podium/model'
+import { type AgentRuntimeState, type AgentState, asSessionId } from '@podium/model'
 import {
   CAP_MACHINE_COMMANDS_V1,
   CAP_MACHINE_REPORTS_V1,
@@ -72,7 +72,7 @@ const CAPS = [
 
 interface StoredSession {
   status?: string
-  agentState: AgentRuntimeState | null
+  agentState: AgentState | null
   workingMsTotal: number | null
   lease: { observationGeneration: number; providerSessionId: string | null } | null
   conversationBound: boolean
@@ -85,6 +85,14 @@ const working: AgentRuntimeState = {
   workingMsTotal: 61_000,
   nativeSubagentCount: 1,
   turnStartedAt: '2026-12-01T10:00:00.000Z',
+}
+
+/** The same, as the server saves it. */
+const stored: Partial<AgentState> = {
+  state: 'working',
+  since: working.since,
+  workingMsTotal: 61_000,
+  turnStartedAt: working.turnStartedAt!,
 }
 
 /** The daemon's observer identity report (POD-7757). */
@@ -199,11 +207,11 @@ test.each([
     const stateReport = { kind: 'sessionAgentState', body: { sessionId, state: working } }
     const first = await reports.send([stateReport])
     expect(first.refused).toEqual([])
-    expect(await read(next)).toMatchObject({ agentState: working, workingMsTotal: 61_000 })
+    expect(await read(next)).toMatchObject({ agentState: stored, workingMsTotal: 61_000 })
     const again = await reports.sendNumbered([{ seq: first.through, ...stateReport }])
     expect(again.through).toBe(first.through)
     expect((await reports.send([stateReport])).refused).toEqual([])
-    expect((await read(next)).agentState).toEqual(working)
+    expect((await read(next)).agentState).toMatchObject(stored)
 
     // The observer identity: before it the conversation is not bound; it binds the lease of the
     // current generation. An older generation's is saved and changes nothing.
@@ -229,7 +237,7 @@ test.each([
     // Every process reads the same rows: nothing about either report lives in one process.
     await cluster.start(holder)
     expect(await read(holder)).toMatchObject({
-      agentState: working,
+      agentState: stored,
       lease: { providerSessionId: 'thread-1' },
       conversationBound: true,
       neverBound: false,
@@ -308,7 +316,7 @@ test.each([
     ])
     expect(saved.refused).toEqual([])
     expect(await read(next)).toMatchObject({
-      agentState: working,
+      agentState: stored,
       workingMsTotal: 61_000,
       lease: { providerSessionId: 'thread-1' },
       conversationBound: true,

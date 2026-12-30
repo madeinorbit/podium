@@ -27,6 +27,7 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { composeWorkspaceLedger, type LedgerComposition } from '../../ledger-composition'
 import type { SessionStore } from '../../store'
+import { saveAgentState } from '../../test-support/agent-state-body'
 import { runJobNow } from '../../test-support/jobs'
 import { openTestStore } from '../../test-support/open-test-store'
 import { CredentialHealth, type CredentialSessionPort } from '../credentials/health'
@@ -94,7 +95,7 @@ async function seedSession(
     exitCode: null,
     durableLabel: 'ses-8118-label',
     createdAt: '2026-12-10T00:00:00.000Z',
-    lastActiveAt: '2026-12-10T00:00:00.000Z',
+    finalActivityAt: '2026-12-10T00:00:00.000Z',
     lastResumedAt: null,
     machineId: M,
     archived: false,
@@ -145,19 +146,11 @@ const commandsOf = async (kind: string) =>
 const nothingParked = async () => expect(await h.store.machineReports.parkedAll(10)).toEqual([])
 
 /** Make the row live, between turns or in one, as the machine's reports leave it. */
-async function running(phase: 'idle' | 'working'): Promise<void> {
+async function running(state: 'idle' | 'working'): Promise<void> {
   await h.ledger.writes.system('sessions.daemon').commit({
-    write: async (scope) =>
-      await h.store.sessions.updateColumns(scope, S, {
-        status: 'live',
-        agentStateJson: JSON.stringify({
-          phase,
-          since: '2026-12-10T00:00:01.000Z',
-          workingMsTotal: 0,
-          nativeSubagentCount: 0,
-        }),
-      }),
+    write: async (scope) => await h.store.sessions.updateColumns(scope, S, { status: 'live' }),
   })
+  await saveAgentState(h.store, S, { state, since: '2026-12-10T00:00:01.000Z' })
 }
 
 /** A run of the session, ended `state`, whose plan carried `move` (as the hand-over made it). */

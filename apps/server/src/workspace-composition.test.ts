@@ -710,7 +710,7 @@ describe('composeData and composeLive on SQLite', () => {
         exitCode: null,
         durableLabel: 'shell-compositions',
         createdAt: '2026-12-10T00:00:00.000Z',
-        lastActiveAt: '2026-12-10T00:00:00.000Z',
+        finalActivityAt: '2026-12-10T00:00:00.000Z',
         lastResumedAt: null,
         machineId: HOST.id,
         issueId: id,

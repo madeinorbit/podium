@@ -135,7 +135,7 @@ describe('the collection fetch reads one workspace (POD-7118)', () => {
         id,
         durableLabel: id,
         status: 'exited',
-        lastActiveAt: '2026-01-01T00:00:00.000Z',
+        finalActivityAt: '2026-01-01T00:00:00.000Z',
         finalState: blocked ? { state: 'blocked', since: '2026-01-01T00:00:00.000Z' } : null,
       })
     const check = async (expected: Record<Tag, boolean>) => {

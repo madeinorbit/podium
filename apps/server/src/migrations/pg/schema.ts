@@ -3786,6 +3786,10 @@ export const sessions = pgTable(
         sql`"ref_issue_id" IS NULL AND "ref_draft" IS NULL AND "deleted_at" IS NULL AND "issue_id" IS NOT NULL`,
       ),
     index('idx_sessions_status').on(table.workspaceId, table.status),
+    index('idx_sessions_final_activity').on(
+      table.workspaceId,
+      sql`coalesce("final_activity_at", "created_at")`,
+    ),
     index('idx_sessions_last_active').on(table.workspaceId, table.lastActiveAt),
     index('idx_sessions_issue_archived').on(table.workspaceId, table.issueId, table.archived),
     index('idx_sessions_asking')

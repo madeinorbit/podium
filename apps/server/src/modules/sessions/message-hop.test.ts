@@ -2,7 +2,7 @@
 import { asMachineId, asSessionId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../../live/relay'
-import { agentStateBody } from '../../test-support/agent-state-body'
+import { agentStateBody, agentStateNow } from '../../test-support/agent-state-body'
 import { applySessionAgentState } from '../../test-support/machine-reports'
 import {
   countHopStatements,
@@ -52,21 +52,19 @@ describe('the state report ends a message-triggered turn', () => {
                 MACHINE,
                 agentStateBody({ sessionId: HOP_SESSION, state: HOP_IDLE }),
               )
-              expect((await f.store.sessions.loadSession(HOP_SESSION))?.agentState?.phase).toBe(
-                'idle',
-              )
+              expect((await agentStateNow(f.store, HOP_SESSION))?.state).toBe('idle')
               expect(await f.store.messages.turnHopOf(HOP_SESSION)).toBeUndefined()
               throw new Error('roll back report batch')
             }),
           async () => {},
         ),
       ).rejects.toThrow('roll back report batch')
-      expect((await f.store.sessions.loadSession(HOP_SESSION))?.agentState).toEqual(HOP_WORKING)
+      expect((await agentStateNow(f.store, HOP_SESSION))?.state).toBe('working')
       expect(await f.store.messages.turnHopOf(HOP_SESSION)).toBe(2)
       // The real report batch repairs rolled-back live drafts before a retry.
       reports.freshen([HOP_SESSION])
       await applySessionAgentState(f.registry, MACHINE, { sessionId: HOP_SESSION, state: HOP_IDLE })
-      expect((await f.store.sessions.loadSession(HOP_SESSION))?.agentState?.phase).toBe('idle')
+      expect((await agentStateNow(f.store, HOP_SESSION))?.state).toBe('idle')
       expect(await f.store.messages.turnHopOf(HOP_SESSION)).toBeUndefined()
     } finally {
       await f.close()

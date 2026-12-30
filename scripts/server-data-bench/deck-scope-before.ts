@@ -4,7 +4,6 @@
  * in the server imports it. Only the import paths and the name differ.
  */
 import {
-  agentStateOfRecord,
   coordinatorLive,
   countedWord,
   counterChildren,
@@ -30,6 +29,7 @@ import {
 } from '@podium/model'
 import type { IssueStore } from '../../apps/server/src/modules/issues/service/core'
 import { IssueNotFound } from '../../apps/server/src/modules/issues/service/not-found'
+import { presentOf } from '../../apps/server/src/modules/live-readings/session-now'
 import { readSessionRefs } from '../../apps/server/src/modules/sessions/refs'
 import type { IssueRow } from '../../apps/server/src/store'
 
@@ -220,7 +220,7 @@ export async function readDeckBefore(
     store.deps.store,
     facts.filter((s) => projected.has(s.sessionId)),
   )
-  const kept = new Map(senders().map((s) => [s.sessionId, s]))
+  const kept = new Map(senders().map((s) => [s.sessionId, { ...s, ...presentOf(s, undefined) }]))
   const seats = new Map<IssueId, IssueDeckSession[]>()
   const seatStandingsOf = new Map<SessionId, SeatStandings>()
   const connected = await store.deps.connectedMachines?.()
@@ -233,7 +233,7 @@ export async function readDeckBefore(
     const words = seatStandings(
       {
         ...s,
-        agentState: agentStateOfRecord(s.agentState),
+        agentState: s.agentState,
         machineOnline,
         messageWaiting: messageWaiting(s),
       },
@@ -260,7 +260,7 @@ export async function readDeckBefore(
             ? 'phase-lead'
             : 'worker',
       word: words.own.word,
-      ...(words.own.stale ? { stale: true, heardAt: s.lastActiveAt } : {}),
+      ...(words.own.stale ? { stale: true, heardAt: s.activityAt } : {}),
     }
     const list = seats.get(row.id) ?? []
     list.push(session)

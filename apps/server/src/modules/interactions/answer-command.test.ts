@@ -155,7 +155,7 @@ async function seedSession(id: SessionId = S, extra: Record<string, unknown> = {
     exitCode: null,
     durableLabel: `${id}-label`,
     createdAt: '2026-12-11T00:00:00.000Z',
-    lastActiveAt: '2026-12-11T00:00:00.000Z',
+    finalActivityAt: '2026-12-11T00:00:00.000Z',
     lastResumedAt: null,
     machineId: M,
     archived: false,

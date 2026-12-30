@@ -72,7 +72,7 @@ const row = (id: string, createdBy: Attribution | undefined): SessionRow => ({
   spawnFailure: null,
   durableLabel: 'label-1',
   createdAt: '2026-08-03T00:00:00.000Z',
-  lastActiveAt: '2026-08-03T00:00:00.000Z',
+  finalActivityAt: '2026-08-03T00:00:00.000Z',
   geometry: { cols: 80, rows: 24 },
   archived: false,
   workState: null,

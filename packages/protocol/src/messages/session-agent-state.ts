@@ -23,31 +23,22 @@
  * stored working time total); a daemon without it is not given a second path: its sessions read
  * as `unknown` until it updates.
  */
-import { AgentRuntimeState, AgentState, SessionIdField } from '@podium/model'
+import { AgentState, SessionIdField } from '@podium/model'
 import { z } from 'zod'
 import { ObservationProvider } from './runtime-state'
 
 /** The daemon reports agent state as a value: handshake and build-report capability. */
 export const CAP_SESSION_AGENT_STATE_V1 = 'session.agent-state.v1' as const
 
-/** The largest body of the kind: a request's content is in it twice while `runtime` is there. */
+/** The largest body of the kind. A request's content is bounded, and daemons from before POD-9453 sent it twice. */
 export const SESSION_AGENT_STATE_REPORT_MAX_BYTES = 128 * 1024
 
 /** The body of the `sessionAgentState` report, a value: the session's whole agent state. */
 export const SessionAgentStateReport = z.object({
   sessionId: SessionIdField,
-  /** What the agent does, with its turn times and working time. */
+  /** What the agent does, with its turn times and working time. Never how sure the machine is or when
+   *  it last looked (POD-8052): those stay on the machine, and cause no report. */
   state: AgentState,
-  /**
-   * The same state in the old form, for the readers of the session record's `agentState` only. It
-   * goes with that field ("Old fields out of the record"); a report without it leaves the field.
-   * It rides along and never causes a report: a change in it alone (the subagent count during a
-   * turn) is not sent, and the field catches up with the next change of `state`.
-   * Never how sure or when the machine last observed it (POD-8052): those stay on
-   * the machine, and a state that differs from the one last reported only in them is not
-   * reported at all.
-   */
-  runtime: AgentRuntimeState.optional(),
   /** When the daemon stored this value (its own clock), strictly rising per session (POD-8050). */
   observedAt: z.string().datetime(),
   /**

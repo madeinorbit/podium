@@ -1,5 +1,4 @@
 import {
-  agentStateOfRecord,
   coordinatorLive,
   countedWord,
   counterChildren,
@@ -24,6 +23,7 @@ import {
   type UserId,
 } from '@podium/model'
 import type { IssueRow } from '../../../store'
+import { presentOf, type SessionPresent } from '../../live-readings/session-now'
 import type { SessionSeatFacts } from '../../sessions/facts'
 import { readSessionRefs } from '../../sessions/refs'
 import type { IssueStore } from './core'
@@ -158,7 +158,8 @@ export async function readDecks(
   const factsOfIssues = new Set<IssueId>()
   const factsOfIds = new Set<SessionId>()
   const factsOfResumes = new Set<string>()
-  const projected = new Map<SessionId, SessionMeta>()
+  // The record as the reader may see it, with what the seat facts read of its present.
+  const projected = new Map<SessionId, SessionMeta & SessionPresent>()
   const requested = new Set<SessionId>()
   // The pool breaks exact parked-resume ties by stable session id.
   const senders = () =>
@@ -216,8 +217,16 @@ export async function readDecks(
     const ids = [...candidates].filter((id) => !requested.has(id))
     for (const id of ids) requested.add(id)
     if (ids.length > 0) {
-      for (const session of await store.deps.sessionsById(ids, forUser))
-        projected.set(session.sessionId, session)
+      for (const session of await store.deps.sessionsById(ids, forUser)) {
+        const { agentState, activityAt, turnFinishedAt } =
+          facts.get(session.sessionId) ?? presentOf(session, undefined)
+        projected.set(session.sessionId, {
+          ...session,
+          ...(agentState && { agentState }),
+          activityAt,
+          turnFinishedAt,
+        })
+      }
     }
     const authors = new Map(senders().map((s) => [s.sessionId, s]))
     const ask = [...projected.keys()].filter((id) => !startedAsked.has(id))
@@ -332,7 +341,6 @@ export async function readDecks(
     const standings = seatStandings(
       {
         ...s,
-        agentState: agentStateOfRecord(s.agentState),
         machineOnline,
         messageWaiting: messageWaiting(s),
       },
@@ -359,7 +367,7 @@ export async function readDecks(
             ? 'phase-lead'
             : 'worker',
       word: standings.own.word,
-      ...(standings.own.stale ? { stale: true, heardAt: s.lastActiveAt } : {}),
+      ...(standings.own.stale ? { stale: true, heardAt: s.activityAt } : {}),
     }
     const list = seats.get(row.id) ?? []
     list.push(session)

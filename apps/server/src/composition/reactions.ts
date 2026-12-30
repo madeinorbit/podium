@@ -175,7 +175,7 @@ export const REACTIONS = [
   {
     id: 'messages.turn-boundary-drain',
     description: 'Drain queued messages when a target session becomes idle.',
-    trigger: 'session.stateChanged',
+    trigger: 'session.agentStateChanged',
     durability: 'durable',
     replay: {
       mode: 'startup-reconcile',
@@ -188,7 +188,7 @@ export const REACTIONS = [
     failureOwner: 'message delivery service',
     observability: {
       registry: true,
-      events: ['session.stateChanged'],
+      events: ['session.agentStateChanged'],
       metrics: ['message delivery attempts'],
     },
     principal: delegated(),

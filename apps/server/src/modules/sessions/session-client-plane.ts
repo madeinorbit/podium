@@ -20,6 +20,7 @@ import type { ClientPrincipal } from '../../gateway/client-principal'
 import type { ClientConn } from '../../gateway/client-registry'
 import { machineUseDecision, ownershipSnapshotFromMachines } from '../../machine-access'
 import type { ObservationLeaseRecord } from '../../store/types'
+import type { SavedReadings } from '../live-readings'
 import type { MachinesService } from '../machines/service'
 import type { MemoryService } from '../memory/service'
 import { authorReattachBinding } from './binding-mint'
@@ -42,6 +43,7 @@ export interface SessionClientPlanePorts {
   memory: Pick<MemoryService, 'transcriptPathHint'>
   state: any
   observerIdentity: Pick<SessionObserverIdentity, 'fence' | 'fenceMany'>
+  savedReadings: Pick<SavedReadings, 'sessionNow'>
 }
 
 export class SessionClientPlane {
@@ -103,6 +105,10 @@ export class SessionClientPlane {
       },
     )
 
+    const workingMsTotal = (await this.ports.savedReadings.sessionNow([session.sessionId])).get(
+      session.sessionId,
+    )?.state.workingMsTotal
+
     const requestedGeneration = observationLease?.observationGeneration ?? 1
     const driverRequest = session.reattachDriverRequest()
     return {
@@ -124,7 +130,7 @@ export class SessionClientPlane {
       lastKnownGeometry: session.terminal.geometry,
       // The working time total the daemon reported last (POD-7682): a daemon that holds no
       // state for this session starts its own from it.
-      ...(session.workingMsTotal !== undefined ? { workingMsTotal: session.workingMsTotal } : {}),
+      ...(workingMsTotal !== undefined ? { workingMsTotal } : {}),
       binding: authorReattachBinding({
         sessionId: session.sessionId,
         ...(session.delegation ? { delegation: session.delegation } : {}),

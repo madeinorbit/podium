@@ -398,16 +398,11 @@ function agentStateReport(driver: WorkspaceDriver, workingMsTotal: number) {
 async function workingMsOf(query: Query, driver: WorkspaceDriver): Promise<number | undefined> {
   const row = (
     await query<Record<string, unknown>>(
-      'SELECT * FROM sessions WHERE workspace_id = $1 AND id = $2',
+      'SELECT working_ms_total FROM session_agent_state WHERE workspace_id = $1 AND session_id = $2',
       [driver.workspace.id, driver.workspace.sessionId],
     )
   )[0]
-  if (!row) return undefined
-  const raw = row.agent_state_json
-  const state = (typeof raw === 'string' ? JSON.parse(raw) : raw) as {
-    workingMsTotal?: number
-  } | null
-  const total = row.working_ms_total ?? state?.workingMsTotal
+  const total = row?.working_ms_total
   return total === undefined || total === null ? undefined : Number(total)
 }
 

@@ -1,4 +1,4 @@
-import { type AgentRuntimeState, type AgentState, agentStateOfRecord } from '@podium/model'
+import { type AgentRuntimeState, type AgentState, agentStateFromRuntime } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import type { SessionView, SessionViewInput } from '../session-values'
 import type { IssueViewModel } from '../values/issue-type'
@@ -23,7 +23,7 @@ function sess(over: Partial<SessionViewInput> = {}): SessionView {
 
 /** What the old detection reported, read as every client reads a record. */
 function agentState(over: Partial<AgentRuntimeState>): AgentState | undefined {
-  return agentStateOfRecord({
+  return agentStateFromRuntime({
     phase: 'unknown',
     since: new Date(NOW - 60_000).toISOString(),
     nativeSubagentCount: 0,

@@ -260,13 +260,13 @@ export const sessions = sqliteTable(
      * is going to. NULL = not reported, or a row from before these columns.
      */
     agentColor: text('agent_color'),
-    // The daemon's agent state report (POD-7682), whole.
+    // LEGACY(remove-after: 2027-02): agent_state_json, agent_state_live, last_active_at and
+    // working_ms_total are RETIRED (POD-9453). This build reads none of them and writes only the
+    // NOT NULL last_active_at of a new row, its creation time. They stay for one release, because
+    // the build before this one still runs on the database during a roll and after a rollback;
+    // the next release drops them with idx_sessions_last_active and fills the final values of the
+    // sessions that build stopped meanwhile.
     agentStateJson: text('agent_state_json'),
-    /**
-     * The stored agent state came from a live report, not from history the daemon folded again
-     * (its `replayed` mark): boot restores an auto-continue loop only for a live state
-     * (POD-7757). 0 for a row from before it, so an upgrade restores none.
-     */
     agentStateLive: integer('agent_state_live', { mode: 'boolean' }).default(sql`0`).notNull(),
     observedModel: text('observed_model'),
     observedEffort: text('observed_effort'),
@@ -304,6 +304,7 @@ export const sessions = sqliteTable(
     spawnFailure: text('spawn_failure'),
     durableLabel: text('durable_label').notNull(),
     createdAt: text('created_at').notNull(),
+    // Retired, see agent_state_json.
     lastActiveAt: text('last_active_at').notNull(),
     name: text(),
     archived: integer({ mode: 'boolean' }).default(sql`0`).notNull(),
@@ -346,6 +347,7 @@ export const sessions = sqliteTable(
     refDraft: integer('ref_draft'),
     terminalCols: integer('terminal_cols').notNull().default(80),
     terminalRows: integer('terminal_rows').notNull().default(24),
+    // Retired, see agent_state_json.
     workingMsTotal: integer('working_ms_total'),
     // WHO CREATED THIS SESSION, AND FOR WHOM — ADR 9 D5 A3's pair (POD-1516).
     // All three NULLABLE with no backfill: a row written before these columns
@@ -561,9 +563,14 @@ export const sessions = sqliteTable(
       ),
     // Sessions by status (POD-6160): the running ones a boot restores.
     index('idx_sessions_status').on(table.workspaceId, table.status),
-    // The collection fetch (POD-7085): recent sessions by the activity time the
-    // record carries (the exact one since POD-7678), and sessions with no issue
-    // that are not archived.
+    // The collection fetch (POD-7085): recent sessions by the final activity time the record
+    // carries (POD-9453), by the expression a rule reads it as (`sync/collection-sql.ts`), and
+    // sessions with no issue that are not archived.
+    index('idx_sessions_final_activity').on(
+      table.workspaceId,
+      sql`coalesce(${table.finalActivityAt}, ${table.createdAt})`,
+    ),
+    // Retired with its column: the build before this one still seeks by it.
     index('idx_sessions_last_active').on(table.workspaceId, table.lastActiveAt),
     index('idx_sessions_issue_archived').on(table.workspaceId, table.issueId, table.archived),
     // The sessions that wait for the user (POD-7104): what the first download's

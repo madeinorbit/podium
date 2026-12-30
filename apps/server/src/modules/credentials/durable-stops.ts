@@ -46,7 +46,6 @@ import { type AccessRefusal, STOPS_AT_ONCE, WITHDRAWS_ACCESS } from './access'
 import {
   type DurableStopOutcome,
   type DurableStopPort,
-  standingOf,
   TURN_STOP_CEILING_MS,
 } from './health'
 import { judgeSessionAccess } from './session-judgment'
@@ -119,7 +118,7 @@ export class DurableStops implements DurableStopPort {
     const rows = await this.store.sessions.getSessions(ids)
     for (const id of ids) {
       const row = rows.get(id)
-      if (!row || !isRunning(row) || standingOf(row) === 'not-running') continue
+      if (!row || !isRunning(row)) continue
       const access = await judgeSessionAccess(this.store, row)
       if (access.ok || !WITHDRAWS_ACCESS.has(access.refusal)) continue
       await this.stop(

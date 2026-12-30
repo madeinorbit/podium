@@ -91,7 +91,7 @@ async function row(
     exitCode: null,
     durableLabel: `podium-${id}`,
     createdAt: at(0),
-    lastActiveAt: at(0),
+    finalActivityAt: at(0),
     lastResumedAt: null,
     archived: false,
     workState: null,
@@ -293,8 +293,16 @@ describe('sessionNow', () => {
       )
       expect(statements).toBe(1)
       expect(result.size).toBe(22)
-      expect(result.get(ids[0]!)).toEqual({ state: working, live: linked, activityAt: at(33) })
-      expect(result.get(ids[1]!)).toEqual({ state: idle, live: linked, activityAt: null })
+      expect(result.get(ids[0]!)).toMatchObject({
+        state: working,
+        live: linked,
+        activityAt: at(33),
+      })
+      expect(result.get(ids[1]!)).toMatchObject({
+        state: idle,
+        live: linked,
+        activityAt: null,
+      })
       expect(result.get(nothing)).toMatchObject({ state: { state: 'unknown' }, live: false })
       expect(result.get(stopped)).toMatchObject({ state: { state: 'idle' }, live: false })
       const saved = await reader.readSavedReadings('session.agentState', ids)
@@ -340,18 +348,12 @@ describe('a report through the server', () => {
 
   it('a late one and a repeated one change nothing, the old field included (2)', async () => {
     const s = await server()
-    const runtime = (phase: 'working' | 'idle', since: string) => ({
-      phase,
-      since,
-      nativeSubagentCount: 0,
-    })
-    await s.report({ state: idle, runtime: runtime('idle', at(10)), observedAt: at(2) })
+    await s.report({ state: idle, observedAt: at(2) })
     const from = await position(s.store)
     const reactions = vi.spyOn(s.reg.bus, 'emit')
-    await s.report({ state: working, runtime: runtime('working', at(0)), observedAt: at(1) })
-    await s.report({ state: working, runtime: runtime('working', at(0)), observedAt: at(2) })
+    await s.report({ state: working, observedAt: at(1) })
+    await s.report({ state: working, observedAt: at(2) })
     expect(await s.now()).toEqual(idle)
-    expect((await s.store.sessions.getSession(s.id))?.agentState?.phase).toBe('idle')
     expect(await s.store.sync.changesSince(from, 10_000)).toEqual([])
     expect(reactions).not.toHaveBeenCalledWith('issue.sessionDerived', expect.anything())
   })

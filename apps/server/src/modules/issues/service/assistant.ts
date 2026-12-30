@@ -100,9 +100,9 @@ export class IssueAssistantDigestModule {
     // admin. The same member's credential is spent below; nobody else's.
     const store = this.store.d.store
     const actor = await firstAdminMemberId(store)
-    const members = (await this.store.sessionsFor(row)).map((s) => ({
+    const members = (await this.store.factsFor(row)).map((s) => ({
       agentKind: s.agentKind,
-      phase: s.agentState?.phase ?? 'shell',
+      state: s.agentState?.state ?? 'shell',
       tail: '',
     }))
     const [status, history] = await Promise.all([

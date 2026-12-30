@@ -1,5 +1,5 @@
 /**
- * A SESSION'S LAST-ACTIVE TIME AT ITS STOP, ACROSS CORE PROCESSES (POD-8055). The record is not
+ * A SESSION'S LAST ACTIVITY AT ITS STOP, ACROSS CORE PROCESSES (POD-8055). The record is not
  * rewritten while the session works; the stop moves it forward to the saved activity time, and a
  * final activity value that arrives after the stop moves it the same way. Both read and write the
  * database only: the stop rule reads the value another process saved, a restart loses nothing,
@@ -79,13 +79,15 @@ async function openClientApp(route: CoreTestRoute) {
   )
   await until('feedResume', () => frames.some((frame) => frame.type === 'feedResume'))
   return {
-    /** The last-active times of `sessionId` that reached this app, in order. */
+    /** The last activity times of `sessionId` that reached this app, in order. */
     lastActiveTimes: (sessionId: string) =>
       frames
         .filter((frame): frame is FeedDeltaMessage => frame.type === 'feedDelta')
         .flatMap((frame) => frame.changes)
         .filter((change) => change.entity === 'session' && change.entityId === sessionId)
-        .map((change) => (change.value as { lastActiveAt?: string } | undefined)?.lastActiveAt),
+        .map(
+          (change) => (change.value as { finalActivityAt?: string } | undefined)?.finalActivityAt,
+        ),
     async close() {
       if (socket.readyState === WebSocket.CLOSED) return
       const closed = once(socket, 'close')
@@ -119,7 +121,7 @@ test.each([
     })
     const row = async (index: number) =>
       (await cluster.sessionRow(index, { op: 'read', sessionId })) as {
-        lastActiveAt: string
+        finalActivityAt: string
         status: string
       }
     let observed = Date.parse('2999-01-01T00:00:00.000Z')
@@ -145,7 +147,7 @@ test.each([
 
     // A working session's activity is saved by the holder; the record does not move (2).
     await reports.send([activity(T1)])
-    expect((await row(0)).lastActiveAt).toBe(SEEDED)
+    expect((await row(0)).finalActivityAt).toBe(SEEDED)
 
     // (10) The holder stops; the daemon links to process 0, which writes the stop. It reads the
     // value the other process saved, from the database: the record ends at T1.
@@ -156,7 +158,7 @@ test.each([
     await reports.send([
       { kind: 'sessionEnded', body: { sessionId, end: { kind: 'parked', because: 'memory' } } },
     ])
-    expect(await row(0)).toMatchObject({ status: 'hibernated', lastActiveAt: T1 })
+    expect(await row(0)).toMatchObject({ status: 'hibernated', finalActivityAt: T1 })
     if (app)
       await until('the client app has T1', () => app!.lastActiveTimes(sessionId).includes(T1))
 
@@ -168,14 +170,14 @@ test.each([
     await reports.attach(daemonOn(socket))
     const final = activity(T2)
     await reports.send([final])
-    expect(await row(0)).toMatchObject({ status: 'hibernated', lastActiveAt: T2 })
+    expect(await row(0)).toMatchObject({ status: 'hibernated', finalActivityAt: T2 })
     if (app)
       await until('the client app has T2', () => app!.lastActiveTimes(sessionId).includes(T2))
 
     // (9) The same value again, and an older one of the same machine, write nothing.
     const seen = app?.lastActiveTimes(sessionId).length
     await reports.send([final, activity('2999-01-01T00:03:00.000Z', '2998-12-31T00:00:00.000Z')])
-    expect((await row(0)).lastActiveAt).toBe(T2)
+    expect((await row(0)).finalActivityAt).toBe(T2)
     if (app) {
       await delay(500)
       expect(app.lastActiveTimes(sessionId)).toHaveLength(seen!)

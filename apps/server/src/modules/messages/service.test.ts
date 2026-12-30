@@ -37,7 +37,7 @@ import {
 import { messageTestWriter, messageTestWriters } from '../../test-support/message-writer'
 import { openTestStore } from '../../test-support/open-test-store'
 import { seedMessage } from '../../test-support/seed-message'
-import { metasAsFacts } from '../../test-support/session-facts'
+import { type FixtureSession, metasAsFacts } from '../../test-support/session-facts'
 import type { IssueService } from '../issues/service'
 import type { QueuedRetract } from '../sessions/inbox'
 import { SPAWN_BUDGET_PER_DAY, WAKE_COOLDOWN_MS } from './brakes'
@@ -152,16 +152,19 @@ function fakeIssues(
   } as unknown as IssueService
 }
 
-function session(over: Partial<SessionMetaInput>): SessionMeta {
+function session(
+  over: Partial<SessionMetaInput> & Pick<FixtureSession, 'agentState' | 'activityAt'>,
+): SessionMeta {
   return {
     sessionId: asSessionId('s1'),
     cwd: '/wt/a',
     agentKind: 'claude-code',
     status: 'live',
     createdAt: timestamp(),
+    finalActivityAt: timestamp(),
     agentState: { phase: 'idle', since: timestamp(), nativeSubagentCount: 0 },
     ...over,
-  } as SessionMeta
+  } as unknown as SessionMeta
 }
 
 function issueRow(over: Partial<IssueRow>): IssueRow {
@@ -422,22 +425,22 @@ const IDLE = {
   phase: 'idle',
   since: timestamp(),
   nativeSubagentCount: 0,
-} as SessionMeta['agentState']
+} as FixtureSession['agentState']
 const UNKNOWN = {
   phase: 'unknown',
   since: timestamp(),
   nativeSubagentCount: 0,
-} as SessionMeta['agentState']
+} as FixtureSession['agentState']
 const WORKING = {
   phase: 'working',
   since: timestamp(),
   nativeSubagentCount: 0,
-} as SessionMeta['agentState']
+} as FixtureSession['agentState']
 const NEEDS_USER = {
   phase: 'needs_user',
   since: timestamp(),
   nativeSubagentCount: 0,
-} as SessionMeta['agentState']
+} as FixtureSession['agentState']
 
 /** Simulate the transcript echo that confirms a pushed message [POD-834]: the
  *  daemon tails the target's transcript and the pasted `[podium message <id>]`
@@ -883,12 +886,12 @@ describe('MessageDeliveryService.send', () => {
       session({
         sessionId: asSessionId('sOld'),
         agentState: { phase: 'working', since: timestamp(), nativeSubagentCount: 0 },
-        lastActiveAt: timestamp(1),
+        finalActivityAt: timestamp(1),
       }),
       session({
         sessionId: asSessionId('sNew'),
         agentState: { phase: 'working', since: timestamp(), nativeSubagentCount: 0 },
-        lastActiveAt: timestamp(9),
+        finalActivityAt: timestamp(9),
       }),
     ]
     const h2 = await harness(busy)
@@ -920,19 +923,19 @@ describe('MessageDeliveryService.send', () => {
       session({
         sessionId: asSessionId('sOld'),
         agentState: WORKING,
-        lastActiveAt: timestamp(1),
+        finalActivityAt: timestamp(1),
         issueId: ISSUE.id,
       }),
       session({
         sessionId: asSessionId('sNew'),
         agentState: WORKING,
-        lastActiveAt: timestamp(9),
+        finalActivityAt: timestamp(9),
         issueId: ISSUE.id,
       }),
       session({
         sessionId: asSessionId('sCoord'),
         agentState: IDLE,
-        lastActiveAt: timestamp(),
+        finalActivityAt: timestamp(),
         issueId: ISSUE.id,
       }),
     ]
@@ -954,13 +957,13 @@ describe('MessageDeliveryService.send', () => {
       session({
         sessionId: asSessionId('sCoord'),
         agentState: IDLE,
-        lastActiveAt: timestamp(),
+        finalActivityAt: timestamp(),
         issueId: ISSUE.id,
       }),
       session({
         sessionId: asSessionId('sOther'),
         agentState: IDLE,
-        lastActiveAt: timestamp(9),
+        finalActivityAt: timestamp(9),
         issueId: ISSUE.id,
       }),
     ]
@@ -980,14 +983,14 @@ describe('MessageDeliveryService.send', () => {
       session({
         sessionId: asSessionId('sNew'),
         agentState: IDLE,
-        lastActiveAt: timestamp(9),
+        finalActivityAt: timestamp(9),
         issueId: ISSUE.id,
       }),
       session({
         sessionId: asSessionId('sCoord'),
         status: 'exited',
         agentState: IDLE,
-        lastActiveAt: timestamp(),
+        finalActivityAt: timestamp(),
         issueId: ISSUE.id,
       }),
     ]
@@ -1015,13 +1018,13 @@ describe('MessageDeliveryService.send', () => {
       session({
         sessionId: 'sCoord',
         agentState: IDLE,
-        lastActiveAt: timestamp(),
+        finalActivityAt: timestamp(),
         issueId: ISSUE.id,
       }),
       session({
         sessionId: 'sWorker',
         agentState: IDLE,
-        lastActiveAt: timestamp(9),
+        finalActivityAt: timestamp(9),
         issueId: ISSUE.id,
       }),
     ]
@@ -1046,13 +1049,13 @@ describe('MessageDeliveryService.send', () => {
       session({
         sessionId: 'sCoord',
         agentState: IDLE,
-        lastActiveAt: timestamp(9),
+        finalActivityAt: timestamp(9),
         issueId: ISSUE.id,
       }),
       session({
         sessionId: 'sWorker',
         agentState: IDLE,
-        lastActiveAt: timestamp(),
+        finalActivityAt: timestamp(),
         issueId: ISSUE.id,
       }),
     ]
@@ -1082,13 +1085,13 @@ describe('MessageDeliveryService.send', () => {
       session({
         sessionId: 'sCoord',
         agentState: WORKING,
-        lastActiveAt: timestamp(),
+        finalActivityAt: timestamp(),
         issueId: ISSUE.id,
       }),
       session({
         sessionId: 'sWorker',
         agentState: IDLE,
-        lastActiveAt: timestamp(9),
+        finalActivityAt: timestamp(9),
         issueId: ISSUE.id,
       }),
     ]
@@ -1130,14 +1133,14 @@ describe('MessageDeliveryService.send', () => {
         sessionId: 'sCoord',
         status: status as SessionMeta['status'],
         agentState: IDLE,
-        lastActiveAt: timestamp(),
+        finalActivityAt: timestamp(),
         issueId: ISSUE.id,
       }),
       // A live, more-recently-active peer — what recency would pick.
       session({
         sessionId: 'sWorker',
         agentState: IDLE,
-        lastActiveAt: timestamp(9),
+        finalActivityAt: timestamp(9),
         issueId: ISSUE.id,
       }),
     ]
@@ -1180,13 +1183,13 @@ describe('MessageDeliveryService.send', () => {
         sessionId: 'sCoord',
         status: 'hibernated',
         agentState: IDLE,
-        lastActiveAt: timestamp(),
+        finalActivityAt: timestamp(),
         issueId: ISSUE.id,
       }),
       session({
         sessionId: 'sWorker',
         agentState: IDLE,
-        lastActiveAt: timestamp(9),
+        finalActivityAt: timestamp(9),
         issueId: ISSUE.id,
       }),
     ]
@@ -1218,13 +1221,13 @@ describe('MessageDeliveryService.send', () => {
         sessionId: 'sCoord',
         status: 'hibernated',
         agentState: IDLE,
-        lastActiveAt: timestamp(),
+        finalActivityAt: timestamp(),
         issueId: ISSUE.id,
       }),
       session({
         sessionId: 'sWorker',
         agentState: IDLE,
-        lastActiveAt: timestamp(9),
+        finalActivityAt: timestamp(9),
         issueId: ISSUE.id,
       }),
     ]
@@ -1491,8 +1494,8 @@ describe('self-delivery suppression (§09-H)', () => {
 
   it('a message to an issue with OTHER sessions still reaches them, skipping the sender', async () => {
     // s1 = sender, s2 = another idle member of ISSUE. Delivery goes to s2 only.
-    const sender = session({ sessionId: asSessionId('s1'), lastActiveAt: timestamp(9) })
-    const other = session({ sessionId: asSessionId('s2'), lastActiveAt: timestamp(1) })
+    const sender = session({ sessionId: asSessionId('s1'), finalActivityAt: timestamp(9) })
+    const other = session({ sessionId: asSessionId('s2'), finalActivityAt: timestamp(1) })
     const { svc, queued, store } = await harness([sender, other])
     const r = await svc.send(
       w,
@@ -1515,12 +1518,12 @@ describe('self-delivery suppression (§09-H)', () => {
     const sender = session({
       sessionId: asSessionId('s1'),
       agentState: WORKING,
-      lastActiveAt: timestamp(9),
+      finalActivityAt: timestamp(9),
     })
     const other = session({
       sessionId: asSessionId('s2'),
       agentState: WORKING,
-      lastActiveAt: timestamp(1),
+      finalActivityAt: timestamp(1),
     })
     const { svc, queued, store } = await harness([sender, other])
     const r = await svc.send(
@@ -2073,8 +2076,12 @@ describe('delivery table (state × urgency × lifecycle)', () => {
 
   it('issue-addressed wake with no live member resurrects the most recent parked agent', async () => {
     const { svc, queued } = await harness([
-      session({ sessionId: asSessionId('sOld'), status: 'exited', lastActiveAt: timestamp(1) }),
-      session({ sessionId: asSessionId('sNew'), status: 'hibernated', lastActiveAt: timestamp(9) }),
+      session({ sessionId: asSessionId('sOld'), status: 'exited', finalActivityAt: timestamp(1) }),
+      session({
+        sessionId: asSessionId('sNew'),
+        status: 'hibernated',
+        finalActivityAt: timestamp(9),
+      }),
     ])
     const r = await svc.send(
       w,
@@ -4592,7 +4599,7 @@ describe('a composer draft never holds a send [POD-865 removed, POD-4775]', () =
   // half-typed line. Only the daemon can see the prompt line, and only it
   // decides when to type: the send reaches it at once whatever the server
   // thinks the draft is.
-  const drafting = (over: Partial<SessionMetaInput> = {}) =>
+  const drafting = (over: Parameters<typeof session>[0] = {}) =>
     session({ draftUpdatedAt: '2026-07-12T23:59:55.000Z', ...over })
 
   it('every urgency reaches the daemon at once while a draft is present', async () => {
@@ -5182,9 +5189,9 @@ describe('event-driven delivery review boundaries [POD-842]', () => {
           sessionId: asSessionId('moving'),
           ...transition.initial,
           status: 'hibernated',
-          lastActiveAt: 'z',
+          finalActivityAt: 'z',
         }),
-        session({ sessionId: asSessionId('remaining'), issueId: ISSUE.id, lastActiveAt: 'a' }),
+        session({ sessionId: asSessionId('remaining'), issueId: ISSUE.id, finalActivityAt: 'a' }),
       ]
       const { svc, queued } = await harness(sessions, {
         coordinatorByIssue: new Map([[ISSUE.id, 'moving']]),

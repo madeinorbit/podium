@@ -1,6 +1,6 @@
 import { observableFixtureKeys } from '@podium/client-core/test-support/ui'
 import type { RoutedUiState } from '@podium/client-core/ui-state'
-import { type AgentRuntimeState, agentStateOfRecord } from '@podium/model'
+import { type AgentRuntimeState, agentStateFromRuntime } from '@podium/model'
 import { autorun, runInAction } from 'mobx'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fullDevice } from './full-device-fixture'
@@ -58,7 +58,9 @@ const session = (sessionId: string, issueId: string, phase: string, patch: Row =
   activityAt: stamp,
   readAt: stamp,
   unread: false,
-  agentState: agentStateOfRecord({ phase, since: stamp } as AgentRuntimeState),
+  agentState: phase
+    ? agentStateFromRuntime({ phase, since: stamp } as AgentRuntimeState)
+    : undefined,
   ...patch,
 })
 

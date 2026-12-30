@@ -1,12 +1,12 @@
 import {
   type AgentRuntimeState,
   type AgentState,
-  agentStateOfRecord,
+  agentStateFromRuntime,
   SessionAgentStateLive,
   savedOfAgentState,
 } from '@podium/model'
 import type { ActivityFeedEntry } from '@podium/protocol'
-import { rawSessionActivity, type SessionView } from '../session-values'
+import type { SessionView } from '../session-values'
 
 /** The parts of a session record a fixture's feed entry is made from. */
 export interface FedSession {
@@ -15,7 +15,7 @@ export interface FedSession {
   readonly agentKind?: string | null
   readonly activityAt?: string | null
   readonly turnFinishedAt?: string | null
-  /** As the record stores it, or already in the new form. */
+  /** In the old detection's form, or already in the new one. */
   readonly agentState?: AgentRuntimeState | AgentState | null
 }
 
@@ -27,20 +27,22 @@ export function feedAgent(state: AgentState): SessionAgentStateLive {
 const NO_TIME = new Date(0).toISOString()
 
 /**
- * A fixture's session as the row source hands it to a pool: its record's old state in the new
- * form, for a fixture that puts its rows into a pool without one.
+ * A fixture's session as the row source hands it to a pool: its state in the new form, for a fixture that puts its rows into a pool without one.
  */
 export function joinedSession<T extends object>(session: T): T {
   const { agentState } = session as { agentState?: AgentRuntimeState | AgentState | null }
   if (!agentState || !('phase' in agentState)) return session
   let row = joinedSessions.get(session)
   if (!row) {
-    row = { ...session, agentState: agentStateOfRecord(agentState) }
+    row = { ...session, agentState: agentStateFromRuntime(agentState) }
     joinedSessions.set(session, row)
   }
   return row as T
 }
 const joinedSessions = new WeakMap<object, object>()
+
+/** What every stored session has. */
+type StoredActivity = { finalActivityAt: string }
 
 /**
  * A fixture's session as the server stores it: one that does not run keeps what its agent still
@@ -48,11 +50,9 @@ const joinedSessions = new WeakMap<object, object>()
  * fixture that feeds a replica. A running session's state reaches the
  * app through {@link fixtureFeedEntry} alone.
  */
-export function storedSession<const T extends object>(
-  session: T,
-): T & ReturnType<typeof rawSessionActivity> {
+export function storedSession<const T extends object>(session: T): T & StoredActivity {
   const cached = storedSessions.get(session)
-  if (cached) return cached as T & ReturnType<typeof rawSessionActivity>
+  if (cached) return cached as T & StoredActivity
   const { status, agentState, activityAt, turnFinishedAt, createdAt } = joinedSession(session) as {
     createdAt?: string
     status?: string | null
@@ -60,7 +60,7 @@ export function storedSession<const T extends object>(
     turnFinishedAt?: string | null
     agentState?: AgentState | null
   }
-  const raw = rawSessionActivity(activityAt ?? createdAt ?? NO_TIME)
+  const raw: StoredActivity = { finalActivityAt: activityAt ?? createdAt ?? NO_TIME }
   if (
     status === 'live' ||
     status === 'starting' ||
@@ -81,7 +81,6 @@ export function storedSession<const T extends object>(
   } = session as T & Partial<FedSession>
   const row = {
     ...raw,
-    ...(activityAt && { finalActivityAt: activityAt }),
     ...((state === 'blocked' || state === 'error') && {
       finalState: { state, since, ...(need && { need }), ...(error && { error }) },
     }),
@@ -89,7 +88,7 @@ export function storedSession<const T extends object>(
     ...own,
   }
   storedSessions.set(session, row)
-  return row as T & ReturnType<typeof rawSessionActivity>
+  return row as T & StoredActivity
 }
 const storedSessions = new WeakMap<object, object>()
 
@@ -112,9 +111,9 @@ export function fixtureFeedEntry(session: FedSession): ActivityFeedEntry | undef
 
 /**
  * A fixture's session: a stored record that a test also hands to a component as the view it
- * becomes. The record's `agentState` has its old form until the field goes (POD-9453).
+ * becomes. Its `agentState` may be in the old detection's form ({@link joinedSession}).
  */
 export type SessionFixture = Omit<SessionView, 'agentState'> & {
-  // biome-ignore lint/suspicious/noExplicitAny: the record's form and the view's form
+  // biome-ignore lint/suspicious/noExplicitAny: either form
   readonly agentState?: any
 }

@@ -108,7 +108,7 @@ async function workspace(blobs = new MemoryBlobStorage(), id?: WorkspaceId) {
       exitCode: null,
       durableLabel: `podium-${id}`,
       createdAt: new Date(NOW).toISOString(),
-      lastActiveAt: new Date(NOW).toISOString(),
+      finalActivityAt: new Date(NOW).toISOString(),
       lastResumedAt: null,
       archived: false,
       workState: null,

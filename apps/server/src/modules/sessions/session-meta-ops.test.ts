@@ -2,6 +2,8 @@ import { asSessionId, firstAdminMemberId } from '@podium/model'
 import { fixtureCommitWriter, fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { SessionStore } from '../../store'
+import { saveAgentState } from '../../test-support/agent-state-body'
 import { messageTestWriter } from '../../test-support/message-writer'
 import { openTestStore } from '../../test-support/open-test-store'
 import { testStoreEngine } from '../../test-support/pg-test-database'
@@ -38,6 +40,9 @@ async function fixture() {
     durableLabel: 'offer-test',
     toDaemon: () => {},
   })
+  session.status = 'live'
+  await store.sessions.insertSession(fixtureWriteScope(), session.toRow())
+  session.status = 'starting'
   const repository = {
     write: vi.fn<SessionMetaOpsPorts['repository']['write']>(
       async (_writer, live, mutate, write) => {
@@ -119,15 +124,17 @@ describe('async offer persistence', () => {
 })
 
 describe('continueSession contract routing', () => {
-  it('writes no raw PTY bytes for a contract-routed session', async () => {
-    const { ops, ports, sessions, session } = await fixture()
-    session.status = 'live'
-    session.agentState = {
-      phase: 'errored',
+  const errored = async (store: SessionStore) =>
+    await saveAgentState(store, sessionId, {
+      state: 'error',
       since: stamp,
-      nativeSubagentCount: 0,
       error: { class: 'server_error', retryable: true },
-    }
+    })
+
+  it('writes no raw PTY bytes for a contract-routed session', async () => {
+    const { ops, ports, sessions, session, store } = await fixture()
+    session.status = 'live'
+    await errored(store)
     // A server-family session has no PTY bridge: the daemon discards typed
     // bytes without an error, so any 'continue\r' here is bytes into nothing.
     session.hasBoundDriver = true
@@ -141,17 +148,12 @@ describe('continueSession contract routing', () => {
   // when no rollout flag says so (POD-4279). Flip the site back to the flag and
   // a terminal agent types a raw 'continue\r' again.
   it('routes a terminal agent continue through the contract with no raw bytes', async () => {
-    const { ops, ports, sessions, session } = await fixture()
+    const { ops, ports, sessions, session, store } = await fixture()
     session.status = 'live'
-    session.agentState = {
-      phase: 'errored',
-      since: stamp,
-      nativeSubagentCount: 0,
-      error: { class: 'server_error', retryable: true },
-    }
     sessions.set(sessionId, session)
+    await errored(store)
     expect(await ops.continueSession(messageTestWriter(), { sessionId })).toEqual({ ok: true })
-    // With no runtime checkpoint, the errored turn is when the phase began.
+    // With no runtime checkpoint, the errored turn is when the state began.
     expect(ports.sendContinue).toHaveBeenCalledWith(expect.anything(), {
       sessionId,
       erroredTurn: `since:${stamp}`,
@@ -164,13 +166,8 @@ describe('continueSession contract routing', () => {
   it("names the errored turn by the runtime gate's turn epoch", async () => {
     const { ops, ports, sessions, session, store } = await fixture()
     session.status = 'live'
-    session.agentState = {
-      phase: 'errored',
-      since: stamp,
-      nativeSubagentCount: 0,
-      error: { class: 'server_error', retryable: true },
-    }
     sessions.set(sessionId, session)
+    await errored(store)
     await store.events.saveRuntimeEventCheckpoint({
       sessionId,
       observerGeneration: 1,
@@ -190,13 +187,8 @@ describe('continueSession contract routing', () => {
     const { ops, ports, sessions, session, store } = await fixture()
     session.status = 'live'
     ;(session as unknown as { agentKind: string }).agentKind = 'shell'
-    session.agentState = {
-      phase: 'errored',
-      since: stamp,
-      nativeSubagentCount: 0,
-      error: { class: 'server_error', retryable: true },
-    }
     sessions.set(sessionId, session)
+    await errored(store)
     expect(await ops.continueSession(messageTestWriter(), { sessionId })).toEqual({ ok: true })
     expect(ports.sendContinue).not.toHaveBeenCalled()
     expect(ports.toPtyInput).toHaveBeenCalledWith(

@@ -527,7 +527,7 @@ export function targetRules(corpus: FixtureCorpus): {
     list.push(s)
     sessionsOf.set(s.issueId, list)
   }
-  const isLiveWorking = (s: SessionMeta): boolean =>
+  const isLiveWorking = (s: SessionMeta & { agentState?: { phase?: string } }): boolean =>
     s.status === 'live' && s.agentState?.phase === 'working' && s.agentKind !== 'shell'
   const liveOrphanCwds = corpus.sessions
     .filter((s) => !s.issueId && isLiveWorking(s))
@@ -1301,7 +1301,7 @@ function liveSession(
     title: fields.title,
     status: 'live',
     createdAt: now,
-    lastActiveAt: now,
+    finalActivityAt: now,
     origin: { kind: 'spawn' },
     archived: false,
     readAt: now,

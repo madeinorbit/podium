@@ -461,7 +461,7 @@ describe('the write census (design 2.5)', () => {
           status: 'live',
           durableLabel: 's',
           createdAt: '2026-11-17T00:00:00.000Z',
-          lastActiveAt: '2026-11-17T00:00:00.000Z',
+          finalActivityAt: '2026-11-17T00:00:00.000Z',
         } as never),
       () => db.delete(t.offers).where(eq(t.offers.sessionId, sql.placeholder('id') as never)),
       () =>

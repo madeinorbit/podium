@@ -17,8 +17,18 @@ import type {
   SessionContextUseSaved,
   SessionId,
   SessionStatus,
+  UserId,
 } from '@podium/model'
-import { and, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm'
+import {
+  type AnyColumn,
+  and,
+  eq,
+  type GetColumnData,
+  inArray,
+  isNull,
+  type SQL,
+  sql,
+} from 'drizzle-orm'
 import type {
   StoreDrizzle,
   StoreTables,
@@ -36,6 +46,7 @@ import {
   sameWorkspace,
   WORKSPACE,
 } from './executor/sync-drizzle'
+import { aliased } from './index-hints'
 import { jobDatabaseNow as databaseNow } from './job-clock'
 
 /** The saved value of `session.activity`: the declaration's saved schema, field for field. */
@@ -485,8 +496,9 @@ const agentStateByIds = preparedFamily((db, t, size: number) =>
 
 /**
  * THE PRESENT OF SESSIONS, RUNNING OR NOT (POD-9448): each session's row with its saved agent
- * state, its activity time and the link of the machine that reported the state, in one statement.
- * A tombstone reads no row.
+ * state, its activity time, its context use and the link of the machine it is on, in one
+ * statement. Only that machine's link counts: a reading of another one is never live. A tombstone
+ * reads no row.
  */
 const presentByIds = preparedFamily((db, t, size: number) =>
   db
@@ -494,11 +506,20 @@ const presentByIds = preparedFamily((db, t, size: number) =>
       sessionId: t.sessions.id,
       status: t.sessions.status,
       createdAt: t.sessions.createdAt,
+      ownerUserId: t.sessions.ownerUserId,
       ...agentStateColumns(t),
       // Aliased: `machine_id` is a column of three of the tables.
       sessionMachineId: sql<MachineId>`${t.sessions.machineId}`.as('session_machine_id'),
       savedMachineId: sql<MachineId | null>`${agentState(t).machineId}`.as('saved_machine_id'),
       activityAt: activity(t).activityAt,
+      usedTokens: contextUse(t).usedTokens,
+      capacityTokens: contextUse(t).capacityTokens,
+      percent: contextUse(t).percent,
+      measuredAt: contextUse(t).measuredAt,
+      contextObservedAt: sql<string | null>`${contextUse(t).observedAt}`
+        .mapWith(contextUse(t).observedAt)
+        .as('context_observed_at'),
+      contextMachineId: sql<MachineId | null>`${contextUse(t).machineId}`.as('context_machine_id'),
       linkHolder: sql<string | null>`${t.machineLinks.holder}`.as('link_holder'),
     })
     .from(t.sessions)
@@ -511,15 +532,63 @@ const presentByIds = preparedFamily((db, t, size: number) =>
       and(sameWorkspace(activity(t), t.sessions), eq(activity(t).sessionId, t.sessions.id)),
     )
     .leftJoin(
+      contextUse(t),
+      and(sameWorkspace(contextUse(t), t.sessions), eq(contextUse(t).sessionId, t.sessions.id)),
+    )
+    .leftJoin(
       t.machineLinks,
       and(
         sameWorkspace(t.machineLinks, t.sessions),
-        eq(t.machineLinks.machineId, agentState(t).machineId),
+        eq(t.machineLinks.machineId, t.sessions.machineId),
       ),
     )
     .where(inWorkspace(t.sessions, inListOf(t.sessions.id, size), isNull(t.sessions.deletedAt)))
     .prepare(),
 )
+
+/**
+ * {@link presentByIds}'s agent state and activity joined to a listing of sessions, so a listing that
+ * needs them costs no statement more ({@link SessionsRepository.seatFacts}). For a FROM that names
+ * its index, which takes no drizzle join: `from` goes behind the sessions table, and every column is
+ * aliased, because the three tables share names.
+ */
+export const joinedPresent = (t: StoreTables) => {
+  const agent = agentState(t)
+  const at = activity(t)
+  const s = t.sessions
+  // Nullable as behind any left join.
+  const saved = <C extends AnyColumn>(column: C): SQL.Aliased<GetColumnData<C> | null> =>
+    aliased(column, `agent_${column.name}`)
+  return {
+    from: sql` LEFT JOIN ${agent} ON ${sameWorkspace(agent, s)} AND ${agent.sessionId} = ${s.id} LEFT JOIN ${at} ON ${sameWorkspace(at, s)} AND ${at.sessionId} = ${s.id}`,
+    columns: {
+      state: saved(agent.state),
+      since: saved(agent.since),
+      needKind: saved(agent.needKind),
+      outcome: saved(agent.outcome),
+      errorClass: saved(agent.errorClass),
+      errorRetryable: saved(agent.errorRetryable),
+      errorDetail: saved(agent.errorDetail),
+      waitingAgents: saved(agent.waitingAgents),
+      waitingCommands: saved(agent.waitingCommands),
+      waitingTimers: saved(agent.waitingTimers),
+      turnStartedAt: saved(agent.turnStartedAt),
+      turnFinishedAt: saved(agent.turnFinishedAt),
+      workingMsTotal: saved(agent.workingMsTotal),
+      contentJson: saved(agent.contentJson),
+      savedMachineId: saved(agent.machineId),
+      activityAt: aliased(at.activityAt, 'present_activity_at'),
+    },
+  }
+}
+
+/** The saved agent state of a row of {@link joinedPresent}. */
+export function savedStateOf(
+  row: AgentStateColumns & { readonly savedMachineId: MachineId | null },
+): SessionPresentRow['saved'] {
+  const value = agentStateOf(row)
+  return value && row.savedMachineId !== null ? { value, machineId: row.savedMachineId } : undefined
+}
 
 /**
  * WHAT A STOP READS (POD-9451): the session's status and final values as they stand, with what its
@@ -580,6 +649,14 @@ export async function finalReadingsOf(db: WorkspaceDb, sessionId: SessionId) {
  */
 export const runningAgentAsks = (t: StoreTables): SQL =>
   sql`(NOT ${t.sessions.archived} AND ${t.sessions.status} IN ('starting', 'live') AND EXISTS (SELECT 1 FROM ${agentState(t)} WHERE ${sameWorkspace(agentState(t), t.sessions)} AND ${agentState(t).sessionId} = ${t.sessions.id} AND ${agentState(t).machineId} = ${t.sessions.machineId} AND ${agentState(t).state} IN ('blocked', 'error')))`
+
+/** The last finished turn of a `sessions` row, as its machine last reported it, is after `at`. */
+export const turnFinishedAfter = (t: StoreTables, at: SQL): SQL =>
+  sql`EXISTS (SELECT 1 FROM ${agentState(t)} WHERE ${sameWorkspace(agentState(t), t.sessions)} AND ${agentState(t).sessionId} = ${t.sessions.id} AND ${agentState(t).turnFinishedAt} > ${at})`
+
+/** The last activity of a `sessions` row: what its machine last reported, else its final value. */
+export const lastActivityOf = (t: StoreTables, later: SQL): SQL =>
+  sql`${later}(coalesce(${t.sessions.finalActivityAt}, ${t.sessions.createdAt}), coalesce((SELECT ${activity(t).activityAt} FROM ${activity(t)} WHERE ${sameWorkspace(activity(t), t.sessions)} AND ${activity(t).sessionId} = ${t.sessions.id}), ${t.sessions.createdAt}))`
 
 const deleteAgentStateOfSession = prepared((db, t) =>
   db
@@ -680,15 +757,25 @@ export interface SessionPresentRow {
   /** The machine the session belongs to now. */
   readonly machineId: MachineId
   readonly createdAt: string
+  readonly ownerUserId: UserId | null
   readonly activityAt: string | null
   /** Its saved agent state; undefined before the first start or report. */
   readonly saved:
     | {
         readonly value: SessionAgentStateSaved
         readonly machineId: MachineId
-        readonly linkHolder: string | undefined
       }
     | undefined
+  /** Its saved context use; undefined before the first measurement. */
+  readonly contextUse:
+    | {
+        readonly value: SessionContextUseSaved
+        readonly machineId: MachineId
+        readonly observedAt: string
+      }
+    | undefined
+  /** The holder of the link of the machine the session belongs to. */
+  readonly linkHolder: string | undefined
 }
 
 interface RunningReading<Value> {
@@ -860,21 +947,33 @@ export class SavedReadingsRepository {
       const chunk = unique.slice(at, at + MAX_IDS)
       const size = inListSize(chunk.length)
       for (const row of await presentByIds(this.db, size).all(inListValues(chunk, size))) {
-        const value = agentStateOf(row)
         out.push({
           sessionId: row.sessionId,
           status: row.status as SessionStatus,
           machineId: row.sessionMachineId,
           createdAt: row.createdAt,
+          ownerUserId: row.ownerUserId ?? null,
           activityAt: row.activityAt,
-          saved:
-            value === undefined || row.savedMachineId === null
+          saved: savedStateOf(row),
+          contextUse:
+            row.contextMachineId === null ||
+            row.contextObservedAt === null ||
+            row.usedTokens === null ||
+            row.capacityTokens === null ||
+            row.percent === null ||
+            row.measuredAt === null
               ? undefined
               : {
-                  value,
-                  machineId: row.savedMachineId,
-                  linkHolder: row.linkHolder ?? undefined,
+                  value: {
+                    usedTokens: row.usedTokens,
+                    capacityTokens: row.capacityTokens,
+                    percent: row.percent,
+                    measuredAt: row.measuredAt,
+                  },
+                  machineId: row.contextMachineId,
+                  observedAt: row.contextObservedAt,
                 },
+          linkHolder: row.linkHolder ?? undefined,
         })
       }
     }

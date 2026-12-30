@@ -79,7 +79,7 @@ const member = (sessionId: SessionId, issueId: string): SessionMeta =>
     cwd: '/repo',
     status: 'live',
     createdAt: 't',
-    lastActiveAt: 't',
+    finalActivityAt: 't',
     origin: { kind: 'spawn' },
     archived: false,
     issueId,

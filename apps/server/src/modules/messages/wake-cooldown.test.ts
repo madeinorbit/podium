@@ -108,13 +108,13 @@ describe('wake cooldown claim', () => {
           sessionId: asSessionId('sLaterFinal'),
           issueId: issue.id,
           status: 'hibernated',
-          lastActiveAt: '2026-07-20T12:00:40.000Z',
+          finalActivityAt: '2026-07-20T12:00:40.000Z',
         },
         {
           sessionId: asSessionId('sEarlierFinal'),
           issueId: issue.id,
           status: 'hibernated',
-          lastActiveAt: '2026-07-20T12:00:10.000Z',
+          finalActivityAt: '2026-07-20T12:00:10.000Z',
         },
       )
       const result = await h.svc.send(

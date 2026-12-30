@@ -102,6 +102,7 @@ function open(scale: number) {
     readAt: null,
     createdAt: stamp,
     activityAt: stamp,
+    finalActivityAt: stamp,
   })
   const sessions = [
     row('chosen-session', 'chosen-issue'),

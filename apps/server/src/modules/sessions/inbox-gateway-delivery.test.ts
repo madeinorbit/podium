@@ -145,6 +145,7 @@ function harness(
       contractAnswers.push(input)
       return { ok: true }
     },
+    agentStateOf: async () => undefined,
     deliveries: {
       ensure: async (sessionId: SessionId) => {
         ensured.push(sessionId)

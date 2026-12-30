@@ -1,4 +1,4 @@
-import type { AgentRuntimeState, Geometry } from '@podium/model'
+import type { Geometry } from '@podium/model'
 import { asMachineId, asSessionId, firstAdminMemberId } from '@podium/model'
 import {
   CAP_TERMINAL_OUTPUT_BINARY_V1,
@@ -19,10 +19,6 @@ const geo: Geometry = { cols: 80, rows: 24 }
 const CREATED = '2026-06-03T00:00:00.000Z'
 /** Every Session names the machine it runs on (POD-318) — there is no default. */
 const TEST_MACHINE = asMachineId('machine-under-test')
-
-function state(phase: AgentRuntimeState['phase'], since: string): AgentRuntimeState {
-  return { phase, since, nativeSubagentCount: 0 }
-}
 
 function makeSession(toDaemon = vi.fn()) {
   const session = new Session({
@@ -65,7 +61,11 @@ function makeClient(id: string): ClientConn & { sent: ServerMessage[] } {
 describe('Session shared projection (S6)', () => {
   it('carries only session facts, never per-user or joined display values', () => {
     const meta = makeSession().toMeta()
-    expect(meta).toMatchObject({ sessionId: 's1', machineId: TEST_MACHINE, lastActiveAt: CREATED })
+    expect(meta).toMatchObject({
+      sessionId: 's1',
+      machineId: TEST_MACHINE,
+      finalActivityAt: CREATED,
+    })
     for (const key of [
       'readAt',
       'unread',
@@ -772,7 +772,7 @@ describe('Session', () => {
     expect(toDaemon).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'resize' }))
   })
 
-  it('serializes to a persistable row, defaulting durableLabel/lastActiveAt', () => {
+  it('serializes to a persistable row, defaulting durableLabel/finalActivityAt', () => {
     const s = makeSession()
     expect(s.toRow()).toMatchObject({
       id: 's1',
@@ -787,7 +787,7 @@ describe('Session', () => {
       exitCode: null,
       durableLabel: 'podium-s1',
       createdAt: '2026-06-03T00:00:00.000Z',
-      lastActiveAt: '2026-06-03T00:00:00.000Z',
+      finalActivityAt: '2026-06-03T00:00:00.000Z',
       geometry: geo,
       machineId: TEST_MACHINE,
     })
@@ -795,27 +795,7 @@ describe('Session', () => {
     expect(s.toRow()).toMatchObject({ status: 'exited', exitCode: 3 })
   })
 
-  it('storeAgentState advances lastActiveAt to the phase event-time (state.since)', () => {
-    const s = makeSession()
-    expect(s.lastActiveAt).toBe(CREATED)
-    s.storeAgentState(state('working', '2026-06-04T00:00:00.000Z'))
-    expect(s.lastActiveAt).toBe('2026-06-04T00:00:00.000Z')
-  })
-
-  it('storeAgentState never regresses lastActiveAt (a stale-timestamped seed must not sink the session)', () => {
-    // lastActiveAt advances with the phase event-time but is MONOTONIC: a boot
-    // re-seed that classified the wrong transcript (a subagent jsonl registered
-    // under the parent's id, issue #94) carries an older event-time and must not
-    // drag the session down the recency order. The state itself still updates.
-    const s = makeSession()
-    s.storeAgentState(state('idle', '2026-06-10T00:00:00.000Z'))
-    expect(s.lastActiveAt).toBe('2026-06-10T00:00:00.000Z')
-    s.storeAgentState(state('idle', '2026-06-04T00:00:00.000Z')) // stale re-seed
-    expect(s.lastActiveAt).toBe('2026-06-10T00:00:00.000Z')
-    expect(s.agentState?.since).toBe('2026-06-04T00:00:00.000Z')
-  })
-
-  it('stores the working time total the daemon reported, as told (POD-7682)', () => {
+  it('markLive (daemon reattach/bind) moves no activity time', () => {
     const s = new Session({
       ownerUserId: firstAdminMemberId(),
       sessionId: asSessionId('s1'),
@@ -825,48 +805,21 @@ describe('Session', () => {
       title: 'w',
       origin: { kind: 'spawn' },
       createdAt: CREATED,
-      lastActiveAt: '2026-06-10T00:00:00.000Z',
-      workingMsTotal: 42_000,
-      geometry: geo,
-      machineId: TEST_MACHINE,
-      toDaemon: vi.fn(),
-      status: 'live',
-    })
-
-    // The daemon keeps the total; the server neither adds to it nor keeps a higher old one.
-    s.storeAgentState({ ...state('working', '2026-06-10T00:02:00.000Z'), workingMsTotal: 50_000 })
-    expect(s.agentState?.workingMsTotal).toBe(50_000)
-    expect(s.toRow().workingMsTotal).toBe(50_000)
-    s.storeAgentState({ ...state('idle', '2026-06-10T00:03:00.000Z'), workingMsTotal: 55_000 })
-    expect(s.agentState?.workingMsTotal).toBe(55_000)
-    expect(s.toRow().workingMsTotal).toBe(55_000)
-  })
-
-  it('markLive (daemon reattach/bind) does NOT restamp lastActiveAt', () => {
-    const s = new Session({
-      ownerUserId: firstAdminMemberId(),
-      sessionId: asSessionId('s1'),
-      durableLabel: 'podium-s1',
-      agentKind: 'claude-code',
-      cwd: '/w',
-      title: 'w',
-      origin: { kind: 'spawn' },
-      createdAt: CREATED,
-      lastActiveAt: '2026-06-10T00:00:00.000Z',
+      finalActivityAt: '2026-06-10T00:00:00.000Z',
       geometry: geo,
       machineId: TEST_MACHINE,
       toDaemon: vi.fn(),
       status: 'live',
     })
     s.markLive('claude', geo)
-    expect(s.lastActiveAt).toBe('2026-06-10T00:00:00.000Z')
+    expect(s.finalActivityAt).toBe('2026-06-10T00:00:00.000Z')
   })
 
-  it('setTitle does NOT restamp lastActiveAt (a title change is not activity)', () => {
+  it('setTitle moves no activity time (a title change is not activity)', () => {
     const s = makeSession()
     s.setTitle('new title')
     expect(s.title).toBe('new title')
-    expect(s.lastActiveAt).toBe(CREATED)
+    expect(s.finalActivityAt).toBe(CREATED)
   })
 
   // Agent action offer.
@@ -923,14 +876,14 @@ describe('Session transcript cache (recent-delta window)', () => {
 
   it('handleInput from the controller counts nothing on the server (the daemon keeps it)', () => {
     const s = makeSession()
-    const before = s.lastActiveAt
+    const before = s.finalActivityAt
     // First attach makes this client the controller (see attachClient).
     s.terminal.attachClient(makeClient('c'))
     s.terminal.handleInput('c', Buffer.from('x').toString('base64'))
-    expect(s.lastActiveAt).toBe(before)
+    expect(s.finalActivityAt).toBe(before)
   })
 
-  it('markResumed bumps lastResumedAt without touching lastActiveAt', () => {
+  it('markResumed bumps lastResumedAt without touching the activity time', () => {
     const s = new Session({
       ownerUserId: firstAdminMemberId(),
       sessionId: asSessionId('s1'),
@@ -943,11 +896,11 @@ describe('Session transcript cache (recent-delta window)', () => {
       geometry: geo,
       machineId: TEST_MACHINE,
       toDaemon: vi.fn(),
-      lastActiveAt: '2026-06-01T00:00:00.000Z',
+      finalActivityAt: '2026-06-01T00:00:00.000Z',
     })
     s.markResumed()
     expect(s.terminal.lastResumedAtMs).toBeGreaterThan(0)
-    expect(s.lastActiveAt).toBe('2026-06-01T00:00:00.000Z') // recency untouched
+    expect(s.finalActivityAt).toBe('2026-06-01T00:00:00.000Z') // recency untouched
   })
 
   it('toRow serializes the times as ISO (null when never set)', () => {

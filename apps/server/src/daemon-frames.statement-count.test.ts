@@ -11,7 +11,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './live/relay'
 import type { SessionStore } from './store'
 import type { RootStoreExecutor } from './store/executor/executor'
-import { agentStateBody } from './test-support/agent-state-body'
+import { agentStateBody, agentStateNow } from './test-support/agent-state-body'
 import { attachHostDaemon } from './test-support/host-daemon'
 import {
   reportAnyToServer,
@@ -275,7 +275,8 @@ const ACTIVITY_STATEMENTS = 6
  * `machine_report_values`: 21 -> 22.
  * POD-9451: +1 reads the session's final values and +1 moves them: 20 -> 22.
  */
-const FINAL_ACTIVITY_STATEMENTS = 22
+// POD-9453: the final values are read once, by the write itself: 22 -> 21.
+const FINAL_ACTIVITY_STATEMENTS = 21
 
 const pin = (
   name: string,
@@ -358,7 +359,7 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
           async (f) => {
             expect(await f.store.sessions.getSession(f.ids[0]!)).toMatchObject({
               status: 'exited',
-              lastActiveAt: LATER(40),
+              finalActivityAt: LATER(40),
             })
           },
         ),
@@ -692,7 +693,7 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
     try {
       await vi.waitFor(() => expect(reaction).toHaveBeenCalledOnce())
       expect(completed).toBe(false)
-      expect(f.reg.live.sessions.sessions.get(f.ids[0]!)?.agentState?.phase).toBe('working')
+      expect((await agentStateNow(f.store, f.ids[0]!))?.state).toBe('working')
     } finally {
       release()
       await frame
@@ -813,8 +814,9 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
         count: 0,
       })
       expect(await f.store.sessions.getSession(f.ids[0]!)).toMatchObject({
-        agentState: { phase: 'idle' },
+        finalState: null,
       })
+      expect((await agentStateNow(f.store, f.ids[0]!))?.state).toBe('idle')
       expect(
         [...counted.byCall].reduce(
           (total, [call, count]) => total + (call.startsWith('commit (') ? count : 0),
@@ -842,12 +844,12 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
         await report(f, 'sessionAgentState', { sessionId, state: working })
       const before = await f.store.events.maxEventId()
       const reactions = vi.fn()
-      f.reg.bus.on('session.stateChanged', reactions)
+      f.reg.bus.on('session.agentStateChanged', reactions)
       const observed = vi.fn(async () => {
         // All database recorders have completed, but no external reaction may run yet.
         expect(reactions).not.toHaveBeenCalled()
       })
-      f.reg.bus.on('session.stateRecorded', observed)
+      f.reg.bus.on('session.agentStateSaved', observed)
       const counted = await countRoundTrips(f.store, async () => {
         await settledOperation(() =>
           reportBatchToServer(f.reg, f.store.hostMachine!.id, [
@@ -899,7 +901,7 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
       })
       const before = await f.store.events.maxEventId()
       const reactions = vi.fn()
-      f.reg.bus.on('session.stateChanged', reactions)
+      f.reg.bus.on('session.agentStateChanged', reactions)
       const reports = f.reg.live.sessions.machineReports
       await expect(
         reports.hold(
@@ -923,9 +925,7 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
       ).rejects.toThrow('abort report')
       expect(await f.store.events.maxEventId()).toBe(before)
       expect(reactions).not.toHaveBeenCalled()
-      expect(await f.store.sessions.getSession(sessionId)).toMatchObject({
-        agentState: { phase: 'working' },
-      })
+      expect((await agentStateNow(f.store, sessionId))?.state).toBe('working')
       await report(f, 'sessionAgentState', { sessionId, state: { ...idle, since } })
       expect(
         await f.store.events.listEventsSince(before, {
@@ -949,7 +949,7 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
             state: idle,
           }),
         async (f) => {
-          expect(f.reg.live.sessions.sessions.get(f.ids[0]!)?.agentState).toMatchObject(idle)
+          expect((await agentStateNow(f.store, f.ids[0]!))?.state).toBe('idle')
         },
       ),
       // As for runtimeEvent: one more grouped queued_messages COUNT supplies
@@ -976,9 +976,11 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
       // POD-9448: the state is saved in session_agent_state, one upsert: 35 -> 36.
       // POD-9454: what is news is decided from the saved state before this one, and for a session
       // with none from its last stored phase row, both by key: 36 -> 38.
-      38,
+      // POD-9453: no write of the session row and so no change log, no capture drain and no record
+      // builds for it; the fleet's count reads the saved states of the running sessions in one: 38 -> 28.
+      28,
     )
-    // The accepted state changes the existing row once, never a second write.
+    // The accepted state writes no session row (POD-9453): its saved row holds it.
     for (const tally of [counts.small, counts.large])
       expect(
         [...tally.byQuery].reduce(
@@ -992,7 +994,7 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
               : n,
           0,
         ),
-      ).toBe(1)
+      ).toBe(0)
     expectGrantReads(counts, 0)
   })
 

@@ -1,10 +1,8 @@
 import { isDeepStrictEqual } from 'node:util'
 import { createLogger } from '@podium/logger'
 import {
-  type AgentRuntimeState,
   type AgentState,
   agentStateOfSaved,
-  idleVerdictNeedsHuman,
   type MachineId,
   type SessionAgentStateSaved,
   type SessionId,
@@ -35,15 +33,10 @@ import type { TranscriptFollows } from './transcript-follows'
 
 const log = createLogger('server:sessions')
 
-/** A state that asks the user: needs_user, errored, or an idle turn that ended on a request. */
-function isAttentionPhase(state: AgentRuntimeState | undefined): boolean {
-  const phase = state?.phase
-  if (phase === 'needs_user' || phase === 'errored') return true
-  // The model owns which verdicts are a REQUEST: an ordinary turn that merely ended with open
-  // todos must NOT count (POD-415).
-  if (phase === 'idle') return idleVerdictNeedsHuman(state?.idle?.kind)
-  return false
-}
+/** Whether an agent waits for its person: blocked on a request, or stopped by an error. A turn that
+ *  ended on a question in plain text and one the person stopped do not (design section 11). */
+const asksUser = (state: AgentState | undefined): boolean =>
+  state?.state === 'blocked' || state?.state === 'error'
 
 /** A driver's capabilities as one comparable value (POD-7684): equal facts, equal keys. */
 function capabilitiesKey(
@@ -210,14 +203,6 @@ export interface SessionDaemonLifecyclePorts {
  * broadcasts, events and reactions. Never run for a report whose writes rolled back.
  */
 export type ReportAfterCommit = () => Promise<void>
-
-/** Equal agent states, as JSON carries them: a second delivery of one report. */
-function sameAgentState(a: AgentRuntimeState | undefined, b: AgentRuntimeState): boolean {
-  return (
-    a !== undefined &&
-    isDeepStrictEqual(JSON.parse(JSON.stringify(a)), JSON.parse(JSON.stringify(b)))
-  )
-}
 
 export class SessionDaemonLifecycle {
   // POD-7368: current daemon exit senders can still omit observerGeneration.
@@ -729,13 +714,11 @@ export class SessionDaemonLifecycle {
    *   and moves the record's final values; it is not news, so nothing reacts to it.
    * - The value is saved as the saved reading `session.agentState` (POD-9448): one row, no
    *   change-log entry. One that is not later than the saved one of this machine ends here.
-   * - `runtime`, the state in its old form, is still written to the session row for the readers of
-   *   the record's `agentState`, with its working time total and the recency, together with the
-   *   phase observations. Equal to the stored one it changes nothing, and only the reactions that
-   *   still read it wait for a change of it ({@link agentStateReactions}).
-   * - Every other reaction runs on the new state, once per saved report (POD-9454): a command that
-   *   ends without a turn moves nothing in the old form. A replayed report, or one of the same
-   *   state again, starts none.
+   * - NOTHING OF IT IS WRITTEN TO THE SESSION RECORD while the session runs (POD-9453): the stop
+   *   writes the final values once. The one record change a state can cause is the retirement of
+   *   an offer the agent took up.
+   * - The reactions run once per saved report (POD-9454, {@link agentStateSaved}). A replayed
+   *   report, or one of the same state again, starts none.
    */
   async reportAgentState(
     machineId: MachineId,
@@ -782,85 +765,12 @@ export class SessionDaemonLifecycle {
       ? (await this.ports.savedReadings.readSavedReading('session.agentState', sessionId))?.value
       : undefined
     if (!(await save())) return undefined
-    // A failed enclosing report batch can leave a provisional install on the live object.
-    // Freshen it before equality and transition tests, or the retry looks already saved.
-    const prev = this.ports.draft(session).agentState
-    const next = report.runtime
-    if (next === undefined || sameAgentState(prev, next)) {
-      if (!live) return announce
-      const react = await this.agentStateSaved(session, before, value)
-      return async () => {
-        await announce()
-        await react()
-      }
-    }
-    // Bound to the offer and input evidence present at ingress: a later offer must not be
-    // consumed by this earlier state when the writes below resume.
-    const offer = session.offer
-    const turnsWorking =
-      offer !== undefined &&
-      prev?.phase !== 'working' &&
-      next.phase === 'working' &&
-      Date.parse(next.since) > Date.parse(offer.createdAt)
-    // R1: the saved activity's last input of a person, typed or submitted, read in the report's
-    // transaction (POD-8050, POD-8054).
-    const retireOffer =
-      turnsWorking &&
-      offer !== undefined &&
-      personInputMs(
-        (await this.ports.savedReadings.readSavedReading('session.activity', sessionId))?.value,
-      ) > Date.parse(offer.createdAt)
-    // The status is judged again on the draft, inside this session's write turn: a stop that took
-    // the turn first has parked the session, and a state reported for its old process must not
-    // land on the parked row or run its reactions (POD-4992).
-    let stored = false
-    await this.write(
-      session,
-      (draft) => {
-        if (draft.status !== 'starting' && draft.status !== 'live') return
-        session.storeAgentState(next, draft, report.replayed === true)
-        stored = true
-      },
-      async () => {
-        if (stored && live && next.phase === 'idle' && prev?.phase !== 'idle')
-          await this.ports.messageTurnEnded(sessionId)
-      },
-    )
-    if (!stored) {
-      log.info('agent state report dropped', {
-        sessionId,
-        machineId,
-        reason: 'stopped-before-write',
-      })
-      return announce
-    }
-    // Only database observers run here, serially awaited. The regular bus event stays in
-    // agentStateReactions after commit: notifications and machine work never hold this write.
-    let react: ReportAfterCommit | undefined
-    if (live) {
-      react = await this.agentStateSaved(session, before, value)
-      await this.bus.emitDurable('session.stateRecorded', {
-        sessionId,
-        ownerUserId: session.ownerUserId,
-        status: session.status,
-        agentKind: session.agentKind,
-        cwd: session.cwd,
-        prev,
-        next,
-      })
-    }
+    // Replayed history is stored and causes nothing (the observation path's snapshot rule).
+    if (!live) return announce
+    const react = await this.agentStateSaved(session, before, value)
     return async () => {
       await announce()
-      this.broadcastSessions()
-      // Replayed history is stored and causes nothing (the observation path's snapshot rule).
-      if (react === undefined) return
       await react()
-      await this.agentStateReactions(
-        session,
-        prev,
-        next,
-        retireOffer ? offer?.createdAt : undefined,
-      )
     }
   }
 
@@ -882,51 +792,74 @@ export class SessionDaemonLifecycle {
     const news = await this.ports.tellAgentState(session, prev, next)
     const change = { sessionId, ownerUserId, prev, next, news }
     await this.bus.emitDurable('session.agentStateSaved', { ...change, status, agentKind, cwd })
+    // The turn's end, also while a command it started runs on.
+    if (next.state === 'idle' && prev?.state !== 'idle')
+      await this.ports.messageTurnEnded(sessionId)
+    const taken = await this.offerTakenUp(session, prev, next)
     return async () => {
       await this.autoContinue.onStateChange(sessionId, next)
       this.bus.emit('session.agentStateChanged', change)
+      await this.agentStateReactions(session, prev, next, taken)
     }
   }
 
   /**
-   * THE ONE RUN OF THE REACTIONS TO THE OLD FORM OF A STATE (POD-7682), after its commit. The rules are
-   * those of the runtime-event path before this change (`stateChanged` in session-wiring and the
-   * gate's board "attention"); where the observation path differed, report.md names it.
+   * R1: THE OFFER A TURN TAKES UP. The agent turns to work after the offer was made, and a person's
+   * last input, typed or submitted, is newer than the offer too: read in the report's transaction
+   * (POD-8050, POD-8054). Bound to the offer present now: a later one must not be consumed by this
+   * earlier state when the reactions run.
+   */
+  private async offerTakenUp(
+    session: Session,
+    prev: AgentState | undefined,
+    next: AgentState,
+  ): Promise<string | undefined> {
+    const madeAt = session.offer?.createdAt
+    if (madeAt === undefined || prev?.state === 'working' || next.state !== 'working') return
+    if (!(Date.parse(next.since) > Date.parse(madeAt))) return
+    const activity = await this.ports.savedReadings.readSavedReading(
+      'session.activity',
+      session.sessionId,
+    )
+    return personInputMs(activity?.value) > Date.parse(madeAt) ? madeAt : undefined
+  }
+
+  /**
+   * THE REACTIONS INSIDE THIS PROCESS TO A LIVE AGENT STATE, after its commit (POD-7682, POD-9453):
+   * the issue that owns the session, the inbox, the offer, the snoozes. Who tells people and
+   * machines listens to `session.agentStateChanged`.
    */
   private async agentStateReactions(
     session: Session,
-    prev: AgentRuntimeState | undefined,
-    next: AgentRuntimeState,
+    prev: AgentState | undefined,
+    next: AgentState,
     offerToRetire: string | undefined,
   ): Promise<void> {
     const sessionId = session.sessionId
-    // Issue activity (the assistant digest and the board's recency).
+    // Issue activity (the assistant digest).
     this.bus.emit('issue.sessionDerived', { kind: 'activity', sessionId })
     // A turn end is when new commits can appear: refresh the owning issue's git state [POD-98].
     // A session whose runtime events the gate holds gets this from its closing turn event (the
     // gate's board projection); one without them, from its state edge, as before POD-7682.
     const runtimeTurns =
       session.hasBoundDriver || this.ports.runtimeEvents?.ready(sessionId) === true
-    if (!runtimeTurns && prev?.phase === 'working' && next.phase !== 'working')
+    if (!runtimeTurns && prev?.state === 'working' && next.state !== 'working')
       this.ports.onSessionTurnEnd(sessionId)
-    // The bus event and attention entered: the inbox drains on leaving needs_user, and the
-    // attention service notifies on entering it.
-    await this.inbox.stateChanged({ sessionId, prev, next })
+    this.inbox.stateChanged({ sessionId, prev, next })
     if (offerToRetire !== undefined && session.offer?.createdAt === offerToRetire) {
       await this.clearOffer(sessionId)
     }
-    // Leaving attention clears the snoozes. An idle turn that ended on a question or an
-    // approval still asks the user (POD-415), so needs_user -> idle/question keeps them.
-    if (isAttentionPhase(prev) && !isAttentionPhase(next)) {
+    // Leaving attention clears the snoozes.
+    if (asksUser(prev) && !asksUser(next)) {
       await this.ports.userState.clearAllSnoozes(this.ports.writer, sessionId)
     }
     // The board's "attention" ends an "until next message" defer on the issue that owns the
     // session. The union of the two old rules (POD-7682): entering attention (the observation
-    // path's), or a needs_user that newly asks for something else (the runtime event gate's).
+    // path's), or a request that newly asks for something else (the runtime event gate's).
     if (
-      (!isAttentionPhase(prev) && isAttentionPhase(next)) ||
-      (prev?.phase === 'needs_user' &&
-        next.phase === 'needs_user' &&
+      (!asksUser(prev) && asksUser(next)) ||
+      (prev?.state === 'blocked' &&
+        next.state === 'blocked' &&
         !isDeepStrictEqual(prev.need, next.need))
     )
       this.ports.onSessionAttention(sessionId)
@@ -946,17 +879,12 @@ export class SessionDaemonLifecycle {
    *   one (`activityAfter`), with the report's `observedAt`. A value of the same machine that is
    *   not newer saves nothing (`saveReading`); nothing else below happens then.
    * - A SESSION THAT STOPPED (`hibernated` or `exited`, POD-8055): its final value, which can
-   *   arrive after the stop, is saved with `busy` and `active` false, and the last-active time
-   *   moves forward to the report's `activityAt` (or a newer submit). The offer is left alone.
-   *   The stop rule (`lastActiveAtStop`) does the same when the value arrives first: either way
-   *   the record of a stopped session ends with its true final activity time. The final values
-   *   (POD-9451) move with it, in the same write.
-   * - When `busy` changed, the last-active time moves forward to the latest of the report's times,
-   *   never backwards (a shell's busy edges were its only recency before; `onActivity`).
-   * - THE RECORD WRITER FOR INPUT (POD-8054): when the report's `submittedAt` is newer than the
-   *   saved one (a person's message, a delivered message, a queued message that starts, a command
-   *   line), the last-active time moves forward to it: one record change per submitted input. A
-   *   shell's command line is also its busy edge; both ride in the one write.
+   *   arrive after the stop, is saved with `busy` and `active` false, and the record's final
+   *   activity time moves forward to it (POD-9451). The offer is left alone. The stop takes the
+   *   same value when it arrives first: either way the record of a stopped session ends with its
+   *   true final activity time.
+   * - WHILE THE SESSION RUNS nothing of the activity is written to its record (POD-9453): neither a
+   *   busy edge nor a submitted input. Who asks when it was last active reads this saved value.
    * - R2: the offer is retired when it is older than the report's last input of a person (typed or
    *   submitted) and the stored agent state is `working` since after the offer was made: the rule
    *   of the agent state report, run again here because an activity value that waited on the
@@ -965,8 +893,7 @@ export class SessionDaemonLifecycle {
    *   submit moved past it: the one part of the activity a record depends on (sync membership of
    *   the asking collection).
    *
-   * After the commit: the value goes to the watchers of `session.activity`, and the sessions
-   * broadcast when `busy` changed.
+   * After the commit the value goes to the watchers of `session.activity`.
    */
   async reportActivity(
     machineId: MachineId,
@@ -994,15 +921,13 @@ export class SessionDaemonLifecycle {
       machineId,
     )
     if (!changed) return undefined
-    const busyChanged = next.busy !== (saved?.busy ?? false)
     const offer = running ? session.offer : undefined
     const offerAt = offer ? Date.parse(offer.createdAt) : Number.NaN
-    const state = session.agentState
-    const retireOffer =
-      offer !== undefined &&
-      personInputMs(report) > offerAt &&
-      state?.phase === 'working' &&
-      Date.parse(state.since) > offerAt
+    const state =
+      offer !== undefined && personInputMs(report) > offerAt
+        ? (await this.ports.savedReadings.readSavedReading('session.agentState', sessionId))?.value
+        : undefined
+    const retireOffer = state?.state === 'working' && Date.parse(state.since) > offerAt
     // The input moved past the offer: hide it, one captured change of the session record.
     const seenAt = later(next.lastInputAt, next.submittedAt)
     const hide =
@@ -1010,48 +935,30 @@ export class SessionDaemonLifecycle {
       seenAt !== later(saved?.lastInputAt ?? null, saved?.submittedAt ?? null) &&
       offer !== undefined &&
       activityMs(seenAt) > offerAt
-    // The busy edge moves the last-active time to the latest of the report's times; a newer
-    // submit moves it to the submit. One target, one write.
-    const edgeAt = busyChanged
-      ? Math.max(
-          activityMs(report.lastInputAt),
-          activityMs(report.lastHumanInputAt),
-          activityMs(report.lastOutputAt),
-        )
-      : 0
-    const submitAt =
-      activityMs(next.submittedAt) > activityMs(saved?.submittedAt)
-        ? activityMs(next.submittedAt)
-        : 0
-    // A stopped session's final value: its activity time is the session's last (POD-8055).
-    const finalAt = running ? 0 : activityMs(report.activityAt)
-    const latest = Math.max(edgeAt, submitAt, finalAt)
-    const moveLastActive = latest > Date.parse(session.lastActiveAt)
-    // One session write for all: the offer row is a synced row, written in the write's
-    // change-log commit; the offer leaves this process's copy in the same breath.
-    const movesFinal = !running && next.activityAt !== null
-    if (hide || moveLastActive || movesFinal) {
+    // One change of the session record: the offer row is written in the write's change-log commit,
+    // and the offer leaves this process's copy in the same breath.
+    if (hide) {
       await this.write(
         session,
         (draft) => {
-          if (moveLastActive && latest > Date.parse(draft.lastActiveAt))
-            draft.lastActiveAt = new Date(latest).toISOString()
           if (
-            hide &&
             (draft.status === 'starting' || draft.status === 'live') &&
             draft.offer?.createdAt === offer?.createdAt
           )
             draft.offer = undefined
         },
         async () => {
-          if (hide) await this.ports.markOfferInputSeen(sessionId, seenAt)
-          if (movesFinal)
-            await this.ports.moveFinalValues(sessionId, { activityAt: next.activityAt })
+          await this.ports.markOfferInputSeen(sessionId, seenAt)
         },
       )
     }
+    // A stopped session's final value: its activity time is the session's last (POD-8055).
+    const { activityAt } = next
+    if (!running && activityAt !== null)
+      await this.ports.writer.commit({
+        write: () => this.ports.moveFinalValues(sessionId, { activityAt }),
+      })
     return async () => {
-      if (busyChanged) this.broadcastSessions()
       await this.ports.savedReadings.changed('session.activity', sessionId)
       // R2. An offer this report hid is retired all the same: its row goes.
       if (

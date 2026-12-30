@@ -6,7 +6,7 @@
  */
 
 import {
-  type AgentRuntimeState,
+  type AgentState,
   actorUser,
   asThreadId,
   firstAdminMemberId,
@@ -387,19 +387,15 @@ describe('the concertmaster commands on the entry point', () => {
       const sessionId = await owned(o)
       const raised = attention(o)
       const at = new Date().toISOString()
-      const working: AgentRuntimeState = { phase: 'working', since: at, nativeSubagentCount: 0 }
-      const done: AgentRuntimeState = {
-        phase: 'idle',
-        since: at,
-        nativeSubagentCount: 0,
-        idle: { kind: 'done' },
-      }
+      const working: AgentState = { state: 'working', since: at }
+      const done: AgentState = { state: 'idle', since: at, outcome: 'done' }
       const turnEnds = () =>
-        o.reg.bus.emit('session.stateChanged', {
+        o.reg.bus.emit('session.agentStateChanged', {
           sessionId,
           ownerUserId: owner,
           prev: working,
           next: done,
+          news: undefined,
         })
 
       await agentSubmit(o, sessionId, 'concertmaster.ack', { body: 'On it.' })
@@ -443,15 +439,18 @@ describe('the concertmaster commands on the entry point', () => {
         )
 
       // A turn reported by the daemon: working, a say, then idle.
-      const state = (phase: 'working' | 'idle'): AgentRuntimeState => ({
-        phase,
+      const state = (state: 'working' | 'idle'): AgentState => ({
+        state,
         since: new Date().toISOString(),
-        nativeSubagentCount: 0,
-        ...(phase === 'idle' ? { idle: { kind: 'done' as const } } : {}),
+        ...(state === 'idle' ? { outcome: 'done' } : {}),
       })
       // The daemon's `sessionAgentState` machine report (POD-7682), applied as the batch path does.
-      const report = (next: AgentRuntimeState) =>
-        applySessionAgentState(o.reg, o.store.hostMachine!.id, { sessionId, state: next })
+      const report = (next: AgentState) =>
+        applySessionAgentState(o.reg, o.store.hostMachine!.id, {
+          sessionId,
+          state: next,
+          observedAt: new Date().toISOString(),
+        })
       await report(state('working'))
       await agentSubmit(o, sessionId, 'concertmaster.say', { body: 'The sidebar is merged.' })
       await report(state('idle'))
@@ -479,11 +478,12 @@ describe('the concertmaster commands on the entry point', () => {
       )
       const raised = attention(o)
       const at = new Date().toISOString()
-      o.reg.bus.emit('session.stateChanged', {
+      o.reg.bus.emit('session.agentStateChanged', {
         sessionId,
         ownerUserId: owner,
-        prev: { phase: 'working', since: at, nativeSubagentCount: 0 },
-        next: { phase: 'idle', since: at, nativeSubagentCount: 0, idle: { kind: 'done' } },
+        prev: { state: 'working', since: at },
+        next: { state: 'idle', since: at, outcome: 'done' },
+        news: undefined,
       })
       await new Promise((resolve) => setTimeout(resolve, 50))
       expect(raised).toEqual([])
