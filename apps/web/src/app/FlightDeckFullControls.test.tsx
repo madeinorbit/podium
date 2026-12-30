@@ -452,7 +452,8 @@ it('draws stored folds on the first frame, with no loading pass and no default-o
 it('gives task, phase and native disclosures distinct live targets and keyboard actions', async () => {
   const f = await open()
   const phase = f.button('Collapse phase build')
-  const task = f.fold('error')
+  await f.click('Expand POD-7 working')
+  const task = f.fold('working')
   const native = f.button('Expand 1 native subagents of Agent worker')
   const targets = [phase, task, native].map((node) =>
     node.getAttribute('aria-controls')!.split(' '),

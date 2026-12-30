@@ -3,7 +3,7 @@ import { agentStateOfLive } from '@podium/model'
 import { createKernelReplica, createSideCache, memoryStorage } from '@podium/client-core/replica'
 import { sessionViews } from '@podium/client-core/session-values'
 import { missionRootFor } from '@podium/client-core/values'
-import { asIssueId } from '@podium/model/browser'
+import { asIssueId, isFinished, sessionStanding } from '@podium/model/browser'
 import { autorun } from 'mobx'
 import { expect, it } from 'vitest'
 import { checkMissionView } from '../../../tests/worklist/diagnostics/mission-view-check'
@@ -32,17 +32,21 @@ for (const scale of [1, 4] as const)
       repos,
     })
     // The independent array reader needs the same reports as the live pool.
+    const closed = new Set(issues.filter(isFinished).map((issue) => issue.id))
     const feed = new Map(fixtureFeedEntries(corpus.sessions).map((entry) => [entry.id, entry]))
     const sessions = dedupeSessions(
       rawSessions.map((row) => {
         const reading = feed.get(row.sessionId)
-        if (!reading) return row
-        return {
+        const session = !reading ? row : {
           ...row,
           machineOnline: corpus.machines.find((machine) => machine.id === row.machineId)?.online,
           activityAt: reading.activityAt ?? row.activityAt,
           agentState: reading.agent ? agentStateOfLive(reading.agent) : undefined,
         }
+        // A closed task settles every seat, even one with no recorded turn.
+        return row.issueId && closed.has(row.issueId)
+          ? { ...session, standing: sessionStanding(session, { issueClosed: true }) }
+          : session
       }),
     )
     const paths = issues.flatMap((issue) => (issue.worktreePath ? [issue.worktreePath] : []))

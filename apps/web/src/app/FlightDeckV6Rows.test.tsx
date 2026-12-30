@@ -3,7 +3,7 @@ import { reportAgents } from '@podium/client-graph/live-fixture'
 
 import { readFileSync, writeFileSync } from 'node:fs'
 import { feedAgent } from '@podium/client-core/demo'
-import { knownReading, LiveStore, unknownReading } from '@podium/client-core/live'
+import { knownReading, unknownReading } from '@podium/client-core/live'
 import { observableFixtureKeys } from '@podium/client-core/test-support/ui'
 import type { RoutedUiState } from '@podium/client-core/ui-state'
 import { MissionScreen } from '@podium/client-graph/mission-screen'
@@ -149,9 +149,7 @@ async function open(
 
 it('session.agentDetail is held only by a hover or an open session, never the deck list', async () => {
   const f = await open()
-  const live = new LiveStore()
-  releases.push(() => live.dispose())
-  act(() => f.pool.bindLive(live))
+  const live = f.pool.live!
   fireEvent.click(f.fold())
   const row = f.agent('helper')
   expect(row).toBeTruthy()
