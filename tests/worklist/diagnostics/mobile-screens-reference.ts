@@ -31,6 +31,7 @@ import {
   coordinatedSeat,
   coordinatorLive,
   leafTasks,
+  worksNow,
 } from '@podium/model/browser'
 import { expect } from 'vitest'
 import type { MobileScreenInput } from './mobile-screens-snapshot'
@@ -95,7 +96,12 @@ function referenceIssues(source: ReferenceState): Issue[] {
 const sourceFacts = new WeakMap<ReferenceState, ReturnType<typeof buildSourceFacts>>()
 function buildSourceFacts(source: ReferenceState) {
   const issues = referenceIssues(source)
-  const sessions = source.sessions
+  // The machine link is a live reading, never a field of a stored session.
+  const online = new Set(source.machines.filter((machine) => machine.online).map((m) => String(m.id)))
+  const sessions = source.sessions.map((session) => ({
+    ...session,
+    machineOnline: session.machineId ? online.has(session.machineId) : undefined,
+  }))
   const members = new Map(issues.map((issue) => [issue.id as string, issue]))
   const paths = reposToViews(source.repos).flatMap((repo) =>
     repo.worktrees.map((tree) => tree.path),
@@ -153,7 +159,7 @@ function referenceProgress(source: ReferenceState, rootId?: string) {
       own.length > 0 ||
         Boolean(issue.memberSessionIds?.length) ||
         sessions.some((session) => session.refIssueId === id),
-      [...own, ...members].some((session) => isSessionWorking(session)),
+      [...own, ...members].some(worksNow),
     )
   })
   facts.progress.set(rootId ?? '', progress)
@@ -247,11 +253,9 @@ function referenceDeck(
           delegated ? waiting > 0 : issueNeedsHuman(child.issue, child.sessions, byId, asks),
         )
         waitingAgentCount += waiting
-        workingAgentCount += child.sessions.filter((session) =>
-          roleOf(session) === null
-            ? isSessionWorking(session)
-            : !session.archived && session.status !== 'exited' && verdict(session).working,
-        ).length
+        // Coordination affects the recipient of a request, never whether
+        // the process is still working behind that request.
+        workingAgentCount += child.sessions.filter(worksNow).length
       }
       return { ...row, actionableCount, waitingAgentCount, workingAgentCount }
     })
