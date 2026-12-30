@@ -32,7 +32,8 @@
  * its deadline (create 10 minutes, the others 5) fails its machine. A control plane that cannot be
  * reached marks nothing failed. Before that call it fails a machine that is up and whose daemon
  * never connected within three minutes (POD-9490), and runs again when the next one is due; the
- * runtime of such a machine is given back, and Retry makes a new one. A sandbox still failed after one day is scheduled for deletion.
+ * runtime of such a machine is given back, and Retry makes a new one. A sandbox still failed after
+ * one day is scheduled for deletion.
  */
 import { createLogger } from '@podium/logger'
 import {
