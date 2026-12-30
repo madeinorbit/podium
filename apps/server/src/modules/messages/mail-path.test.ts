@@ -27,7 +27,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { failureNoticeId } from '../../message-ids'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { permissiveFixturePrincipalAsync } from '../../test-support/capabilities'
-import { reportToServer } from '../../test-support/machine-reports'
 import { sessionColumns } from '../../test-support/session-columns'
 import { followStart } from '../../test-support/session-run'
 import {
@@ -530,12 +529,11 @@ describe("an agent's spawn is a session.launch record", () => {
 })
 
 describe("an await's claim retirement is its own write", () => {
-  it('only the parent may retire it; the await of a working child retires nothing', async () => {
+  it('only the parent may retire it; the await of an unreported child retires nothing', async () => {
     const f = await makeFixture()
     const spawned = await relay(f, 'messages', 'spawnAgent', {
       issue: f.issueId,
-      // Shells never report agent state. Use the oracle's simulated agent.
-      harness: 'claude-code',
+      harness: 'shell',
       prompt: 'child work',
     })
     expect(spawned.ok, JSON.stringify(spawned.error)).toBe(true)
@@ -544,26 +542,12 @@ describe("an await's claim retirement is its own write", () => {
       f.o.reg,
       spawned.result as { sessionId: string; effectId: string },
     )
-    await f.o.reg.gateway.routeDaemonFrame(f.o.machineId, {
-      type: 'bind',
-      sessionId: asSessionId(child),
-      cmd: 'claude',
-      cwd: '/r/.worktrees/issue-1-mail',
-      agentKind: 'claude-code',
-      geometry: { cols: 80, rows: 24 },
-    })
-    const at = new Date().toISOString()
-    await reportToServer(f.o.reg, f.o.machineId, 'sessionAgentState', {
-      sessionId: asSessionId(child),
-      state: { state: 'working', since: at },
-      observedAt: at,
-    })
     const calls = entryCalls(f.o)
     const awaited = await relay(f, 'messages', 'awaitAgent', {
       sessionId: child,
       timeoutSeconds: 0,
     })
-    expect(awaited.result).toMatchObject({ result: 'working' })
+    expect(awaited.result).toMatchObject({ done: false, result: 'unknown' })
     expect(calls()).toEqual([])
 
     const retire = vi.spyOn(f.o.reg.services.messageGate, 'retireParentNudge')
