@@ -136,7 +136,7 @@ it('an outgoing message, a stopped turn and commands leave the dot alone, a fail
   const { live } = reportAgents(pool)
   const readAt = '2026-10-08T12:05:00Z'
   const sent = '2026-10-08T12:07:00Z'
-  const failed = '2026-10-08T12:08:00Z'
+  const failed = '2026-10-08T12:08:00.000Z'
   pool.apply({
     type: 'replace',
     rows: [
