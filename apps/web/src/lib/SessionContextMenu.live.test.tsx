@@ -97,10 +97,17 @@ function meta(over: Partial<SessionViewInput> = {}): SessionView {
   } as SessionView
 }
 
-function open(session: SessionView = meta(), cloud = false): void {
+function open(session: SessionView = meta(), cloud = false, providers = false): void {
   render(
     <CloudContext.Provider
-      value={{ last: {}, remember: vi.fn(), capabilities: { enabled: cloud, sizes: ['medium'] } }}
+      value={{ last: {}, remember: vi.fn(), capabilities: {
+        enabled: cloud,
+        sizes: ['medium'],
+        providers: providers ? [
+          { id: 'one', name: 'First', state: 'connected', sizes: ['medium'] },
+          { id: 'two', name: 'Second', state: 'at-capacity', sizes: ['medium'] },
+        ] : [],
+      } }}
     >
       <SessionContextMenu
         session={session}
@@ -133,6 +140,19 @@ afterEach(() => {
 })
 
 describe('SessionContextMenu handoff (POD-821)', () => {
+  it('sends the selected provider with a cloud move', () => {
+    const cwd = '/repo/.worktrees/change'
+    state.repos = [repoWire(MAC, '/repo', [cwd])]
+    state.machines = [machine(MAC)]
+    open(meta({ cwd }), true, true)
+    fireEvent.click(handoffItem())
+    fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'two' } })
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Cloud/ }))
+    expect(handoffSession).toHaveBeenCalledWith(asSessionId('s'), 'cloud', {
+      provider: 'two', size: 'medium',
+    })
+  })
+
   it('moves a worktree to Cloud even when there is no second machine', () => {
     const cwd = '/repo/.worktrees/change'
     state.repos = [repoWire(MAC, '/repo', [cwd])]

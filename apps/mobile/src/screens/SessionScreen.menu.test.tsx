@@ -557,6 +557,35 @@ it('names the task and the agent in the web header, never the model', async () =
   expect(screen.queryByText(/haiku/i)).toBeNull()
 })
 
+it('offers size and provider before moving a phone session to Cloud', async () => {
+  const machineId = asMachineId('laptop')
+  await renderWithMobileStore(<SessionScreen />, {
+    api: {
+      cloud: {
+        capabilities: {
+          query: async () => ({
+            enabled: true,
+            sizes: ['medium'],
+            providers: [
+              { id: 'a', name: 'First', sizes: ['medium'], state: 'connected' },
+              { id: 'b', name: 'Second', sizes: ['medium'], state: 'at-capacity' },
+            ],
+          }),
+        },
+      },
+    },
+    sessions: [session({ machineId, harnessHandoff: true })],
+    issues: [vessel({ worktreePath: '/repo/.worktrees/feature' })],
+    machines: [{ id: machineId, name: 'Laptop', online: true } as never],
+  })
+  fireEvent.click(await screen.findByLabelText('Session actions'))
+  fireEvent.click(await screen.findByText('Move to Cloud'))
+  expect(await screen.findByLabelText(/Size, Medium/)).toBeTruthy()
+  fireEvent.click(screen.getByLabelText(/Provider, Automatic/))
+  fireEvent.click(await screen.findByRole('button', { name: 'Second' }))
+  expect(await screen.findByLabelText(/Provider, Second/)).toBeTruthy()
+})
+
 it('offers a running sandbox move and shows a conversation failure on the phone', async () => {
   const machineId = asMachineId('helper')
   const submit = vi.fn(async () => ({
