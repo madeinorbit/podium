@@ -490,7 +490,7 @@ export const DaemonLinkPolicy = z.object({
 })
 export type DaemonLinkPolicy = z.infer<typeof DaemonLinkPolicy>
 
-export const SandboxProviderOrder = z.array(z.string().min(1).max(64)).max(64).optional()
+export const SandboxProviderOrder = z.array(z.string().min(1).max(64)).max(64)
 
 export const InstancePreferences = z.object({
   hibernation: HibernationPolicy.default({}),
@@ -507,6 +507,6 @@ export const InstancePreferences = z.object({
   deployment: DeploymentPreferences.default({}),
   daemonLink: DaemonLinkPolicy.default({}),
   /** Workspace-wide automatic placement. Absent or empty follows the operator. */
-  sandboxProviderOrder: SandboxProviderOrder,
+  sandboxProviderOrder: SandboxProviderOrder.optional(),
 })
 export type InstancePreferences = z.infer<typeof InstancePreferences>

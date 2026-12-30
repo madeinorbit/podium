@@ -305,7 +305,7 @@ export const PodiumSettings = z.object({
   memory: MemoryPreferences.default({}),
   /** The person's cloud sandboxes (POD-9341, POD-9345). */
   sandboxes: SandboxPreferences.default({}),
-  sandboxProviderOrder: SandboxProviderOrder,
+  sandboxProviderOrder: SandboxProviderOrder.optional(),
 })
 export type PodiumSettings = z.infer<typeof PodiumSettings>
 
