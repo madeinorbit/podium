@@ -103,7 +103,7 @@ it.each([EARLIER_RELEASE, RELEASE])('exports Superagent chats before upgrading %
       id: 'local',
       name: 'Development laptop',
       hostname: 'private context',
-      token_hash: '',
+      token_hash: 'private context',
       created_at: AT,
       last_seen_at: AT,
     })
