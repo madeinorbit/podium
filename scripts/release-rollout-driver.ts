@@ -514,6 +514,12 @@ async function main(): Promise<void> {
       )
     }
 
+    // The hub marks the build published before it refreshes the fleet's target from the feed.
+    // Starting the update in that gap can report an empty channel or select the previous build.
+    await until(
+      `the fleet targets ${proposal.version}`,
+      async () => (await api.updates.fleet.query()).targetVersion === proposal.version,
+    )
     const { operationId } = await api.updates.start.mutate({})
     say('the update started')
     let whileOld: string | undefined
