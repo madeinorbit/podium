@@ -137,6 +137,7 @@ function stubBridge(over: Partial<NativeDesktopBridge> = {}) {
   return bridge
 }
 afterEach(() => {
+  history.replaceState(null, '', '/')
   cleanup()
   resetUpdateStatus()
   vi.restoreAllMocks()
@@ -202,7 +203,18 @@ describe('machine list and detail routing', () => {
   })
 })
 
+it('offers only own machines without an import grant or a cloud move link', () => {
+  client()
+  state.machines = [machine()]
+  render()
+  open('Move server')
+  expect(screen.queryByText(/Podium Cloud/) === null).toBe(true)
+  fireEvent.click(screen.getByRole('radio', { name: 'Build box' }))
+  expect(screen.getByLabelText('The new server’s web address')).toBeTruthy()
+})
+
 it('directs a cloud move to the API address shown with the grant', () => {
+  history.replaceState(null, '', '/settings/machines?move=cloud')
   client()
   render()
   open('Move server')
@@ -270,7 +282,8 @@ describe('add machine choices', () => {
     expect(Boolean(screen.queryByText('Add a network'))).toBe(!hosted)
   })
 
-  it('explains manual recovery for offline machines before and during a cloud move', () => {
+  it('explains automatic recovery for offline machines before and during a cloud move', () => {
+    history.replaceState(null, '', '/settings/machines?move=cloud')
     client()
     const status = updateStatus()
     vi.spyOn(status, 'watch').mockReturnValue(() => {})
@@ -278,7 +291,7 @@ describe('add machine choices', () => {
     render()
     fireEvent.click(screen.getByRole('button', { name: 'Move server' }))
     fireEvent.click(screen.getByRole('radio', { name: 'Podium Cloud' }))
-    expect(screen.getByText(/offline machines manually after the move/)).toBeTruthy()
+    expect(screen.getByText(/offline machines.*follow automatically/i)).toBeTruthy()
     cleanup()
     status.noteOperation({
       id: 'offline-move',
@@ -287,7 +300,7 @@ describe('add machine choices', () => {
       details: { hosted: { origin: 'https://cloud.example' }, offlineMachineIds: ['m-1'] },
     })
     render()
-    expect(screen.getByText(/Build box: offline.*reconnect it manually/)).toBeTruthy()
+    expect(screen.getByText(/Build box: offline.*follow automatically/)).toBeTruthy()
   })
 
   const cutover: OperationStep = { id: 'cutover', state: 'running', title: 'Switching servers' }
