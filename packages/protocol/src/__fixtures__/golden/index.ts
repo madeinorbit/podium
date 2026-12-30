@@ -60,6 +60,7 @@ import terminal from './terminal.json' with { type: 'json' }
 import terminalInput from './terminal-input.json' with { type: 'json' }
 import topics from './topics.json' with { type: 'json' }
 import transcript from './transcript.json' with { type: 'json' }
+import transcriptCopies from './transcript-copies.json' with { type: 'json' }
 import uninstall from './uninstall.json' with { type: 'json' }
 import update from './update.json' with { type: 'json' }
 import workflows from './workflows.json' with { type: 'json' }
@@ -125,6 +126,7 @@ export const GOLDEN: Record<string, unknown> = {
   'terminal-input': terminalInput,
   topics: topics,
   transcript: transcript,
+  'transcript-copies': transcriptCopies,
   uninstall: uninstall,
   update: update,
   workflows: workflows,

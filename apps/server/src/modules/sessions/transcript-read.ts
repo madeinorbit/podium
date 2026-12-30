@@ -7,8 +7,8 @@
  * transcript lake. So it answers the same with the machine off, revoked or gone. ONE EXCEPTION
  * (POD-9520): while the person keeps transcripts off the server, the messages from before a
  * session's stored ones are on its machine only, and a read that reaches them asks it
- * (`chat-history/older-on-machine.ts`). Text still being written is not stored, so it is not here; the
- * live follow carries it.
+ * (`chat-history/older-on-machine.ts`). Text still being written is not stored, so it is not
+ * here; the live follow carries it.
  *
  * THE PAGE keeps the shape client apps page with: `items`, `head`, `tail`, `hasMore`, `reset`.
  * Items are in seq order, the order they arrived in. `head` and `tail` are opaque anchors of the
