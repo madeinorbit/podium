@@ -33,6 +33,7 @@ export function legacySessionReads(source: string, file = 'apps/web/src/example.
   const wireOwner =
     file.startsWith('packages/client-graph/src/write/') ||
     [
+      'packages/client-graph/src/live-fixture.ts',
       'tests/worklist/diagnostics/reference-state.ts',
       'tests/worklist/diagnostics/reference/issue-views.ts',
       'tests/worklist/diagnostics/mobile-screens-reference.ts',
