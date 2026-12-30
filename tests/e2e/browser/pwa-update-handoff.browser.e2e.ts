@@ -61,6 +61,16 @@ function workerBuild(source: string, marker: string, activationDelayMs = 0): str
     /\{url:"index\.html",revision:"[^"]+"\}/,
     `{url:"index.html",revision:"pwa-handoff-${marker}"}`,
   )
+  // The pre-repair worker waited for a message. The current build calls
+  // skipWaiting immediately, so it cannot produce a parked old duplicate.
+  // Keep the new worker's actual activation policy for the handoff.
+  if (marker === 'old') {
+    expect(withRevision).toContain('self.skipWaiting()')
+    return withRevision.replace(
+      'self.skipWaiting()',
+      "self.addEventListener('message',e=>{if(e.data?.type==='SKIP_WAITING')self.skipWaiting()})",
+    )
+  }
   return `${withRevision}\n${
     activationDelayMs > 0
       ? `self.addEventListener('activate',event=>event.waitUntil(new Promise(resolve=>setTimeout(resolve,${activationDelayMs}))));`
