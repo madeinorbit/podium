@@ -104,7 +104,7 @@ describe('the blob COMPOSES the model schemas — no restatement', () => {
     ['timeZone', model.PersonTimeZone],
     ['memory', model.MemoryPreferences],
     ['sandboxes', model.SandboxPreferences],
-    ['sandboxProviderOrder', model.SandboxProviderOrder],
+    ['sandboxProviderOrder', model.InstancePreferences.shape.sandboxProviderOrder],
   ]
 
   it('pins EVERY composable member, not a sample', () => {

@@ -14,6 +14,7 @@ import {
   GitWorkflowPolicy,
   HarnessAgent,
   HibernationPolicy,
+  InstancePreferences,
   IntegrationSecrets,
   IssueAssistantPolicy,
   MachineIdField,
@@ -24,7 +25,6 @@ import {
   type RoleName,
   Roles,
   SandboxPreferences,
-  SandboxProviderOrder,
   Sidebar,
   StewardPolicy,
   TranscriptPolicy,
@@ -305,7 +305,7 @@ export const PodiumSettings = z.object({
   memory: MemoryPreferences.default({}),
   /** The person's cloud sandboxes (POD-9341, POD-9345). */
   sandboxes: SandboxPreferences.default({}),
-  sandboxProviderOrder: SandboxProviderOrder.optional(),
+  sandboxProviderOrder: InstancePreferences.shape.sandboxProviderOrder,
 })
 export type PodiumSettings = z.infer<typeof PodiumSettings>
 
