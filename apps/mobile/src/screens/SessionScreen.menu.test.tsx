@@ -1,4 +1,4 @@
-import type { SessionFixture as SessionView } from '@podium/client-core/demo'
+import { type SessionFixture as SessionView, storedSession } from '@podium/client-core/demo'
 import type { IssueViewModel } from '@podium/client-core/replica'
 import { chatContextReadStats } from '@podium/client-graph/chat-context'
 import { omitGone } from '@podium/client-graph/lookup'
@@ -101,8 +101,8 @@ const { useMobilePool, useMobilePoolProjection } = await import('../client/mobil
 
 const vesselId = asIssueId('vessel')
 
-const session = (patch: Partial<SessionView> = {}): SessionView =>
-  ({
+const session = (patch: Partial<SessionView> = {}) =>
+  storedSession({
     agentKind: 'claude-code',
     cwd: '/home/dev/podium',
     status: 'live',
@@ -114,7 +114,7 @@ const session = (patch: Partial<SessionView> = {}): SessionView =>
     issueId: vesselId,
     sessionId: asSessionId('sess_menu'),
     ...patch,
-  }) as unknown as SessionView
+  } as unknown as SessionView)
 
 const vessel = (patch: Partial<IssueViewModel> = {}): IssueViewModel =>
   ({

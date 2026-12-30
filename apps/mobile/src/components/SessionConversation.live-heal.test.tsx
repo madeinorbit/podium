@@ -1,4 +1,4 @@
-import type { SessionFixture as SessionView } from '@podium/client-core/demo'
+import { type SessionFixture as SessionView, storedSession } from '@podium/client-core/demo'
 import {
   createMemoryTranscriptBackend,
   createStoreTranscriptCache,
@@ -157,7 +157,7 @@ async function mount(initial?: TranscriptItem[]) {
     },
   })
   moveRow = (next) => {
-    view.replica.applyChanges('sessions', [next], [])
+    view.replica.applyChanges('sessions', [storedSession(next)], [])
     setViewSession(next)
   }
   await screen.findByText(initial?.at(-1)?.text ?? 'What is 7 times 7?')
@@ -175,7 +175,7 @@ describe('phone transcript over a live stream that went quiet', () => {
     transcripts.flush()
     await store.settled()
     const replica = createMobileTestReplica({ transcripts })
-    replica.applySnapshot('sessions', [session])
+    replica.applySnapshot('sessions', [storedSession(session)])
     replica.finishBootstrap()
     type Page = Awaited<ReturnType<typeof io.transcriptRead>>
     // Every read the window issues waits for the authority's one answer.

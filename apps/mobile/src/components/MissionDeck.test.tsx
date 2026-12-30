@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { SessionFixture as SessionView } from '@podium/client-core/demo'
+import { type SessionFixture as SessionView, storedSession } from '@podium/client-core/demo'
 import type { IssueViewModel } from '@podium/client-core/replica'
 import { asIssueId, asSessionId } from '@podium/model'
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
@@ -147,7 +147,7 @@ describe('MissionDeck', () => {
     await act(async () => {
       replica.applyChanges(
         'sessions',
-        [{ ...session, activityAt: '2026-08-04T20:16:04.230Z' }],
+        [storedSession({ ...session, activityAt: '2026-08-04T20:16:04.230Z' })],
         [],
       )
     })
@@ -158,7 +158,7 @@ describe('MissionDeck', () => {
         'sessions',
         [
           {
-            ...session,
+            ...storedSession(session),
             agentState: {
               phase: 'idle',
               since: '2026-08-04T20:16:04.230Z',

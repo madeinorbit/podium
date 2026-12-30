@@ -48,7 +48,7 @@ const joinedSessions = new WeakMap<object, object>()
  * fixture that feeds a replica. A running session's state reaches the
  * app through {@link fixtureFeedEntries} alone.
  */
-export function storedSession<T extends object>(
+export function storedSession<const T extends object>(
   session: T,
 ): T & ReturnType<typeof rawSessionActivity> {
   const cached = storedSessions.get(session)

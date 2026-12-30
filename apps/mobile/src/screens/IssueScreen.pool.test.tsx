@@ -1,3 +1,4 @@
+import { storedSession } from '@podium/client-core/demo'
 import { createHash } from 'node:crypto'
 import { readRuntimeStoreStats, storeStats } from '@podium/client-core/perf'
 import { useClientRuntime } from '@podium/client-core/react'
@@ -492,8 +493,9 @@ it('dismisses Inspect Task before its session row opens chat, then pushes Consol
       </NavigationContainerRefContext>
     )
   }
-  const coordinator = {
+  const coordinator = storedSession({
     sessionId: asSessionId('coordinator'),
+    title: 'Coordinator',
     issueId: projection.id,
     name: 'Coordinator',
     agentKind: 'claude-code',
@@ -504,7 +506,7 @@ it('dismisses Inspect Task before its session row opens chat, then pushes Consol
     activityAt: '2026-10-03T19:00:00Z',
     origin: { kind: 'spawn' },
     agentState: { phase: 'working', since: '2026-10-03T19:00:00Z' },
-  } as ReplicaRows['sessions']
+  }) as ReplicaRows['sessions']
   const mounted = await renderWithMobileStore(<Navigator />, {
     issueProjections: [{ ...projection, coordinatorSessionId: coordinator.sessionId }],
     repoProjections: [repo],

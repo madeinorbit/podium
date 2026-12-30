@@ -1,6 +1,6 @@
 /** The phone's shell: the server's one shell per person and folder (POD-9209). */
 
-import type { SessionFixture as SessionView } from '@podium/client-core/demo'
+import { type SessionFixture as SessionView, storedSession } from '@podium/client-core/demo'
 import type { IssueViewModel } from '@podium/client-core/replica'
 import { asIssueId, asMachineId, asSessionId, type MachineWire } from '@podium/model'
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
@@ -44,7 +44,7 @@ const row = (id: string, patch: Partial<SessionView> = {}): SessionView =>
   }) as SessionView
 const agent = row('agent', { issueId: asIssueId('task') })
 const shell = (status: SessionView['status'], id = 'shell') =>
-  row(id, { agentKind: 'shell', title: 'Shell', status })
+  storedSession(row(id, { agentKind: 'shell', title: 'Shell', status }))
 const machine = (online: boolean) =>
   ({
     id: asMachineId('m1'),

@@ -31,6 +31,8 @@ const issue = {
 const session = storedSession({
   sessionId,
   issueId,
+  title: 'Resume seat',
+  origin: { kind: 'spawn' },
   cwd: '/synthetic',
   agentKind: 'codex',
   status: 'live',

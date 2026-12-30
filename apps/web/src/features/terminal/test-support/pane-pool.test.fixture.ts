@@ -7,7 +7,7 @@ import {
 } from '@podium/client-core/conversation'
 import { storedSession } from '@podium/client-core/demo'
 import type { ClientRuntime } from '@podium/client-core/runtime-root'
-import type { SessionView } from '@podium/client-core/session-values'
+import type { SessionValues } from '@podium/client-core/session-values'
 import { withKeyedInputs } from '@podium/client-core/test-support/keyed-inputs'
 import { machineRecords } from '@podium/client-core/test-support/machine-records'
 import { createReplicaFixture } from '@podium/client-core/test-support/replica'
@@ -40,7 +40,7 @@ import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import { poolFixtureStore } from '@/test-support/pool-issue-fixture'
 
 type PaneInputs = {
-  sessions: readonly SessionMeta[]
+  sessions: readonly (SessionMeta & Partial<SessionValues>)[]
   issues?: readonly unknown[]
   machines: readonly MachineWire[]
   panelMode: Record<string, 'chat' | 'native'>
@@ -113,7 +113,7 @@ export function createPanePoolFixture(readInputs: () => PaneInputs) {
         handoffTarget,
         displayRef: _displayRef,
         ...session
-      } = value as SessionView
+      } = value
       const machineId = session.machineId ?? asMachineId(`fixture-machine:${session.sessionId}`)
       if (!machines.some((machine) => machine.id === machineId))
         machines.push({
@@ -141,7 +141,7 @@ export function createPanePoolFixture(readInputs: () => PaneInputs) {
           name: handoffTarget,
           online: true,
         } as unknown as MachineWire)
-      return { ...session, machineId, handoffTargetMachineId } as SessionMeta
+      return { ...session, machineId, handoffTargetMachineId }
     })
     state = { ...normalized, replica, dockShells: {}, reposLoaded: true }
     runInAction(() => {

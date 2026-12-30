@@ -1,6 +1,6 @@
 import { observable, observe, runInAction } from 'mobx'
 import { fixtureNavigation } from '../../test-support/navigation'
-import { feedAgent, type SessionFixture as SessionView } from '../demo'
+import { feedAgent, type SessionFixture as SessionView, storedSession } from '../demo'
 import type { SessionAgentChange } from '../live/live-store'
 
 // @vitest-environment happy-dom
@@ -154,8 +154,8 @@ function knownRepoReplica(storage: StorageApi) {
   return replica
 }
 
-function session(id: string, cwd: string): SessionView {
-  return {
+function session(id: string, cwd: string) {
+  return storedSession({
     sessionId: id,
     agentKind: 'claude-code',
     title: id,
@@ -167,7 +167,7 @@ function session(id: string, cwd: string): SessionView {
     archived: false,
     readAt: null,
     unread: false,
-  } as unknown as SessionView
+  } as unknown as SessionView)
 }
 
 // biome-ignore lint/suspicious/noExplicitAny: test fixture — shaped per-test, cast once at the boundary
@@ -1079,7 +1079,7 @@ describe('file-tab issue ownership + recent files (POD-149)', () => {
       {
         ...session('s1', '/tmp/known-repo/.worktrees/wt1'),
         issueId: asIssueId('iss_own'),
-      } as SessionView,
+      },
     ])
     await settle()
     engine.ui.setSelectedIssueId(asIssueId('iss_other'))

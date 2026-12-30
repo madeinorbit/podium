@@ -18,6 +18,7 @@ import { missionView } from './mission-view'
 import type { SessionModel } from './models'
 import { navigationActivity } from './navigation-activity'
 import { MobxPool } from './pool'
+import { sessionRow } from './session-row'
 import { worklistView } from './worklist/view-model'
 
 const T0 = Date.parse('2026-12-11T09:00:00.000Z')
@@ -334,7 +335,12 @@ it('a cold offline list uses cached activity for a running session and final val
   })
   try {
     const models = (['A', 'B', 'C'] as const).map((id) => pool.sessionObject(id))
-    expect([...models].sort((a, b) => compareRecency(a, b, NOW)).map((s) => s.id)).toEqual([
+    const rows = models.map((model) => {
+      const row = sessionRow(pool, model.id)
+      if (!row || typeof row === 'symbol') throw new Error('Missing offline session')
+      return row
+    })
+    expect(rows.sort((a, b) => compareRecency(a, b, NOW)).map((s) => s.sessionId)).toEqual([
       'A',
       'B',
       'C',
