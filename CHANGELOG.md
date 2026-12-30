@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-30
+
 ### Fixed
 - **Desktop app on hosted Podium:** links, "Open in browser", window controls and app updates work again; the app had lost its rights when hosted Podium moved to app.podium.do.
 - **Downloads in the desktop app** no longer replace Podium with the file, and ask where to save when macOS keeps the app out of the Downloads folder.
