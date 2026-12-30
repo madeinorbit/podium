@@ -891,9 +891,17 @@ function fail(message: string): never {
 
 const pad = (n: number, width: number): string => String(n).padStart(width, '0')
 
-export function buildCorpus(scale: CorpusScale, seed = 4443): FixtureCorpus {
+const DEFAULT_SEED = 4443
+
+export function buildCorpus(scale: CorpusScale, seed = DEFAULT_SEED): FixtureCorpus {
   if (scale !== 1 && scale !== 2 && scale !== 4) fail(`unsupported scale ${scale}`)
   return build(seed, scale, null)
+}
+
+// Screen fixtures run every active session on a connected machine. The
+// original corpus deliberately has no session-to-machine assignments.
+export function connectedCorpus(scale: CorpusScale): FixtureCorpus {
+  return build(DEFAULT_SEED, scale, null, true)
 }
 
 /** POD-4747: the corpus at one cell of the two-axis grid (see the header). */
@@ -901,7 +909,12 @@ export function buildCorpusCell(cell: CorpusCell, seed = 4443): FixtureCorpus {
   return build(seed, cell.active, parseCell(cellLabel(cell)))
 }
 
-function build(seed: number, scale: CorpusScale, cell: CorpusCell | null): FixtureCorpus {
+function build(
+  seed: number,
+  scale: CorpusScale,
+  cell: CorpusCell | null,
+  connected = false,
+): FixtureCorpus {
   // A legacy build draws everything from one stream. A cell's unit 0 draws
   // from `buildCorpus(1)`'s stream and every added unit from its own, and
   // each pass that touches a unit's rows first `enter`s that unit (its stream
@@ -2460,6 +2473,8 @@ function build(seed: number, scale: CorpusScale, cell: CorpusCell | null): Fixtu
   // within two days.
   const lastActivity = new Map<string, number>()
   for (const s of sessions) {
+    if (connected && (s['status'] === 'live' || s['status'] === 'starting'))
+      s['machineId'] ??= machines[0]!.id
     const id = s['issueId']
     if (typeof id !== 'string') continue
     const at = Date.parse(s['activityAt'] as string)

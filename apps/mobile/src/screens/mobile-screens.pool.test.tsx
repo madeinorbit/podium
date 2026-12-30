@@ -33,7 +33,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { autorun } from 'mobx'
 import { type ReactNode, useCallback } from 'react'
 import { afterAll, afterEach, expect, it, vi } from 'vitest'
-import { connectedCorpus } from '../../../../tests/worklist/harness/src/fixture/connected-corpus'
+import { connectedCorpus } from '../../../../tests/worklist/harness/src/fixture/corpus'
 import { measureWork } from '../../../../tests/worklist/harness/src/work-meter'
 import type { MobilePool } from '../client/mobile-pool'
 import {
