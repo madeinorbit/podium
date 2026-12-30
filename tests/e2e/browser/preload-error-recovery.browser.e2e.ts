@@ -20,7 +20,7 @@ test('built app reloads after one deferred chunk request fails', async ({ page }
     await route.continue()
   })
 
-  await page.goto('/?e2e=1&motion-demo=1', { waitUntil: 'commit' })
+  await page.goto('/?desktop=1&e2e=1&motion-demo=1', { waitUntil: 'commit' })
 
   await expect(page.getByRole('heading', { name: 'Motion primitives' })).toBeVisible({
     timeout: 20_000,

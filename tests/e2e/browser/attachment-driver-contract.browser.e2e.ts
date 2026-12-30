@@ -61,7 +61,7 @@ test('a Grok file attach surfaces its typed unsupported refusal', async ({
     )
     .toBe('live')
 
-  await openHome(page)
+  await openHome(page, 'desktop')
   const updateDialog = page.getByRole('dialog', { name: 'Podium update' })
   await updateDialog.waitFor({ state: 'visible', timeout: 5_000 }).catch(() => undefined)
   if (await updateDialog.isVisible().catch(() => false)) {
@@ -139,7 +139,7 @@ test('a supported attachment reaches the agent boundary after staging', async ({
     )
     .toBe('live')
 
-  await openHome(page)
+  await openHome(page, 'desktop')
   const updateDialog = page.getByRole('dialog', { name: 'Podium update' })
   await updateDialog.waitFor({ state: 'visible', timeout: 5_000 }).catch(() => undefined)
   if (await updateDialog.isVisible().catch(() => false)) {

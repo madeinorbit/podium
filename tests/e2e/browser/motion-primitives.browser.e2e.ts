@@ -28,7 +28,7 @@ async function mountStatusSpinner(page: Page): Promise<void> {
 test('real app: spinner persists while one-shot morphs settle and timer flips to ago', async ({
   page,
 }, testInfo) => {
-  await page.goto('/?e2e=1&motion-demo=1')
+  await page.goto('/?desktop=1&e2e=1&motion-demo=1')
   await expect(page.getByRole('heading', { name: 'Motion primitives' })).toBeVisible()
   await expect(page.getByTestId('phase-label')).toHaveText('QUEUED')
   await expect.poll(() => animationNames(page)).toEqual([])
@@ -77,7 +77,7 @@ test('real app: spinner persists while one-shot morphs settle and timer flips to
 
 test('real app: reduced motion freezes the spinner and removes morphs', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  await page.goto('/?e2e=1&motion-demo=1')
+  await page.goto('/?desktop=1&e2e=1&motion-demo=1')
   await page.getByRole('button', { name: 'Start work' }).click()
   await expect(page.locator('.motion-demo-timer .pod-mark')).toBeVisible()
   await expect.poll(() => animationNames(page)).toEqual([])
@@ -88,7 +88,7 @@ test('real app: reduced motion freezes the spinner and removes morphs', async ({
 })
 
 test('real app: status spinner advances one transform strip', async ({ page }) => {
-  await page.goto('/?e2e=1&motion-demo=1')
+  await page.goto('/?desktop=1&e2e=1&motion-demo=1')
   await mountStatusSpinner(page)
   const spinner = page.getByTestId('status-spinner-probe')
   await expect

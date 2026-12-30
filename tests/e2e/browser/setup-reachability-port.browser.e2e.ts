@@ -19,7 +19,7 @@ test('reachability command names the port the instance is served on', async ({ p
     })
   })
 
-  await page.goto(`/?server=${RELAY}&e2e=1`)
+  await page.goto(`/?desktop=1&server=${RELAY}&e2e=1`)
 
   const setup = page.locator('.setup-view')
   await expect(setup.getByRole('heading', { name: 'Welcome to Podium' })).toBeVisible({

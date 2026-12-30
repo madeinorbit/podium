@@ -78,7 +78,7 @@ test('measures first and repeated Codex CLI opens', async ({ page, request }, te
   test.setTimeout(180_000)
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.addInitScript(() => localStorage.setItem('podium.panelModeDefault', 'chat'))
-  await page.goto(`/?server=${RELAY}&e2e=1&switchTrace=1`)
+  await page.goto(`/?desktop=1&server=${RELAY}&e2e=1&switchTrace=1`)
   await page.waitForFunction(() => !document.querySelector('.app-loading'), undefined, {
     timeout: 45_000,
   })

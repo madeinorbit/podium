@@ -37,7 +37,7 @@ interface PodiumTestApi {
 type TestWindow = Window & { __podium?: PodiumTestApi }
 
 /** Open the Live UI home pointed at the harness relay, with the e2e test API enabled. */
-export async function openHome(page: Page): Promise<void> {
+export async function openHome(page: Page, surface: 'auto' | 'desktop' = 'auto'): Promise<void> {
   await deferUpdateOffers(page)
   // Force the native terminal view: these specs drive the real PTY substrate
   // (the test API lives on the mounted xterm session), so pin the panel mode
@@ -60,7 +60,10 @@ export async function openHome(page: Page): Promise<void> {
       },
     ])
   }
-  await page.goto(`/?server=${RELAY}&e2e=1`)
+  // The phone's default entry is Expo. A spec that drives the web panel
+  // controls needs the same desktop escape as a user on that viewport.
+  const desktop = surface === 'desktop' ? '&desktop=1' : ''
+  await page.goto(`/?server=${RELAY}&e2e=1${desktop}`)
   // Wait for the app to finish its cold-start load. The loading screen shows
   // "Loading Podium…" — wait until that is GONE (i.e. the .app-loading element
   // has been removed from the DOM), which means the app shell has rendered.
@@ -77,7 +80,7 @@ export async function openHome(page: Page): Promise<void> {
 
 /** Open the Live UI and enter a workspace. */
 export async function openApp(page: Page): Promise<void> {
-  await openHome(page)
+  await openHome(page, 'desktop')
   await gotoWorkspace(page)
 }
 
@@ -137,7 +140,7 @@ export async function gotoWorkspace(page: Page): Promise<void> {
 
 /** Open the workspace through the current task-first launch path. */
 export async function openWorkspace(page: Page): Promise<void> {
-  await openHome(page)
+  await openHome(page, 'desktop')
   await gotoWorkspace(page)
 }
 

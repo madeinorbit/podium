@@ -6,7 +6,7 @@ test('desktop and mobile browser clients negotiate the native compressed socket'
   isMobile,
 }) => {
   await openHome(page)
-  if (isMobile) await expect(page.getByRole('button', { name: 'Tray' })).toBeVisible()
+  if (isMobile) await expect(page.getByRole('tab', { name: 'Work', exact: true })).toBeVisible()
   else await expect(page.locator('.desktop-shell')).toBeVisible()
 
   const proof = await page.evaluate(
