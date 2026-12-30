@@ -179,7 +179,11 @@ describe('an access stop that lets the turn end (POD-7880)', () => {
     const t = turning(working)
     const running = sessionParkCommand(t.deps).run(stopBody(60_000), context())
     await Promise.resolve()
-    t.report({ state: 'working', since: TURN, turnStartedAt: '2026-12-04T12:00:30.000Z' } satisfies AgentState)
+    t.report({
+      state: 'working',
+      since: TURN,
+      turnStartedAt: '2026-12-04T12:00:30.000Z',
+    } satisfies AgentState)
     expect(await running).toMatchObject({ result: { waited: 'turn-end' } })
   })
 

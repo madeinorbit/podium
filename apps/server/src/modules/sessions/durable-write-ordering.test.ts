@@ -3,8 +3,8 @@ import {
   asMachineId,
   asSessionId,
   firstAdminMemberId,
-  savedOfAgentState,
   type SessionId,
+  savedOfAgentState,
 } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'

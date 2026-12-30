@@ -1,7 +1,7 @@
-import { reportAgents } from '@podium/client-graph/live-fixture'
 import type { SessionView } from '@podium/client-core/session-values'
 import type { IssueNavigationModel } from '@podium/client-core/values'
 import { fullDevice } from '@podium/client-graph/full-device-fixture'
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { missionView } from '@podium/client-graph/mission-view'
 import { MobxPool } from '@podium/client-graph/pool'
 import { LOADING } from '@podium/client-graph/worklist/rollup'
@@ -169,7 +169,9 @@ it('a heartbeat leaves mission shape and unchanged counts observed without reder
         ],
       }),
     )
-    expect(runInAction(() => pool.sessionObject(sessions[1]!.sessionId).activityAt)).toBe('2026-10-01T12:00:01Z')
+    expect(runInAction(() => pool.sessionObject(sessions[1]!.sessionId).activityAt)).toBe(
+      '2026-10-01T12:00:01Z',
+    )
     expect({ rows: screen.rows, visible: screen.visibleRows, crew: screen.crewIds }).toEqual(before)
     expect(screen.rows).toBe(before.rows)
     expect(screen.visibleRows).toBe(before.visible)
@@ -202,7 +204,9 @@ it('recomputes only the changed issue and its ancestors, and stops unchanged sca
         },
       ],
     })
-    expect(runInAction(() => pool.sessionObject(sessions[1]!.sessionId).activityAt)).toBe('2026-10-01T12:00:01Z')
+    expect(runInAction(() => pool.sessionObject(sessions[1]!.sessionId).activityAt)).toBe(
+      '2026-10-01T12:00:01Z',
+    )
     // Activity has its own scalar; unchanged count getters need no roll-up.
     expect(ran).toEqual([])
     expect(publications).toHaveLength(1)
@@ -213,7 +217,11 @@ it('recomputes only the changed issue and its ancestors, and stops unchanged sca
         {
           kind: 'session',
           id: sessions[1]!.sessionId,
-          value: { ...sessions[1]!, activityAt: '2026-10-01T12:00:01Z', agentState: { state: 'idle', since: '2026-10-01T12:00:01Z' } },
+          value: {
+            ...sessions[1]!,
+            activityAt: '2026-10-01T12:00:01Z',
+            agentState: { state: 'idle', since: '2026-10-01T12:00:01Z' },
+          },
         },
       ],
     })

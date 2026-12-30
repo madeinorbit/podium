@@ -1,5 +1,4 @@
 import { reportAgents } from '@podium/client-graph/live-fixture'
-import { sidebarView } from '@podium/client-graph/worklist/sidebar'
 /**
  * POD-5423 (review finding 8): an issue's members group never walks the
  * issue's session history on a click or a single-row change. A heartbeat (the
@@ -9,6 +8,7 @@ import { sidebarView } from '@podium/client-graph/worklist/sidebar'
  * a decay deadline, a read that revives a finished seat, and a seat joining.
  */
 import { MobxPool } from '@podium/client-graph/pool'
+import { sidebarView } from '@podium/client-graph/worklist/sidebar'
 import { directVisibility } from '@podium/client-graph/worklist/visible'
 import { autorun, runInAction } from 'mobx'
 import { describe, expect, it } from 'vitest'
@@ -157,21 +157,28 @@ async function run(scale: number) {
     await step('heartbeat', () => {
       stamp += 1000
       const at = new Date(stamp).toISOString()
-      publish([
-        { kind: 'session', value: { ...seat, activityAt: at } },
-      ])
+      publish([{ kind: 'session', value: { ...seat, activityAt: at } }])
     })
-    expect(runInAction(() => pool.sessionObject(SEAT).activityAt)).toBe(new Date(stamp).toISOString())
+    expect(runInAction(() => pool.sessionObject(SEAT).activityAt)).toBe(
+      new Date(stamp).toISOString(),
+    )
     await step('mark-read', () =>
-      publish([{ kind: 'session', value: { ...seat, activityAt: new Date(stamp).toISOString(), readAt: new Date(stamp).toISOString() } }]),
+      publish([
+        {
+          kind: 'session',
+          value: {
+            ...seat,
+            activityAt: new Date(stamp).toISOString(),
+            readAt: new Date(stamp).toISOString(),
+          },
+        },
+      ]),
     )
     await step('stage-change', () =>
       publish([{ kind: 'issue', value: { ...root, stage: 'review' } }]),
     )
     // Correctness beyond the counted steps: a decay deadline, a revival, a join.
-    runInAction(() =>
-      pool.clock.advance(NOW + 30 * 24 * HOUR),
-    )
+    runInAction(() => pool.clock.advance(NOW + 30 * 24 * HOUR))
     parity.push(answers(pool))
     publish([
       {

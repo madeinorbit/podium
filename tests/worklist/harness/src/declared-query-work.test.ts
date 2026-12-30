@@ -1,4 +1,3 @@
-import { reportAgents } from '@podium/client-graph/live-fixture'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { SessionView } from '@podium/client-core/session-values'
@@ -6,11 +5,12 @@ import { residentIds } from '@podium/client-graph/enumerate'
 import { fullDevice } from '@podium/client-graph/full-device-fixture'
 import { createIssueBoardSource } from '@podium/client-graph/issue-board-source'
 import { issuePages } from '@podium/client-graph/issue-page'
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { omitGone } from '@podium/client-graph/lookup'
-import { sessionRow } from '@podium/client-graph/session-row'
 import { MissionViewReader } from '@podium/client-graph/mission-view'
 import { MobxPool } from '@podium/client-graph/pool'
 import * as runtimePool from '@podium/client-graph/runtime-pool'
+import { sessionRow } from '@podium/client-graph/session-row'
 import type { ReaderQuestion } from '@podium/client-graph/shared/reader-questions'
 import type { RowRecord } from '@podium/client-graph/shared/source'
 import { LOADING, type Loaded } from '@podium/client-graph/worklist/rollup'
@@ -77,7 +77,7 @@ function fixture(scale: number) {
         issueId: 'root',
         cwd: '/query',
         machineId: 'host',
-    agentKind: 'codex',
+        agentKind: 'codex',
         title: id,
         archived: index !== 0,
         status: index === 0 ? 'live' : 'exited',
@@ -96,7 +96,7 @@ function fixture(scale: number) {
         sessionId: id,
         cwd: '/elsewhere',
         machineId: 'host',
-    agentKind: 'codex',
+        agentKind: 'codex',
         title: id,
         archived: false,
         status: 'live',
@@ -414,8 +414,13 @@ describe('pool screens work ratios: declared query incrementality', () => {
     const scanOne = await menuCountWork(1, true),
       scanFour = await menuCountWork(4, true)
     const scan = screenWorkVerdicts(scanOne, scanFour, ['navigate-by-ref'])
-    expect(() => assertScreenWork(scan)).toThrow(/elements consumer:mission\.menu\/Members\.loading/)
-    console.info('[menu count work]', JSON.stringify({ verdicts, scan: scan.filter((v) => !v.passed) }))
+    expect(() => assertScreenWork(scan)).toThrow(
+      /elements consumer:mission\.menu\/Members\.loading/,
+    )
+    console.info(
+      '[menu count work]',
+      JSON.stringify({ verdicts, scan: scan.filter((v) => !v.passed) }),
+    )
   })
 
   it.each([1, 4])('identity observes only its declared membership at %ix', (scale) => {

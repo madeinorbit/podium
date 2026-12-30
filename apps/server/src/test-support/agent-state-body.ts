@@ -8,8 +8,8 @@ import {
   type AgentState,
   agentStateFromRuntime,
   type SessionId,
-  type WorkspaceId,
   savedOfAgentState,
+  type WorkspaceId,
 } from '@podium/model'
 import type { MachineReportBody } from '@podium/protocol/daemon'
 import { sessionNowOf } from '../modules/live-readings/session-now'

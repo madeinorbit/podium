@@ -10,7 +10,12 @@ function sessionRow(id: string, issueId = 'i1'): RowRecord {
     id,
     // The copy sweep needs two fields outside the row-view vocabulary. Activity
     // is a legitimate view field, so keep both the issue and the directory.
-    value: { sessionId: id, issueId, cwd: '/synthetic', activityAt: '2026-09-22T00:00:00Z' } as never,
+    value: {
+      sessionId: id,
+      issueId,
+      cwd: '/synthetic',
+      activityAt: '2026-09-22T00:00:00Z',
+    } as never,
   }
 }
 

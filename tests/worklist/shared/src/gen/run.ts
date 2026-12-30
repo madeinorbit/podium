@@ -371,7 +371,9 @@ export async function startGenRun(opts: GenRunOptions = {}): Promise<GenRun> {
         const now = ctx.stamp()
         updateSessionReading(ctx, c.sessionId, {
           activityAt: now,
-          ...(c.kind === 'phaseChange' && { agentState: { phase: c.phase, since: now, nativeSubagentCount: 0 } }),
+          ...(c.kind === 'phaseChange' && {
+            agentState: { phase: c.phase, since: now, nativeSubagentCount: 0 },
+          }),
         })
         return null
       }
@@ -463,7 +465,7 @@ export async function startGenRun(opts: GenRunOptions = {}): Promise<GenRun> {
         upsert(ctx, 'session', c.sessionId, {
           sessionId: c.sessionId,
           machineId: ctx.corpus.machines[0]?.id,
-      agentKind: SYNTHETIC_CODEX_KIND,
+          agentKind: SYNTHETIC_CODEX_KIND,
           cwd: `${wt}/sub`,
           title: `Session ${c.sessionId}`,
           status: 'live',

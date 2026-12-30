@@ -222,7 +222,8 @@ describe('gen through the engine', () => {
           const skipped = (step.detail?.['skippedMembers'] as number[] | undefined) ?? []
           const members = step.change.kind === 'batch' ? step.change.changes : [step.change]
           members.forEach((m, member) => {
-            if (skipped.includes(member) || (m.kind !== 'heartbeat' && m.kind !== 'phaseChange')) return
+            if (skipped.includes(member) || (m.kind !== 'heartbeat' && m.kind !== 'phaseChange'))
+              return
             const row = ctx.cache.read('session', m.sessionId)?.value as
               | { status: string; activityAt: string; agentKind: string }
               | undefined
@@ -261,7 +262,10 @@ describe('gen through the engine', () => {
         )
         const reach = (m: RowChange, ids: Set<string>, step: number, where: string): void => {
           // A running agent changes the activity feed alone, verified at the step above.
-          if ((m.kind === 'heartbeat' || m.kind === 'phaseChange') && liveUpdates.get(step)?.has(m.sessionId)) {
+          if (
+            (m.kind === 'heartbeat' || m.kind === 'phaseChange') &&
+            liveUpdates.get(step)?.has(m.sessionId)
+          ) {
             if (changes[step]?.kind !== 'batch') expect(ids.has(m.sessionId)).toBe(false)
             return
           }

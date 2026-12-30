@@ -921,10 +921,14 @@ export async function startEngineOnCorpus(
       bufferedFramesApplied: 0,
     } as never)
     for (const machine of homes.machines) {
-      engine.live.applyTopic('machine.condition', machine.id, knownReading({ online: true, since: null }, clock.now()))
+      engine.live.applyTopic(
+        'machine.condition',
+        machine.id,
+        knownReading({ online: true, since: null }, clock.now()),
+      )
     }
     const entries = cache.records.flatMap(({ entity, value }) =>
-      entity === 'session' ? fixtureFeedEntry(value as FedSession) ?? [] : [],
+      entity === 'session' ? (fixtureFeedEntry(value as FedSession) ?? []) : [],
     )
     engine.live.applyActivityFeed([{ kind: 'snapshot', entries }])
     await settle(ctx.settleMs)
