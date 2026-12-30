@@ -25,6 +25,8 @@ interface Thread {
   agent: string | null
   native: string | null
   machine: string | null
+  machine_name: string | null
+  cwd: string | null
   draft: string | null
   draft_at: string | null
 }
@@ -33,6 +35,36 @@ interface Entry {
   role: string
   created_at: string | null
   content: string | null
+}
+
+// Interactive resume syntax in the 0.3.1 and 0.4.0 harness manifests. Never
+// build a shell command out of an unrecognized harness or arbitrary stored text.
+const resumeCommands = new Map([
+  ['claude-code', 'claude --resume'],
+  ['codex', 'codex resume'],
+  ['cursor', 'agent --resume'],
+  ['grok', 'grok --resume'],
+  ['opencode', 'opencode --session'],
+  ['pi', 'pi --session'],
+])
+
+function writeTranscript(fd: number, thread: Thread): void {
+  if (!thread.native) return
+  const agent = thread.agent ? ` (${thread.agent})` : ''
+  writeFileSync(fd, `\n## Native transcript${agent}\n\n${thread.native}\n\n`)
+  if (thread.machine_name) writeFileSync(fd, `- Machine — ${thread.machine_name}\n`)
+  if (thread.cwd) writeFileSync(fd, `- Folder — ${thread.cwd}\n`)
+  const command = thread.agent && resumeCommands.get(thread.agent)
+  if (command && /^[a-zA-Z0-9_][a-zA-Z0-9_./:-]*$/.test(thread.native)) {
+    writeFileSync(fd, `- Resume with \`${command} ${thread.native}\`\n`)
+  }
+  writeFileSync(fd, '\nOnly text saved on the server is included here. ')
+  writeFileSync(
+    fd,
+    thread.machine_name
+      ? 'The full conversation lies on that machine.\n'
+      : 'The agent may have more history.\n',
+  )
 }
 
 function privateDirectory(path: string): void {
@@ -59,13 +91,7 @@ function writeThread(dir: string, thread: Thread, entries: Iterator<Entry>): boo
     try {
       writeFileSync(fd, `# ${thread.title || thread.id}\n\nSuperagent thread ${thread.id}\n`)
       if (thread.created_at) writeFileSync(fd, `Created ${thread.created_at}\n`)
-      if (thread.native) {
-        writeFileSync(fd, `\nNative transcript (${thread.agent ?? 'agent'}) — ${thread.native}\n`)
-        writeFileSync(
-          fd,
-          'Only text saved on the server is included. The agent may have more history.\n',
-        )
-      }
+      writeTranscript(fd, thread)
       for (let item = first; !item.done; item = entries.next()) {
         const entry = item.value
         if (typeof entry.content !== 'string') continue
@@ -132,10 +158,11 @@ function exportThreads(db: SqlDatabase, dir: string): void {
       )
       SELECT ids.id, t.title, t.created_at, coalesce(t.agent_kind, s.agent_kind) AS agent,
         coalesce(t.harness_session_id, s.resume_value) AS native, s.machine_id AS machine,
-        d.text AS draft, d.updated_at AS draft_at
+        host.name AS machine_name, s.cwd, d.text AS draft, d.updated_at AS draft_at
       FROM ids LEFT JOIN superagent_threads t ON ${scope('t')} AND t.id = ids.id
       LEFT JOIN sessions s ON ${scope('s')} AND s.id = t.podium_session_id AND s.headless = 1
         AND (s.spawned_by = 'superagent' OR s.spawned_by GLOB 'superagent:*')
+      LEFT JOIN machines host ON ${scope('host')} AND host.id = s.machine_id
       LEFT JOIN session_drafts d ON ${scope('d')} AND d.session_id = s.id`)
     // Both releases stored file attachments as paths prepended to the text.
     // Read only the pending prompt, never the execution context or settings.
