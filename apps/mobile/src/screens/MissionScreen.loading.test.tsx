@@ -57,6 +57,7 @@ vi.mock('../components/Screen', () => ({
   Screen: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   HeaderButton: () => null,
 }))
+vi.mock('../components/SandboxControls', () => ({ useSandboxMenu: () => ({}) }))
 vi.mock('../components/TaskSheet', () => ({ TaskSheet: () => null }))
 vi.mock('../components/ActionSheet', () => ({ ActionSheet: () => null }))
 vi.mock('../components/ConfiguredIssueLaunchSheet', () => ({

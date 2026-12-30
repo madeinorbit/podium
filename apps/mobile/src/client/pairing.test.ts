@@ -287,13 +287,14 @@ describe('server preflight', () => {
   })
 
   it('names version skew instead of falling through to reachability', async () => {
+    const future = CLIENT_WIRE_VERSION + 1
     vi.stubGlobal(
       'fetch',
       vi
         .fn()
         .mockResolvedValue(
           new Response(
-            JSON.stringify({ wireVersion: 9, minSupportedVersion: 9, instanceId: 'future' }),
+            JSON.stringify({ wireVersion: future, minSupportedVersion: future, instanceId: 'future' }),
             { status: 200 },
           ),
         ),
