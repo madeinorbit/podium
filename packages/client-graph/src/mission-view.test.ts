@@ -530,15 +530,17 @@ it('R2-1/R2-2: a coordinated deck row counts the coordinator by the shared seat 
     matchesWorking: true,
     workingIds: ['helper'],
   })
-  // Uncoordinated rows read exactly as before: no interaction input, offers mask work.
+  // An offer wins the word and filter while the execution total still includes the worker.
   expect(facts([session('coord', 'root', idleDone)], { coord: 1 }, false)).toMatchObject({
     word: 'idle',
     actionable: 0,
     waiting: 0,
   })
   expect(facts([session('helper', 'root', { ...working, ...offered })], {}, false)).toMatchObject({
-    working: 0,
+    word: 'needs-you',
+    working: 1,
     matchesWorking: false,
+    workingIds: [],
   })
 })
 

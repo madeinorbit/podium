@@ -1,5 +1,6 @@
 import type { SessionView } from '@podium/client-core/session-values'
-import { hostSessionWord, isSessionWorking } from '@podium/client-core/values'
+import { worksNow } from '@podium/model/browser'
+import { hostSessionWord } from '@podium/client-core/values'
 
 export type WorkingSession = Pick<SessionView, 'sessionId' | 'title' | 'name' | 'displayRef' | 'agentKind'>
 
@@ -10,7 +11,7 @@ export const EMPTY_HOST_AGGREGATE = {
 export type HeaderAggregate = typeof EMPTY_HOST_AGGREGATE
 
 export function headerWorkingSession(row: SessionView | undefined): WorkingSession | null {
-  if (!row || row.agentKind === 'shell' || !isSessionWorking(row)) return null
+  if (!row || row.agentKind === 'shell' || !worksNow(row)) return null
   return { sessionId: row.sessionId, title: row.title, name: row.name,
     displayRef: row.displayRef, agentKind: row.agentKind }
 }

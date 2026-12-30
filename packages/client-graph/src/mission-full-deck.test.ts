@@ -869,15 +869,16 @@ describe('execution buckets', () => {
     }
     const { full, pool } = await open(fixture)
     const rebuilt = rollupInputsOf({ ...pool.visibleInputs, missionBucket: undefined })
-    // Its offer asks for an answer, which comes before the work it still does (D5).
-    expect(rebuilt.missionBucket?.('work')).toBe('waiting')
+    // The offer changes the word. The running agent still contributes to the gauge.
+    expect(tracked(() => full.task('work').standing.word)).toBe('needs-you')
+    expect(rebuilt.missionBucket?.('work')).toBe('working')
     expect(rebuilt.missionBucket?.('design')).toBe('working')
     expect(rebuilt.missionBucket?.('history')).toBe('waiting')
     expect(tracked(() => full.buckets)).toEqual({
       total: 6,
       done: 1,
-      working: 1,
-      waiting: 3,
+      working: 2,
+      waiting: 2,
       todo: 1,
     })
     expect(tracked(() => full.computing)).toBe(true)

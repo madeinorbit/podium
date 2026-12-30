@@ -23,6 +23,7 @@ import {
   standingMotion,
   standingText,
   standingTone,
+  worksNow,
 } from '@podium/model/browser'
 import { describe, expect, it } from 'vitest'
 
@@ -162,6 +163,22 @@ describe('the state word, every input', () => {
     expect(looks(standing, sessionTurnFinished(facts))).toEqual(
       LOOK[lookKey(word, stale, finished)],
     )
+  })
+
+  it('counts execution through an offer while the word still asks for attention', () => {
+    const session = {
+      status: 'live',
+      machineOnline: true,
+      agentState: STATES.working,
+      offer: { message: 'Choose', actions: [] },
+    } as unknown as SessionView
+    expect(attentionGroup(session)).toBe('needsYou')
+    expect(motionPhase(session)).toBe('waiting')
+    expect(isSessionWorking(session)).toBe(false)
+    expect(confirmedWorkingAgentCount([session])).toBe(1)
+    expect(worksNow({ ...session, machineOnline: false })).toBe(false)
+    expect(worksNow({ ...session, agentStateLive: false })).toBe(false)
+    expect(worksNow({ ...session, archived: true })).toBe(false)
   })
 
   it('marks what was only heard as old, though the link is up', () => {

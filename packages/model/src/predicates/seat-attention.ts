@@ -247,7 +247,7 @@ export interface CoordinatedSeat {
   readonly errorClass: string | null
   /** What it does, read apart from any ask, and whether that is stale. */
   readonly activity: SessionDoing
-  /** Its activity is work, even if stale. Use countsAsWorking for counts. */
+  /** Its activity is work, even if stale. Use worksNow for counts. */
   readonly working: boolean
   /** {@link sessionTurnFinished}: never true together with `working`. */
   readonly done: boolean

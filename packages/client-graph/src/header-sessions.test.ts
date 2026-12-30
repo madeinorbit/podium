@@ -1,8 +1,8 @@
 import type { SessionView } from '@podium/client-core/session-values'
 import { createHostSessionAggregatesSelector, occupiedRootsFromKey } from '@podium/client-core/values'
 import {
-  type AgentPhase, type AgentState, agentStateFromRuntime, countsAsWorking,
-  type MachineId, sessionStanding,
+  type AgentPhase, type AgentState, agentStateFromRuntime, worksNow,
+  type MachineId,
 } from '@podium/model/browser'
 import { autorun, observe, runInAction } from 'mobx'
 import { describe, expect, it, vi } from 'vitest'
@@ -465,7 +465,7 @@ describe('incremental header sessions', () => {
     const parity = () => {
       const rows = [...f.rows.values()].map(row=>({...row, machineOnline:true}))
       const expected = rows
-        .filter((row) => row.agentKind !== 'shell' && countsAsWorking(sessionStanding(row)))
+        .filter((row) => row.agentKind !== 'shell' && worksNow(row))
         .sort((a, b) => (a.sessionId < b.sessionId ? -1 : 1))
       expect(headerView(f.pool).working()).toEqual(
         expected.map(({ sessionId, title, name, displayRef, agentKind }) => ({

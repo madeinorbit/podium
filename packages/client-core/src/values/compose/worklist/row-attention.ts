@@ -1,3 +1,4 @@
+import { worksNow } from '@podium/model/browser'
 import { isFinished } from '@podium/model/browser'
 import type { SessionView } from '../../../session-values'
 import type { IssueNavigationModel } from '../issues'
@@ -273,7 +274,7 @@ export function rowStatusLine(
     // The head-count is "how many sessions", but the word is "working". A
     // parked or finished teammate is present (the fleet stack already says so)
     // and must not inflate "2 agents · working" when only one is computing.
-    const computing = sessions.filter(isSessionWorking).length
+    const computing = sessions.filter(worksNow).length
     const workingHead = computing > 1 ? `${computing} agents · ` : ''
     return workingHead + 'working'
   }

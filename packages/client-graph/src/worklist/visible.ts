@@ -91,10 +91,10 @@ import { isExcluded, isFinished } from '../shared/predicates'
 
 import { matchesWhere, SIDEBAR_STAGES, type Where } from '@podium/model'
 import {
-  countsAsWorking,
+  worksNow,
   type SeatInteractions,
   type SeatSessionFacts, sessionDoing,
-  sessionErrorFact, sessionStanding, sessionTurnFinished,
+  sessionErrorFact, sessionTurnFinished,
 } from '@podium/model/browser'
 import { SideMap, sideStateUpkeep } from '@podium/sync/side-state'
 import { compareStructural, createAtom, reaction, runInAction } from 'mobx'
@@ -599,13 +599,8 @@ export function rollupInputsOf(input: VisibleInputs): RollupInputs {
         for (const sessionId of ids) {
           const session = input.loadedSession(sessionId)
           if (session === LOADING) throw LOADING
-          working ||= Boolean(
-            session &&
-              countsAsWorking(sessionStanding(
-                withLiveReadings(input, sessionId, session) as SeatSessionFacts,
-                {issueClosed: isFinished(issue), pendingInteractions:input.openInteractions?.(sessionId)?.count}
-              )),
-          )
+          if (session)
+            working ||= worksNow(withLiveReadings(input, sessionId, session) as SeatSessionFacts)
         }
         return missionTaskBucket(
           issue,

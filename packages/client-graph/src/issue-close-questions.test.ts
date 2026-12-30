@@ -96,15 +96,15 @@ it('maintains canonical web session concerns without counting archives, shells o
     expect(f.pool.queries.collapsed('z-twin')).toBe(false)
     expect(issuePages(f.pool).closeFacts('target')).not.toBe(LOADING)
     expect(issuePages(f.pool).closeFacts('absent')).toBeUndefined()
-    // Only the live working session is green; offers and parked phases are not.
-    expect(f.pool.queries.issueCloseCounts('target')).toEqual({ offers: 1, working: 1 })
+    // Both live agents compute. One also has an open offer.
+    expect(f.pool.queries.issueCloseCounts('target')).toEqual({ offers: 1, working: 2 })
     f.publish({
       type: 'update',
       rows: [
         session('a-twin', { status: 'live', resume: { kind: 'codex-thread', value: 'twins' } }),
       ],
     })
-    expect(f.pool.queries.issueCloseCounts('target')).toEqual({ offers: 1, working: 2 })
+    expect(f.pool.queries.issueCloseCounts('target')).toEqual({ offers: 1, working: 3 })
   } finally {
     f.pool.dispose()
   }
@@ -121,7 +121,7 @@ it('publishes only affected owners across moves, optimism, rollback, deletion an
     seen = f.pool.queries.issueCloseCounts('target')
   })
   try {
-    expect(seen).toEqual({ offers: 1, working: 0 })
+    expect(seen).toEqual({ offers: 1, working: 1 })
     f.publish({ type: 'update', rows: [session('seat', { ...offered, title: 'Renamed' })] })
     expect(runs).toBe(1)
     f.publish({ type: 'update', rows: [session('foreign', { issueId: 'other' })] })
@@ -131,7 +131,7 @@ it('publishes only affected owners across moves, optimism, rollback, deletion an
     )
     expect(seen).toEqual({ offers: 0, working: 0 })
     runInAction(() => f.pool.tables.session.delete('seat'))
-    expect(seen).toEqual({ offers: 1, working: 0 })
+    expect(seen).toEqual({ offers: 1, working: 1 })
     f.publish({ type: 'update', rows: [session('seat', { ...offered, issueId: 'other' })] })
     expect(seen).toEqual({ offers: 0, working: 0 })
     f.publish({ type: 'update', rows: [{ kind: 'session', id: 'seat', value: undefined }] })

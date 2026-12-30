@@ -1,6 +1,6 @@
 import type { SessionId, SessionOffer } from '@podium/model'
 import { isFinished } from '@podium/model/browser'
-import { attentionGroup } from '../focus'
+import { worksNow } from '@podium/model/browser'
 import type { SessionView } from '../session-values'
 import type { IssueNavigationModel } from './compose/issues'
 import { issueAsked } from './compose/issues'
@@ -115,7 +115,7 @@ export function workingSessionCount(
     for (const sessionId of issue.memberSessionIds ?? []) {
       const session = sessionById.get(sessionId)
       if (!session || session.archived || session.agentKind === 'shell') continue
-      if (attentionGroup(session) === 'working') seen.add(session.sessionId)
+      if (worksNow(session)) seen.add(session.sessionId)
     }
   }
   return seen.size

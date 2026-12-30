@@ -170,7 +170,7 @@ export class Sandbox {
     return this.agents.filter((agent) =>
       agent.agentKind === 'shell'
         ? agent.status === 'live' || agent.status === 'starting'
-        : agent.workingFact,
+        : agent.executing,
     )
   }
   /** A shared sandbox has one row. Prefer an active task, and keep the

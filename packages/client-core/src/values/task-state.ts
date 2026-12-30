@@ -1,7 +1,7 @@
 import { isFinished } from '@podium/model/browser'
 import { withoutShells } from '../focus'
 import type { SessionView } from '../session-values'
-import { isSessionWorking } from './session-status'
+import { worksNow } from '@podium/model/browser'
 
 export interface RankedTaskIssue {
   deletedAt?: string
@@ -147,7 +147,7 @@ export function confirmedWorkingAgentCount(
   _now?: number,
 ): number {
   return withoutShells([...sessions]).reduce(
-    (count, session) => count + (isSessionWorking(session) ? 1 : 0),
+    (count, session) => count + (worksNow(session) ? 1 : 0),
     0,
   )
 }

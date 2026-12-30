@@ -113,6 +113,7 @@ import {
   coordinatedSeat,
   countedWord,
   countsAsWorking,
+  worksNow,
   credentialRefusalOfCode,
   inPersonalSet,
   isExcluded,
@@ -1247,7 +1248,7 @@ export class IssueModel extends EntityModel {
    * policy (`session.live`) holds every live one, so the sessions in memory
    * (`ready`) answer it without holding the issue's history (POD-7580). */
   @lazy get missionWorking(): boolean {
-    for (const session of this.sessions.ready) if (session.workingFact) return true
+    for (const session of this.sessions.ready) if (session.executing) return true
     return false
   }
 
@@ -2124,7 +2125,7 @@ export class SessionModel extends EntityModel {
 
   @lazy
   get executing(): boolean {
-    return this.workingFact
+    return worksNow(this)
   }
 
   @lazy
@@ -2247,7 +2248,7 @@ export class SessionModel extends EntityModel {
   /** Formal task progress counts confirmed non-shell agents. */
   @lazy
   get confirmedWorking(): boolean {
-    return this.agentKind !== 'shell' && this.workingFact
+    return this.agentKind !== 'shell' && this.executing
   }
 
   // History: one scalar per question, shared by navigation and every mission.

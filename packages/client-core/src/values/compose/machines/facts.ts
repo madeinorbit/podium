@@ -38,6 +38,7 @@ import {
   repoNameFromOrigin,
   type SessionStatus,
   type SessionWord,
+  worksNow,
 } from '@podium/model'
 import { type StandingSource, viewStanding } from '../../../focus'
 import { type SessionView, sessionActivityAt } from '../../../session-values'
@@ -487,8 +488,9 @@ export function hostAgentsViewFromCounts(
   }
 }
 
-/** The existing machine buckets display the same standing as the session. */
+/** Machine totals count live execution before classifying the other residents. */
 export function hostSessionWord(session: StandingSource): SessionWord {
+  if (worksNow(session)) return 'working'
   const standing = viewStanding(session)
   return standing.stale ? 'unknown' : standing.word
 }

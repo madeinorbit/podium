@@ -12,6 +12,7 @@ import {
   taskHidden,
   taskStandings,
   wordWantsAttention,
+  worksNow,
 } from '@podium/model/browser'
 import { type HarnessDescriptorWire, issueDisplayRef } from '@podium/protocol'
 import { viewStanding } from '../focus'
@@ -250,8 +251,6 @@ const openSession = sessionPresentOnTask
 export function sessionSettled(session: SessionView): boolean {
   return !openSession(session) || motionPhase(session) === 'done'
 }
-
-const sessionWorking = isSessionWorking
 
 export function sessionAtWork(session: SessionViewWithLink): boolean {
   return isSessionWorking(session)
@@ -1304,11 +1303,10 @@ function computeMissionRollup(
     const members = issue.memberSessionIds?.length
       ? sessionsForIssueNav(issue, sessions, [], { includeShells: true })
       : NO_SESSIONS
-    const works = (session: SessionView) => isSessionWorking(session)
     return missionTaskBucket(
       issue,
       index.bornIssues.has(issue.id) || own.length > 0 || Boolean(issue.memberSessionIds?.length),
-      own.some(works) || members.some(works),
+      own.some(worksNow) || members.some(worksNow),
     )
   })
   return { progress: Object.freeze(counts), fromChildren }
@@ -1543,7 +1541,7 @@ export function buildFlightDeckRows(
       descendantIds,
       actionableCount,
       liveAgentCount: subtreeSessions.filter(openSession).length,
-      workingAgentCount: subtreeSessions.filter(sessionWorking).length,
+      workingAgentCount: subtreeSessions.filter(worksNow).length,
       waitingAgentCount,
       matched: selfMatches(issue),
       collapsedSummary: {

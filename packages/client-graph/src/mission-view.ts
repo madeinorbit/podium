@@ -350,11 +350,11 @@ const ownCount = (name: Count) => (row: MissionDeckIssueModel) => {
   const crew = requireLoaded(row.view.roster(row.id))
   if (name === 'live')
     return crew.filter((session) => row.view.pool.sessionObject(session.sessionId).open).length
-  if (name === 'working') return crew.filter((session) => row.works(session.sessionId)).length
+  if (name === 'working') return crew.filter((session) => row.view.pool.sessionObject(session.sessionId).executing).length
   if (name === 'waiting') return crew.filter((session) => row.asks(session)).length
   // As a delegate to a coordinated ancestor: its work and exceptions, none of the row's own requests.
   if (name === 'workingDelegated')
-    return crew.filter((session) => row.works(session.sessionId, 'delegate')).length
+    return crew.filter((session) => row.view.pool.sessionObject(session.sessionId).executing).length
   if (name === 'waitingDelegated')
     return crew.filter((session) => row.asks(session, 'delegate')).length
   if (name === 'needsYouDelegated')

@@ -8,8 +8,8 @@
  * and a client-graph model all satisfy {@link SessionWordFacts}.
  *
  * THE ONE RULE (POD-9385). {@link sessionStanding} decides a session's word and
- * whether it is stale; every other answer about a session (its group, dot tone,
- * motion phase, whether it counts as working) is a lookup on that standing.
+ * whether it is stale. Its group, dot tone and motion follow that standing.
+ * Execution totals use {@link worksNow} even when the session asks for attention.
  *
  * SESSION (D5): `error` · `needs-you` · `working` · `waiting` · `unknown` ·
  * `idle` · `done`.
@@ -127,7 +127,15 @@ export function sessionWord(
   return sessionStanding(session, context).word
 }
 
-/** It works right now, as far as this reader can know: what "agents working" counts. */
+/** An offer or prompt can take precedence in the word while the agent still computes.
+ * Count that work only while the report and the machine link are live. */
+export function worksNow(session: SessionWordFacts): boolean {
+  if (session.archived) return false
+  const { doing, stale } = sessionDoing(session)
+  return doing === 'working' && !stale
+}
+
+/** The live Working word, for lists and motion. */
 export function countsAsWorking(standing: SessionStanding): boolean {
   return standing.word === 'working' && !standing.stale
 }

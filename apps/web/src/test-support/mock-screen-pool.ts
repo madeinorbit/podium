@@ -43,7 +43,7 @@ import { createChatContextReader } from '@podium/client-graph/chat-context'
 import { settingsRepositoryId } from '@podium/client-graph/settings-schema'
 import { settingsView } from '@podium/client-graph/settings-views'
 import { isExcluded, isFinished, isMessageRecordAttention } from '@podium/model'
-import { countsAsWorking, type SeatSessionFacts, sessionStanding } from '@podium/model/browser'
+import { type SeatSessionFacts, worksNow } from '@podium/model/browser'
 import { computed, observable, reaction, runInAction } from 'mobx'
 import {
   useCallback,
@@ -223,7 +223,7 @@ function fixtureSidebarRow(
     return missionTaskBucket(
       child,
       sessions.length > 0,
-      sessions.some((session) => countsAsWorking(sessionStanding(session as SeatSessionFacts))),
+      sessions.some((session) => worksNow(session as SeatSessionFacts)),
     )
   }
   const buckets = descendantModels.map(bucketOf)
