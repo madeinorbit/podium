@@ -40,6 +40,7 @@ export * from './adapters/claude-code/state-locate.js'
 // and are re-exported here so daemon hosts keep one import surface —
 // `agent-state/` itself holds only harness-free vocabulary (see its barrel).
 export * from './adapters/claude-code/state-provider.js'
+export { claudeToolSubject } from './adapters/claude-code/status.js'
 export * from './adapters/codex/auth-identity.js'
 export * from './adapters/codex/credential-absence-grace.js'
 export {

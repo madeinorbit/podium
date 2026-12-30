@@ -30,6 +30,7 @@ import type {
   PersonalPreferences,
   PinKind,
   PinWire,
+  SessionAgentDetail,
   TabOrderWire,
 } from '@podium/model'
 import { isBuiltinHarnessKind } from '@podium/model'
@@ -2024,6 +2025,23 @@ export class SessionModel extends EntityModel {
     | undefined {
     if (this.status !== 'live' && this.status !== 'starting') return undefined
     return lastValue(this.liveReadings?.sessionMurmurLabelOf(this.id)) ?? undefined
+  }
+
+  // Private live detail. Only an open pane or a hover should hold this session key.
+  @lazy get agentDetail(): SessionAgentDetail | undefined {
+    if ((this.status !== 'live' && this.status !== 'starting') || this.agentKind === 'shell')
+      return undefined
+    const reading = this.liveReadings?.recordReading('session.agentDetail', this.id)
+    return reading?.known && this.machineOnline !== false ? reading.value : undefined
+  }
+  @lazy get agentDetailText(): string | undefined {
+    const detail = this.agentDetail
+    if (!detail) return undefined
+    const tasks = detail.tasks
+      .map((task) => task.title)
+      .filter(Boolean)
+      .join(' · ')
+    return this.agentState?.waitingOn && tasks ? tasks : detail.line || tasks || undefined
   }
 
   // Stored fields

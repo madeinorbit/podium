@@ -63,6 +63,7 @@ import { QuickNote, useQuickNote } from '../components/QuickNote'
 import { SandboxHeader, useSandboxMenu } from '../components/SandboxControls'
 import { Screen, type ScreenAction, type ScreenMenuEntry } from '../components/Screen'
 import { SessionConversation } from '../components/SessionConversation'
+import { SessionHeader } from '../components/SessionHeader'
 import { sentenceCaseEntries } from '../components/task-detail/web-task-menu'
 import { useLayoutMargin } from '../hooks/useLayoutMargin'
 import {
@@ -427,7 +428,8 @@ const SessionChrome = observer(function SessionChrome({
   )
 
   return (
-    <Screen
+    <SessionHeader
+      sessionId={session.sessionId}
       {...screen}
       actions={actions}
       title={issue?.title ?? sessionTitle(session)}
@@ -438,7 +440,7 @@ const SessionChrome = observer(function SessionChrome({
       }
     >
       <SandboxHeader.Provider value={panel}>{children}</SandboxHeader.Provider>
-    </Screen>
+    </SessionHeader>
   )
 })
 

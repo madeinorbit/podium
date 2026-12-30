@@ -37,6 +37,7 @@ const values = {
   'machine.condition': { online: true, since: 'now', lastSeenAt: 'later' },
   'machine.metrics': { machineId: 'm1', hostname: 'host', sampledAt: 'now' },
   'session.condition': { requestsGated: 2, contextUsagePercent: 47 },
+  'session.agentDetail': { line: 'Read notes.txt', tasks: [] },
   'session.contextUse': {
     usedTokens: null,
     capacityTokens: null,
@@ -77,10 +78,13 @@ const values = {
 
 /** The kinds the store held before declarations drove it: the parity fixture's set.
  *  Kinds declared since (`session.murmurLabel`, POD-7528; `session.activity`, POD-8050;
- *  `session.agentState`, POD-9448) have no legacy twin. */
+ *  `session.agentState`, POD-9448; `session.agentDetail`, POD-9460) have no legacy twin. */
 const LEGACY_KINDS = (Object.keys(values) as LiveTopicKind[]).filter(
   (kind): kind is LiveTopicKind & LegacyLiveTopicKind =>
-    kind !== 'session.murmurLabel' && kind !== 'session.activity' && kind !== 'session.agentState',
+    kind !== 'session.murmurLabel' &&
+    kind !== 'session.activity' &&
+    kind !== 'session.agentState' &&
+    kind !== 'session.agentDetail',
 )
 
 type Store = LiveStore | LegacyLiveStore

@@ -96,6 +96,23 @@ export const SessionConditionLive = z
   })
 export type SessionConditionLive = z.infer<typeof SessionConditionLive>
 
+/** Tool arguments and task names are private session content. Live only, while watched. */
+export const AGENT_DETAIL_LENGTH = 200
+export const AGENT_DETAIL_TASKS = 20
+export const SessionAgentDetail = z.object({
+  line: z.string().max(AGENT_DETAIL_LENGTH).nullable(),
+  tasks: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(AGENT_DETAIL_LENGTH),
+        title: z.string().max(AGENT_DETAIL_LENGTH),
+        kind: z.enum(['agent', 'command', 'timer']),
+      }),
+    )
+    .max(AGENT_DETAIL_TASKS),
+})
+export type SessionAgentDetail = z.infer<typeof SessionAgentDetail>
+
 /**
  * `session.activity` — a session's terminal activity as its daemon last reported it (POD-7679),
  * a SAVED reading (POD-8050): the server keeps the last value in `session_activity` and sends it

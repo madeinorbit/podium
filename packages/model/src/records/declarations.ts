@@ -73,6 +73,7 @@ import {
   MachineConditionLive,
   SessionActivityLive,
   SessionActivitySaved,
+  SessionAgentDetail,
   SessionAgentStateLive,
   SessionAgentStateSaved,
   SessionConditionLive,
@@ -191,6 +192,7 @@ const session = defineRecord({
   // last measurement in their own tables outside the change log (POD-8050, POD-8046).
   liveReadings: {
     'session.condition': SessionConditionLive,
+    'session.agentDetail': SessionAgentDetail,
     'session.activity': {
       schema: SessionActivityLive,
       saved: { table: 'session_activity', schema: SessionActivitySaved },

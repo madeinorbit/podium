@@ -54,7 +54,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { userClientPrincipal } from '../gateway/client-principal'
 import { type ClientConn, ClientRegistry } from '../gateway/client-registry'
 import { createDaemonTopicIngress } from '../gateway/topic-ingress'
-import { daemonTopicProducer, type TopicProducers, TopicRouting } from '../gateway/topic-routing'
+import {
+  agentDetailProducer,
+  daemonTopicProducer,
+  type TopicProducers,
+  TopicRouting,
+} from '../gateway/topic-routing'
 import { MurmurLabelTopic } from '../modules/concertmaster/labels/murmur-labels'
 import { DesktopTopic } from '../modules/desktop/topic'
 import { SavedReadings } from '../modules/live-readings'
@@ -558,6 +563,12 @@ export async function createTopicWorld(
     publish: (topic, id, value) => topics.publish(topic, id, value),
     defer: (fn) => void Promise.resolve().then(fn),
   })
+  const agentDetail = agentDetailProducer({
+    machineOf: (id) => (id === SESSION ? MACHINE : undefined),
+    supportsTopics: () => daemon.connected && daemon.topics,
+    send: (_machine, frame) => daemon.receive(frame),
+    publish: (id, value) => topics.publish('session.agentDetail', id, value),
+  })
   // POD-7526: a session's desktop, produced by the session's machine.
   const desktopTopic = new DesktopTopic({
     machineOf: (id) => (id === SESSION || id === OTHER_SESSION ? MACHINE : undefined),
@@ -578,6 +589,7 @@ export async function createTopicWorld(
     minGapMs: 0,
   })
   const producers: TopicProducers = {
+    'session.agentDetail': counted('session.agentDetail', agentDetail),
     'session.murmurLabel': counted('session.murmurLabel', {
       start: (id) => murmurTopic.start(id),
       stop: (id) => murmurTopic.stop(id),
@@ -668,6 +680,7 @@ export async function createTopicWorld(
   const ingress = createDaemonTopicIngress({
     producers,
     sinks: {
+      'session.agentDetail': (_machine, payload, id) => agentDetail.receive(id, payload),
       'checkout.changed': (_machine, payload, id) =>
         topics.publish('checkout.changed', id, payload),
       'session.desktop': (_machine, payload, id) =>
@@ -695,7 +708,9 @@ export async function createTopicWorld(
                 ? { ...sample, supported: true, agents: [], projects: [], otherBytes: 0 }
                 : parseTopicKey(key ?? '')?.kind === 'session.desktop'
                   ? desktopSample(sample)
-                  : sample,
+                  : parseTopicKey(key ?? '')?.kind === 'session.agentDetail'
+                    ? { line: 'Read file-' + sample.memory.availableBytes, tasks: [] }
+                    : sample,
         })
       } else {
         // The pre-topics `hostMetrics` frame: the same sink, the old envelope.
@@ -942,6 +957,7 @@ export async function createTopicWorld(
     },
     async detachDaemon() {
       daemon.linkDown()
+      agentDetail.disconnected(daemon.machineId)
       installMetrics(daemon.machineId, undefined)
       conditions.changed(daemon.machineId)
       await settle()

@@ -140,6 +140,7 @@ import type { RawData } from 'ws'
 import { type ProvisionedAccountHomeSource, provisionedAccountHome } from './account-home'
 import { createAgentRelayHub, startAgentRelayServer } from './agent-relay'
 import type { AgentStateOwner } from './agent-state'
+import { AgentDetails } from './agent-state/detail'
 import { createBindingReaper } from './binding-reaper'
 import { BindingStore } from './binding-store'
 import { createBrowserOpenManager } from './browser-open'
@@ -1042,7 +1043,9 @@ export async function createDaemonHostRuntime(args: {
   // POD-7671: every terminal title, filtered and reported only when it changed; the report is
   // its one path (POD-8002).
   const titles = createSessionTitles({ report: args.sessionTitleReport })
+  const agentDetails = new AgentDetails()
   const observers = createSessionObservers({
+    agentDetails,
     sessionBinding,
     send,
     facts,
@@ -1472,6 +1475,7 @@ export async function createDaemonHostRuntime(args: {
 
   // THE ONE WATCH REGISTRY (ADR 7 Amendment 2 D22). Producers register below.
   const topicWatches = new TopicWatchRegistry()
+  agentDetails.register(topicWatches, send)
   // Concertmaster desktops (POD-7526): none at boot; each starts on demand.
   // Their processes carry the session's ownership stamps, so the session
   // reaper takes them with the session.
@@ -2051,6 +2055,7 @@ export async function createDaemonHostRuntime(args: {
     conversationGone: claudeConversationGone,
   })
   claudeRuntime = createClaudeSdkSessionRuntime({
+    agentDetail: (id) => agentDetails.open(id),
     send,
     driverSlots: driverSlotsOver(ctx.sessions, args.deliveryJournal),
     ...sessionFrames,

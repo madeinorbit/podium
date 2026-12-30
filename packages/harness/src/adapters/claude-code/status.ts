@@ -28,12 +28,33 @@ function clip(text: string, limit: number) {
   return text.length > limit ? `${text.slice(0, limit - 1)}…` : text
 }
 
+/** Only the argument identifying the action. Never serialize a whole tool input. */
+export function claudeToolSubject(input: unknown): string | undefined {
+  if (!isRecord(input)) return
+  for (const key of [
+    'command',
+    'file_path',
+    'path',
+    'url',
+    'pattern',
+    'query',
+    'notebook_path',
+    'prompt',
+  ]) {
+    const field = stringField(input, key)
+    if (field) return field.replace(/\s+/g, ' ').trim()
+  }
+}
+
 // Keep the same card fields and limits as the Claude hook translator. The
 // asynchronous translator can read a transcript, so it cannot run here.
 function request(payload: Payload): Need | undefined {
   const toolName = stringField(payload, 'tool_name')
   const input = payload.tool_input
-  if (toolName === 'ExitPlanMode') return { kind: 'plan' }
+  if (toolName === 'ExitPlanMode') {
+    const plan = isRecord(input) && stringField(input, 'plan')
+    return { kind: 'plan', ...(plan && { ask: { toolName, detail: clip(plan, 4000) } }) }
+  }
   if (toolName === 'AskUserQuestion') {
     const parsed = AgentInterview.safeParse(input)
     if (!parsed.success || !parsed.data.questions.length) return
@@ -51,23 +72,8 @@ function request(payload: Payload): Need | undefined {
   }
   if (payload.hook_event_name !== 'PermissionRequest' || !toolName) return
   const ask: NonNullable<Need['ask']> = { toolName }
-  if (isRecord(input)) {
-    for (const key of [
-      'command',
-      'file_path',
-      'path',
-      'url',
-      'pattern',
-      'query',
-      'notebook_path',
-      'prompt',
-    ]) {
-      const field = stringField(input, key)
-      if (!field) continue
-      ask.detail = clip(field.replace(/\s+/g, ' ').trim(), 300)
-      break
-    }
-  }
+  const subject = claudeToolSubject(input)
+  if (subject) ask.detail = clip(subject, 300)
   if (Array.isArray(payload.permission_suggestions) && payload.permission_suggestions.length) {
     ask.canAlwaysAllow = true
   }
@@ -204,7 +210,7 @@ export function createClaudeStatusReducer(seed?: AgentState): StatusReducer {
     const kind = record.kind ?? 'permission'
     const content = requests.get(record.id)
     if (content?.kind === 'plan' && kind === 'permission') {
-      return { kind: 'plan', summary: record.msg ?? content.summary ?? 'plan awaiting approval' }
+      return { ...content, summary: record.msg ?? content.summary ?? 'plan awaiting approval' }
     }
     if (content && (!record.kind || content.kind === kind)) return content
     // Only startup dialogs and sign-in have no tool content to wait for.
@@ -363,8 +369,15 @@ export function createClaudeStatusReducer(seed?: AgentState): StatusReducer {
     if (event === 'SubagentStart' && id) tasks.agent(id)
     if (event === 'PreToolUse' || event === 'PermissionRequest') {
       const content = request(payload)
-      if (content) requests.set(id, content)
-      else if (records.get(id)?.state !== 'blocked') requests.delete(id)
+      // Some permission hooks omit the plan already supplied by PreToolUse.
+      const keepPlan =
+        event === 'PermissionRequest' &&
+        content?.kind === 'plan' &&
+        !content.ask &&
+        requests.get(id)?.kind === 'plan'
+      if (content) {
+        if (!keepPlan) requests.set(id, content)
+      } else if (records.get(id)?.state !== 'blocked') requests.delete(id)
     } else if (
       (event === 'PostToolUse' || event === 'PostToolUseFailure' || event === 'UserPromptSubmit') &&
       records.get(id)?.state !== 'blocked'

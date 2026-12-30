@@ -74,7 +74,21 @@ const question: Reading = {
     },
   },
 }
-const plan = { state: 'blocked', need: { kind: 'plan', summary: 'approve plan' } } as const
+const planHook = recording('plan').find(
+  (e) => e.from === 'hook' && e.payload.tool_name === 'ExitPlanMode',
+)
+if (planHook?.from !== 'hook') throw new Error('Missing plan hook')
+const plan = {
+  state: 'blocked',
+  need: {
+    kind: 'plan',
+    summary: 'approve plan',
+    ask: {
+      toolName: 'ExitPlanMode',
+      detail: (planHook.payload.tool_input as { plan: string }).plan,
+    },
+  },
+} as const
 const expected: Record<string, Reading[]> = {
   'trust-dialog': [
     { state: 'blocked', need: { kind: 'permission', summary: 'trust this folder' } },
@@ -443,6 +457,19 @@ describe('requests and failures', () => {
       expect(reading(changes.at(-1))).toEqual(target)
       expect(changes.at(-1)?.since).toEqual(new Date(first === blocked ? 0 : 4000).toISOString())
     }
+  })
+
+  it('keeps bounded plan markdown through a permission hook without the plan', () => {
+    const reducer = createClaudeStatusReducer()
+    const input = '# Proposal\n\n' + 'x'.repeat(5000)
+    const tool = { tool_name: 'ExitPlanMode' }
+    reducer.hook(hook('PreToolUse', { ...tool, tool_input: { plan: input } }), '1')
+    reducer.hook(hook('PermissionRequest', tool), '2')
+    const blocked = reducer.status(
+      { id: '', state: 'blocked', kind: 'permission', msg: 'approve plan' },
+      '3',
+    )
+    expect(blocked?.need?.ask?.detail).toBe(input.slice(0, 3999) + '…')
   })
 
   it('matches requests by child and kind, and drops answered content', () => {

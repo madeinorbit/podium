@@ -193,6 +193,20 @@ describe('synthesizeAsk', () => {
       since: '2026-08-14T00:00:00.000Z',
       need,
     })
+    const plan = '# Proposal\n\n1. Update the parser'
+    expect(
+      synthesizeAsk(
+        S,
+        blocked({
+          kind: 'plan',
+          summary: 'approve plan',
+          ask: { toolName: 'ExitPlanMode', detail: plan },
+        }),
+      )?.spec,
+    ).toMatchObject({
+      kind: 'plan-approval',
+      payload: { plan },
+    })
     expect(synthesizeAsk(S, blocked({ kind: 'plan', summary: '1. Do it' }))?.spec).toMatchObject({
       kind: 'plan-approval',
       payload: { plan: '1. Do it' },

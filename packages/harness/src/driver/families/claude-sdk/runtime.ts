@@ -5,6 +5,7 @@ import {
   formatAgentError,
   type HarnessRef,
   type ResumeRef,
+  type SessionAgentDetail,
   type SessionId,
   type TranscriptItem,
 } from '@podium/model'
@@ -16,7 +17,7 @@ import type {
   RuntimeHistoryRange,
 } from '@podium/protocol/daemon'
 import { claudeThinkingStreamId } from '../../../adapters/claude-code/transcript.js'
-import { isRecord } from '../../../adapters/shared/json-util.js'
+import { isRecord, stringField } from '../../../adapters/shared/json-util.js'
 import type { AgentStateEvent } from '../../../agent-state/types.js'
 import type { ContextReadOptions } from '../../../context-types.js'
 import { reduceAgentState } from '../../../observer.js'
@@ -269,6 +270,13 @@ export interface ClaudeSdkRuntimeHost {
     read(sessionId: SessionId): AgentState | undefined
     report(sessionId: SessionId, state: AgentState): void
   }
+  /** Private live content. The stream position and the state report never carry this. */
+  agentDetail?(sessionId: SessionId): {
+    tool(id: string, name: string, input: unknown): void
+    finished(id?: string): void
+    replace(tasks: SessionAgentDetail['tasks']): void
+    clear(): void
+  }
   observeEngine?(sessionId: SessionId, listener: (news: ClaudeEngineNews) => void): () => void
   /** Attach to an engine that survived its daemon with no turn of ours open, to hear it again.
    *  What it said meanwhile, and that none survived, comes as {@link ClaudeEngineNews}. */
@@ -432,6 +440,7 @@ interface QueuedTurn {
 }
 
 interface SessionCore {
+  detail?: ReturnType<NonNullable<ClaudeSdkRuntimeHost['agentDetail']>>
   stopContextWatch?: () => void
   stopEngineWatch?: () => void
   /** Claude's own state (POD-9459), once it has reported one. It decides nothing about turns. */
@@ -665,8 +674,50 @@ export function createClaudeSdkRuntime(
     recordPosition(core)
   }
 
+  function hearDetail(detail: NonNullable<SessionCore['detail']>, line: Record<string, unknown>) {
+    if (line.parent_tool_use_id) return
+    if (line.type === 'system' && line.subtype === 'background_tasks_changed') {
+      const tasks: SessionAgentDetail['tasks'] = []
+      for (const task of Array.isArray(line.tasks) ? line.tasks : []) {
+        if (!isRecord(task) || task.ambient === true) continue
+        const id = stringField(task, 'task_id')
+        const title = stringField(task, 'description')
+        if (id && title)
+          tasks.push({
+            id,
+            title,
+            kind:
+              task.task_type === 'local_agent' || task.task_type === 'remote_agent'
+                ? 'agent'
+                : 'command',
+          })
+      }
+      detail.replace(tasks)
+    } else if (
+      line.type === 'result' ||
+      (line.subtype === 'session_state_changed' && line.state === 'idle')
+    ) {
+      detail.finished()
+    } else if (isRecord(line.message) && Array.isArray(line.message.content)) {
+      for (const block of line.message.content) {
+        if (!isRecord(block)) continue
+        if (
+          line.type === 'assistant' &&
+          block.type === 'tool_use' &&
+          typeof block.name === 'string'
+        ) {
+          detail.tool(stringField(block, 'id') ?? '', block.name, block.input)
+        } else if (line.type === 'user' && block.type === 'tool_result') {
+          detail.finished(stringField(block, 'tool_use_id'))
+        }
+      }
+    }
+  }
+
   function hearEngineLine(core: SessionCore, line: unknown): void {
-    if (!host.agentState || !isRecord(line)) return
+    if (!isRecord(line)) return
+    if (core.detail) hearDetail(core.detail, line)
+    if (!host.agentState) return
     if (!core.status) {
       // A Claude that does not report its state keeps the one its turns say.
       if (line.subtype !== 'session_state_changed') return
@@ -676,6 +727,7 @@ export function createClaudeSdkRuntime(
   }
 
   function hearEngineNews(core: SessionCore, news: ClaudeEngineNews): void {
+    if (news.kind !== 'past') core.detail?.clear()
     if (!host.agentState) return
     const saved = core.savedStatus
     core.savedStatus = undefined
@@ -1752,6 +1804,7 @@ export function createClaudeSdkRuntime(
     core.stopContextWatch = undefined
     core.stopEngineWatch?.()
     core.stopEngineWatch = undefined
+    core.detail?.clear()
     contextFor(core).dispose()
     core.disposed = true
     unwatchFile(core)
@@ -2179,6 +2232,7 @@ export function createClaudeSdkRuntime(
       undefined,
     )
     const core: SessionCore = {
+      detail: host.agentDetail?.(sessionId),
       sessionId,
       spec,
       binding: {

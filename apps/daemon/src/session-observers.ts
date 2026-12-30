@@ -68,6 +68,7 @@ import type {
   MachineReportBody,
 } from '@podium/protocol/daemon'
 import type { AgentStateOwner } from './agent-state'
+import type { AgentDetails } from './agent-state/detail'
 import {
   identityChanged,
   type ObservationCheckpointStore,
@@ -152,6 +153,7 @@ export interface SessionObserversDeps {
   /** The owner of each session's agent state, for what an agent reports itself (POD-9458). Absent
    *  (tests): only the old detection runs. */
   agentState?: Pick<AgentStateOwner, 'report' | 'readAgent'>
+  agentDetails?: AgentDetails
   /** Each causal observation that passes its lease, handed to the terminal driver in process
    *  (POD-7682). It used to reach the driver as the `agentObservation` frame on its way to the
    *  server; nothing about it is sent now. */
@@ -1698,18 +1700,22 @@ export function createSessionObservers(deps: SessionObserversDeps) {
     if (statusSources.get(sessionId)?.attachment === attachment) return
     stopStatus(sessionId)
     const owner = deps.agentState
-    if (!adapter?.statusReducer || !attachment.onStatus || !owner) return
+    if (!attachment.onStatus) return
+    const detail = deps.agentDetails?.open(sessionId)
     // After a restart, or on a renewed connection, it goes on from the last known state.
-    let state = owner.readAgent(sessionId)
-    const reducer = adapter.statusReducer(state)
+    let state = adapter?.statusReducer && owner ? owner.readAgent(sessionId) : undefined
+    const reducer = owner && adapter?.statusReducer?.(state)
+    if (!reducer && !detail) return
     let live = true
     let caughtUp = false
     const take = (next: AgentState | undefined): void => {
       if (next) state = next
-      if (caughtUp && state) owner.report(sessionId, state)
+      if (caughtUp && state) owner?.report(sessionId, state)
     }
     const now = () => new Date().toISOString()
     const off = attachment.onStatus((record) => {
+      detail?.status(record)
+      if (!reducer) return
       const first = !reducer.reported
       take(reducer.status(record, now()))
       if (!first) return
@@ -1724,10 +1730,14 @@ export function createSessionObservers(deps: SessionObserversDeps) {
     })
     statusSources.set(sessionId, {
       attachment,
-      onHook: (payload) => take(reducer.hook(payload, now())),
+      onHook: (payload) => {
+        detail?.hook(payload)
+        if (reducer) take(reducer.hook(payload, now()))
+      },
       stop() {
         live = false
         off()
+        detail?.clear()
       },
     })
   }

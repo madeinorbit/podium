@@ -273,6 +273,15 @@ export const TOPIC_KINDS = {
     id: SessionId,
     payload: recordOf('session').liveReadings['session.contextUse'].schema,
   },
+  'session.agentDetail': {
+    style: 'value',
+    producer: 'daemon',
+    visibility: 'session',
+    minIntervalMs: 1_000,
+    id: SessionId,
+    payload: recordOf('session').liveReadings['session.agentDetail'],
+    publish: recordOf('session').liveReadings['session.agentDetail'],
+  },
   /** What the session's agent does (POD-9448), a SAVED reading, live or last known. */
   'session.agentState': {
     style: 'value',

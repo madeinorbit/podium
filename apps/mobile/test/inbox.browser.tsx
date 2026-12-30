@@ -4,7 +4,7 @@ import { StoreProvider, useClientRuntime } from '@podium/client-core/react'
 import { createMemoryRouterWindow } from '@podium/client-core/router'
 import type { ClientRuntime } from '@podium/client-core/runtime-root'
 import { mobileInboxViews } from '@podium/client-graph/mobile-inbox'
-import { asUserId } from '@podium/model/browser'
+import { asSessionId, asUserId } from '@podium/model/browser'
 import type { PodiumTarget } from '@podium/protocol'
 import { Profiler, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -12,8 +12,10 @@ import { AuthStatusContext } from '../src/client/auth-context'
 import { attachMobilePool, useMobilePool } from '../src/client/mobile-pool'
 import { MobileShellProvider } from '../src/client/shell'
 import { IssueTargetSheet } from '../src/components/IssueTargetSheet'
+import { MoreVertical, SquareTerminal } from '../src/components/icons'
 import { PodiumLinkHost } from '../src/components/PodiumLinkHost'
 import { RefChip } from '../src/components/RefChip'
+import { SessionHeader } from '../src/components/SessionHeader'
 import { followPodiumLink } from '../src/lib/podium-link'
 import { IssuesScreen } from '../src/screens/IssuesScreen'
 import { ProposalScreeningScreen } from '../src/screens/ProposalScreeningScreen'
@@ -71,6 +73,7 @@ let owner: ClientRuntime,
 storeStats.enable()
 /** `?workOnly=1`: the Work list alone, filling the page, for the state recording. */
 const workOnly = new URLSearchParams(location.search).has('workOnly')
+const sessionOnly = new URLSearchParams(location.search).has('sessionOnly')
 function Pulse() {
   const data = usePulseFeed()
   pulseReady =
@@ -89,6 +92,23 @@ function Surface() {
   const [screen, setScreen] = useState(
     new URLSearchParams(location.search).get('scrollScreen') ?? 'work',
   )
+  if (sessionOnly)
+    return (
+      <div className="surface" style={{ height: '100vh' }}>
+        <SessionHeader
+          sessionId={asSessionId('synthetic-session-8')}
+          title="Search indexing"
+          subtitle="SYN-1008 · Claude Code"
+          onBack={() => {}}
+          actions={[
+            { label: 'Open terminal', icon: SquareTerminal, onPress: () => {} },
+            { label: 'Session actions', icon: MoreVertical, onPress: () => {} },
+          ]}
+        >
+          {null}
+        </SessionHeader>
+      </div>
+    )
   if (workOnly)
     return (
       <div className="surface" style={{ height: '100vh' }}>
@@ -204,7 +224,9 @@ const driver = {
     booting: pool ? mobileInboxViews(pool)?.booting() : null,
   }),
   ready: () =>
-    (workOnly || (pulseReady && !!document.querySelector('[data-testid="screening-card"]'))) &&
+    (sessionOnly ||
+      workOnly ||
+      (pulseReady && !!document.querySelector('[data-testid="screening-card"]'))) &&
     !!pool &&
     !mobileInboxViews(pool)?.booting(),
   reset() {

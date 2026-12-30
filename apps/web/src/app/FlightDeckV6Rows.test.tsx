@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 
 import { readFileSync, writeFileSync } from 'node:fs'
+import { feedAgent } from '@podium/client-core/demo'
+import { knownReading, LiveStore, unknownReading } from '@podium/client-core/live'
 import { observableFixtureKeys } from '@podium/client-core/test-support/ui'
 import type { RoutedUiState } from '@podium/client-core/ui-state'
 import { MissionScreen } from '@podium/client-graph/mission-screen'
@@ -141,6 +143,66 @@ async function open(
     ui.container.querySelector(`[data-flight-session="${id}"]`) as HTMLElement
   return { pool, screen, full: screen.full, actions, ui, task, fold, agent }
 }
+
+it('session.agentDetail is held only by a hover or an open session, never the deck list', async () => {
+  const f = await open()
+  const live = new LiveStore()
+  releases.push(() => live.dispose())
+  act(() => f.pool.bindLive(live))
+  fireEvent.click(f.fold())
+  const row = f.agent('helper')
+  expect(row).toBeTruthy()
+  const watching = () => live.watchedIds('session.agentDetail')
+  expect(watching()).toEqual([])
+  fireEvent.pointerEnter(row, { pointerType: 'mouse' })
+  expect(watching()).toEqual(['helper'])
+  const detail = { line: 'Bash bun run build', tasks: [] }
+  act(() => live.applyTopic('session.agentDetail', 'helper', knownReading(detail, NOW)))
+  expect(row.textContent).toContain(detail.line)
+  expect(f.agent().textContent).not.toContain(detail.line)
+  const task = { id: 'check', kind: 'command', title: 'Run checks' } as const
+  const waiting = { ...detail, tasks: [task] }
+  act(() => {
+    live.applyActivityFeed([
+      {
+        kind: 'snapshot',
+        entries: [
+          {
+            id: 'helper',
+            live: true,
+            busy: false,
+            activityAt: stamp,
+            agent: feedAgent({
+              state: 'idle',
+              outcome: 'done',
+              since: stamp,
+              waitingOn: { agents: 0, commands: 1, timers: 0 },
+            }),
+          },
+        ],
+      },
+    ])
+    live.applyTopic('session.agentDetail', 'helper', knownReading(waiting, NOW))
+  })
+  expect(row.textContent).toContain(task.title)
+  expect(row.textContent).not.toContain(detail.line)
+  act(() => live.applyTopic('session.agentDetail', 'helper', unknownReading(NOW, waiting)))
+  expect(row.textContent).not.toContain(task.title)
+  expect(row.textContent).not.toContain(detail.line)
+  fireEvent.pointerLeave(row)
+  expect(watching()).toEqual([])
+  f.ui.rerender(
+    <FlightDeckV6Rows
+      full={f.full}
+      scrollRef={createRef()}
+      {...f.actions}
+      activeSessionId="worker"
+    />,
+  )
+  expect(watching()).toEqual(['worker'])
+  f.ui.unmount()
+  expect(watching()).toEqual([])
+})
 
 it('issue pointer and keyboard open details and fold; session actions open the existing pane', async () => {
   const f = await open()

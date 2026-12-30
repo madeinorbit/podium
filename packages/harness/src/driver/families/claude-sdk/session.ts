@@ -145,6 +145,7 @@ export interface ClaudeSdkSessionDeps extends ServerSessionFramePorts {
   isSessionWorktree?(workdir: string, path: string): Promise<boolean>
   /** See `ClaudeSdkRuntimeHost.agentState`: the daemon's owner of it. */
   agentState?: ClaudeSdkRuntimeHost['agentState']
+  agentDetail?: ClaudeSdkRuntimeHost['agentDetail']
   /** Podium's annotation log (POD-6258): where items the CLI never writes to
    *  its JSONL are kept, for the daemon's read layer to weave back in. */
   annotations?: Pick<TranscriptAnnotationStore, 'append'>
@@ -269,6 +270,7 @@ export function createClaudeSdkSessionRuntime(deps: ClaudeSdkSessionDeps): Daemo
     },
     releaseEngines: () => deps.engine.releaseEngines(),
     ...(deps.agentState ? { agentState: deps.agentState } : {}),
+    ...(deps.agentDetail ? { agentDetail: deps.agentDetail } : {}),
     observeEngine: (sessionId, listener) =>
       deps.engine.observeEngine?.(sessionId, listener) ?? (() => {}),
     attachEngine: async (input) => await deps.engine.attachEngine?.(input),

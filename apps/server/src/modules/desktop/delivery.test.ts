@@ -106,6 +106,7 @@ function world() {
     'session.activity': {},
     'session.contextUse': {},
     'session.agentState': {},
+    'session.agentDetail': {},
     'session.desktop': desktopTopic,
     'session.murmurLabel': {},
   }
@@ -121,6 +122,7 @@ function world() {
   const ingress = createDaemonTopicIngress({
     producers,
     sinks: {
+      'session.agentDetail': () => {},
       'session.desktop': (_machine, payload, id) =>
         desktopTopic.receive(id, payload as DesktopTopicPublish),
       'checkout.changed': () => {},

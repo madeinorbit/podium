@@ -161,6 +161,7 @@ afterEach(() => {
 function daemon(world: ReturnType<typeof machine>) {
   const { claude, journal } = world
   const reports: AgentState[] = []
+  const detail = { tool: vi.fn(), finished: vi.fn(), replace: vi.fn(), clear: vi.fn() }
   let spawns = 0
   const engine = createClaudeEngineHost({
     facts: {
@@ -207,6 +208,7 @@ function daemon(world: ReturnType<typeof machine>) {
       attachKind: 'claude-code',
     },
     engine,
+    agentDetail: () => detail,
     agentState: {
       read: () => world.saved,
       report(_, state) {
@@ -226,6 +228,7 @@ function daemon(world: ReturnType<typeof machine>) {
   lives.push(runtime)
   return {
     runtime,
+    detail,
     reports,
     words: () => words(reports),
     spawns: () => spawns,
@@ -270,6 +273,44 @@ async function waitingChat() {
 }
 
 describe('the state of a chat', () => {
+  it('sends SDK tools and non-ambient task titles to live detail only', async () => {
+    const world = machine()
+    const life = daemon(world)
+    await life.start()
+    await life.say('go')
+    const input = { command: 'sleep 17' }
+    world.claude.says({
+      type: 'assistant',
+      message: { id: 'm', content: [{ type: 'tool_use', id: 'call', name: 'Bash', input }] },
+    })
+    expect(life.detail.tool).toHaveBeenCalledWith('call', 'Bash', input)
+    world.claude.says(
+      {
+        type: 'user',
+        message: { content: [{ type: 'tool_result', tool_use_id: 'call', content: '' }] },
+      },
+      {
+        ...lists(),
+        tasks: [
+          { task_id: 'a', task_type: 'local_bash', description: 'Wait for deployment' },
+          { task_id: 'b', task_type: 'remote_agent', description: 'Review tests' },
+          { task_id: 'c', task_type: 'local_agent', ambient: true, description: 'Housekeeping' },
+        ],
+      },
+      result,
+      says('idle'),
+    )
+    expect(life.detail.finished).toHaveBeenCalledWith('call')
+    expect(life.detail.replace).toHaveBeenCalledWith([
+      { id: 'a', kind: 'command', title: 'Wait for deployment' },
+      { id: 'b', kind: 'agent', title: 'Review tests' },
+    ])
+    expect(life.words().at(-1)).toBe('idle done +1/1')
+    expect(JSON.stringify([life.reports, world.journal.recorded(SESSION)])).not.toMatch(
+      /sleep 17|Wait for deployment|Review tests/,
+    )
+  })
+
   it('is what Claude says, from a turn over its command to the run Claude starts itself', async () => {
     const { world, first } = await waitingChat()
     expect(world.claude.env).toMatchObject({ CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' })

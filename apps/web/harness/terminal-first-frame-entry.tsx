@@ -30,6 +30,7 @@ const sessionId = asSessionId('first-frame')
 const userId = asUserId('first-frame-viewer')
 const issueId = asIssueId('reload-issue')
 const showIssue = new URLSearchParams(location.search).get('view') === 'issue'
+const showDetail = new URLSearchParams(location.search).has('detail')
 const replica = createReplicaFixture()
 const issue = makeIssue({
   id: issueId,
@@ -82,8 +83,8 @@ replica.applySnapshot('issuePanelStates', [
 replica.applySnapshot('sessions', [
   {
     sessionId,
-    title: 'Live geometry',
-    agentKind: 'codex',
+    title: showDetail ? 'Search indexing' : 'Live geometry',
+    agentKind: showDetail ? 'claude-code' : 'codex',
     cwd: '/workspace',
     status: 'live',
     machineId: 'fixture-machine',
@@ -152,6 +153,12 @@ function TerminalWithLateReading() {
         )
       }
       runInAction(() => {
+        if (showDetail)
+          runtime.live.applyTopic(
+            'session.agentDetail',
+            sessionId,
+            knownReading({ line: 'Bash bun run build', tasks: [] }, Date.now()),
+          )
         runtime.live.applyTopic(
           'session.terminalState',
           sessionId,

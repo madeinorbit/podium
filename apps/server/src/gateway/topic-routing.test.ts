@@ -51,6 +51,7 @@ function fixture(
     'session.activity': {},
     'session.contextUse': {},
     'session.agentState': {},
+    'session.agentDetail': {},
     'session.desktop': {},
     'session.murmurLabel': {},
   }
@@ -238,6 +239,7 @@ describe('daemon topic ingress', () => {
         'machine.metrics': vi.fn(),
         'machine.processes': vi.fn(),
         'checkout.changed': sink,
+        'session.agentDetail': vi.fn(),
         'session.desktop': vi.fn(),
       },
     })
@@ -264,6 +266,7 @@ describe('daemon topic ingress', () => {
       sinks: {
         'machine.metrics': sink,
         'checkout.changed': vi.fn(),
+        'session.agentDetail': vi.fn(),
         'machine.processes': vi.fn(),
         'session.desktop': vi.fn(),
       },
@@ -321,6 +324,7 @@ describe('revocation', () => {
         'session.activity': {},
         'session.contextUse': {},
         'session.agentState': {},
+        'session.agentDetail': {},
         'session.desktop': {},
         'session.murmurLabel': {},
       },

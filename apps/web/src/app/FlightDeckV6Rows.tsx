@@ -508,8 +508,16 @@ export const FlightDeckV6Session = observer(function FlightDeckV6Session({
   const [nativeOpen, setNativeOpen] = useState(false)
   const nativeId = useId()
   const pointed = useSessionHovered(session.sessionId)
+  const [hovered, setHovered] = useState(false)
+  const detail = active || hovered || pointed ? session.agentDetailText : undefined
   const natives = nativeSubagentRows(session)
   const name = sessionDisplayName(session)
+  const title = (
+    <span className="flight-v6-title">
+      {name}
+      {detail && <span className="text-[11px] font-normal text-text-dim"> · {detail}</span>}
+    </span>
+  )
   const seat = task.seat(session.sessionId)
   // The coordinator's card lists its native subagents openly; every other
   // session folds them behind a chip.
@@ -522,6 +530,10 @@ export const FlightDeckV6Session = observer(function FlightDeckV6Session({
       className="flight-v6-session"
       data-selected={active}
       data-pointed={pointed}
+      onPointerEnter={(event) => {
+        if (event.pointerType !== 'touch') setHovered(true)
+      }}
+      onPointerLeave={() => setHovered(false)}
       data-seat={seat}
       data-word={session.standing.stale ? 'unknown' : session.word}
       data-tip-anchor={task.isRoot ? undefined : TEAM_FORMS_SESSION_ANCHOR}
@@ -542,7 +554,7 @@ export const FlightDeckV6Session = observer(function FlightDeckV6Session({
             className="flight-v6-session-open deck-agent"
             data-pressable
             aria-pressed={active}
-            title={[name, session.displayRef, seat, session.standingLabel]
+            title={[name, session.displayRef, seat, session.standingLabel, detail]
               .filter(Boolean)
               .join(' · ')}
             onClick={() => onOpen(false)}
@@ -562,7 +574,7 @@ export const FlightDeckV6Session = observer(function FlightDeckV6Session({
             <SessionEngine session={session} />
             {seat === 'coordinator' ? (
               <span className="flight-full-coordinator-identity">
-                <span className="flight-v6-title">{name}</span>
+                {title}
                 <span className="flight-full-coordinator-caption">
                   <span>Coordinator</span>
                   <span className="flight-v6-ref">{session.displayRef}</span>
@@ -570,7 +582,7 @@ export const FlightDeckV6Session = observer(function FlightDeckV6Session({
               </span>
             ) : (
               <>
-                <span className="flight-v6-title">{name}</span>
+                {title}
                 <span className="flight-v6-ref">{session.displayRef}</span>
                 {seat !== 'worker' && (
                   <span className="flight-v6-role">

@@ -20,9 +20,11 @@ import {
   type DurableAttachment,
   type StatusRecord,
 } from '@podium/process/screen'
+import { topicKey } from '@podium/protocol'
 import type { RuntimeEvent } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createAgentStateOwner } from './agent-state'
+import { AgentDetails } from './agent-state/detail'
 import { openGate } from './agent-state/testing'
 import {
   type AgentStateReportBody,
@@ -35,6 +37,7 @@ import {
   testReportStore,
 } from './fixtures/report-store'
 import { createSessionObservers } from './session-observers'
+import { TopicWatchRegistry } from './topics/watch-registry'
 
 const SESSION = asSessionId('podium-status')
 const FIXTURES = new URL(
@@ -125,7 +128,9 @@ function daemonAt(dir: string, generation: number) {
       observerGeneration: generation,
       cursor: { segmentId: 'driver', components: { seq: ++seq } },
     } as unknown as RuntimeEvent)
+  const agentDetails = new AgentDetails()
   const observers = createSessionObservers({
+    agentDetails,
     send: vi.fn(),
     homeDir: dir,
     onTranscriptDirty: vi.fn(),
@@ -149,6 +154,7 @@ function daemonAt(dir: string, generation: number) {
   }
   return {
     owner,
+    agentDetails,
     observers,
     reports,
     settle,
@@ -278,6 +284,37 @@ describe('a Claude terminal that reports itself', () => {
     expect(daemon.owner.readAgent(SESSION)?.waitingOn?.commands).toBe(1)
     await daemon.stop()
   })
+})
+
+it('session.agentDetail follows terminal hook arguments and OSC child titles separately from state', async () => {
+  const { host, daemon } = await started()
+  const registry = new TopicWatchRegistry()
+  const sent: unknown[] = []
+  daemon.agentDetails.register(registry, ({ payload }) => sent.push(payload))
+  const key = topicKey('session.agentDetail', SESSION)
+  try {
+    host.report('state=working:app=claude-code')
+    daemon.observers.onHookPayload(SESSION, {
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Bash',
+      tool_input: { command: 'sleep 17' },
+    })
+    registry.apply(key, true)
+    expect(sent).toEqual([{ line: 'Bash sleep 17', tasks: [] }])
+    registry.reset()
+    daemon.observers.onHookPayload(SESSION, { hook_event_name: 'PostToolUse' })
+    host.report('state=working:id=job:title=' + Buffer.from('Run checks').toString('base64'))
+    registry.apply(key, true)
+    expect(sent.at(-1)).toEqual({
+      line: null,
+      tasks: [{ id: 'job', kind: 'command', title: 'Run checks' }],
+    })
+    await daemon.settle()
+    expect(JSON.stringify(daemon.reports)).not.toMatch(/sleep 17|Run checks/)
+  } finally {
+    registry.reset()
+    await daemon.stop()
+  }
 })
 
 it('a session that never reports keeps the old detection', async () => {

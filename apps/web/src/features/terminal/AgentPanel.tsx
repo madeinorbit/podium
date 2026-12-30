@@ -9,7 +9,7 @@ import {
   useUi,
 } from '@podium/client-core/react'
 import { effectivePanelMode, type PanelMode } from '@podium/client-core/ui-state'
-import type { MobxPool } from '@podium/client-graph'
+import type { MobxPool, SessionModel } from '@podium/client-graph'
 import { observer } from '@podium/client-graph/react'
 import { startLine } from '@podium/client-graph/sandbox-view'
 import { paneHandingOffTo } from '@podium/client-graph/session-pane'
@@ -133,6 +133,15 @@ type DesktopSessionGlobals = {
   __PODIUM_FOCUS_SESSION_PROMPT__?: () => void
   __PODIUM_TOGGLE_SESSION_VIEW__?: () => void
 }
+
+const AgentDetailLine = observer(function AgentDetailLine({ session }: { session: SessionModel }) {
+  const text = session.agentDetailText
+  return text ? (
+    <span className="min-w-0 truncate" title={text}>
+      {text}
+    </span>
+  ) : null
+})
 
 export const AgentPanel = observer(function AgentPanel({
   sessionId,
@@ -747,7 +756,7 @@ export const AgentPanel = observer(function AgentPanel({
               {session.machineName}
             </Badge>
           )}
-          {}
+          {active && session && pool && <AgentDetailLine session={pool.sessionObject(sessionId)} />}
           <span className="ml-auto inline-flex flex-none items-center gap-2">
             {/* Who else is on this session [POD-1535] — ADR 7's rooms, surfaced.
               Renders in every session state (a watcher may be reading an

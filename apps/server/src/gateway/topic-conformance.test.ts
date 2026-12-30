@@ -32,6 +32,18 @@ import type { ClientConn } from './client-registry'
 
 const VALUE_CASES = [
   {
+    kind: 'session.agentDetail',
+    id: SESSION,
+    hiddenId: OTHER_SESSION,
+    revocable: true,
+    prepare: async (world) => await world.attachDaemon(),
+    produce: async (world) => {
+      world.daemon.sample()
+      await settle()
+    },
+    describeValue: (value) => value.line ?? '',
+  } satisfies TopicConformanceCase<'session.agentDetail'>,
+  {
     kind: 'session.contextUse',
     id: SESSION,
     hiddenId: OTHER_SESSION,
@@ -372,6 +384,24 @@ describe('POD-5800 acceptance across the chain', () => {
   afterEach(() => {
     world?.dispose()
     vi.useRealTimers()
+  })
+
+  it('session.agentDetail drops even a pending update when the machine disconnects', async () => {
+    world = await createTopicWorld()
+    await world.attachDaemon()
+    const held = holdTopic(await world.client(), 'session.agentDetail', SESSION)
+    await settle()
+    expect(held.states.at(-1)?.status).toBe('value')
+    world.daemon.sample()
+    await settle()
+    await world.detachDaemon()
+    await settle()
+    expect(held.states.at(-1)?.status).toBe('unknown')
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(held.states.at(-1)?.status).toBe('unknown')
+    const next = holdTopic(await world.client(), 'session.agentDetail', SESSION)
+    await settle()
+    expect(next.states.at(-1)?.status).toBe('unknown')
   })
 
   it('with no subscriber a capable daemon sends no host-metric frames during a full sampling interval', async () => {

@@ -126,9 +126,11 @@ export function KindIcon({
  */
 export function WorkerLabel({
   session,
+  detail,
   chip = false,
 }: {
   session: SessionView
+  detail?: string
   /** Wrap the kind icon in the 20px agent chip (work-list agent rows). */
   chip?: boolean
 }): JSX.Element {
@@ -168,7 +170,7 @@ export function WorkerLabel({
           ellipsis — it paints straight over the ref and the state beside it. */}
       <span
         className="worker-name min-w-0 overflow-hidden text-ellipsis whitespace-nowrap"
-        title={name}
+        title={detail ? `${name} · ${detail}` : name}
       >
         {name}
       </span>

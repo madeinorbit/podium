@@ -91,7 +91,12 @@ import type { FeedPosition } from '../gateway/feed-position'
 import { MemberAccessFollower } from '../gateway/member-access-follower'
 import { PresenceRouting } from '../gateway/presence-routing'
 import { createDaemonTopicIngress } from '../gateway/topic-ingress'
-import { daemonTopicProducer, type TopicProducers, TopicRouting } from '../gateway/topic-routing'
+import {
+  agentDetailProducer,
+  daemonTopicProducer,
+  type TopicProducers,
+  TopicRouting,
+} from '../gateway/topic-routing'
 import type { MemberCredentials } from '../identity/member-credentials'
 import { type BuildInstallationServices, buildInstallationServices } from '../installation-services'
 import { composeWorkspaceLedger, type WorkspaceLedger } from '../ledger-composition'
@@ -1551,6 +1556,17 @@ export class SessionRegistry {
       },
     })
     this.offMemoryRefreshes.push(() => savedReadings.dispose())
+    const agentDetail = agentDetailProducer({
+      machineOf: (id) => {
+        const session = liveSessions.get(asSessionId(id))
+        return session?.status === 'live' || session?.status === 'starting'
+          ? session.machineId
+          : undefined
+      },
+      supportsTopics: (machineId) => machines.daemonSupports(machineId, CAP_TOPICS_V1),
+      send: (machineId, frame) => machines.toMachine(machineId, frame),
+      publish: (id, value) => topicPublish.read().publish('session.agentDetail', id, value),
+    })
     const desktopTopic = new DesktopTopic({
       machineOf: (id) => liveSessions.get(asSessionId(id))?.machineId,
       online: (machineId) => machines.linkedHere(machineId),
@@ -1618,6 +1634,7 @@ export class SessionRegistry {
       'session.activity': savedReadings.producer('session.activity'),
       'session.contextUse': savedReadings.producer('session.contextUse'),
       'session.agentState': savedReadings.producer('session.agentState'),
+      'session.agentDetail': agentDetail,
       // A Concertmaster's desktop (POD-7526): produced by the live session's
       // machine while someone watches.
       'session.desktop': desktopTopic,
@@ -1707,8 +1724,17 @@ export class SessionRegistry {
     })
     this.bus.on('machine.disconnected', ({ machineId }) => {
       machineConditions.changed(machineId)
+      agentDetail.disconnected(machineId)
       processTopic.unavailable(machineId)
     })
+    this.bus.on('session.statusChanged', ({ sessionId }) => agentDetail.changed(sessionId))
+    this.bus.on('session.exited', ({ sessionId }) => agentDetail.changed(sessionId))
+    this.offMemoryRefreshes.push(
+      localRefreshOf(this.store).on(['session'], (change) => {
+        if ('all' in change) agentDetail.recheck()
+        else for (const id of change.ids) agentDetail.changed(id)
+      }),
+    )
     // WHERE THE FEED STANDS, WITHOUT A SOCKET (POD-7766, design 9): the HTTP catch-up, the
     // write receipt and the live feed answer identity, floor and access moves from one unit.
     const feedPosition = data.serving
@@ -4108,6 +4134,7 @@ export class SessionRegistry {
               processTopic.receive(id, payload as HostMemoryBreakdown),
             'session.desktop': (_machine, payload, id) =>
               desktopTopic.receive(id, payload as DesktopTopicPublish),
+            'session.agentDetail': (_machine, payload, id) => agentDetail.receive(id, payload),
             'machine.metrics': (machineId, payload) => {
               const sample = payload as import('@podium/model').HostMetricsWire
               void Promise.resolve(hostMetrics.onHostMetrics(machineId, sample)).catch(
