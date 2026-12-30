@@ -294,8 +294,9 @@ describe('daemon frames, the rest: pinned statement counts at 5 and 200', () => 
     // POD-8225 (52c1998612): the applied value report's durable per-key receipt upsert in
     // `machine_report_values`, required for safe parked-report replay: +1 on both engines
     // (sqlite 22 -> 23, pg 20 -> 21).
-    sqlite: 23,
-    pg: 21,
+    // POD-9336: sandboxSignInReported checks cloud_machines once on every report.
+    sqlite: 24,
+    pg: 22,
     reason:
       "Postgres's log tail runs the change's catch-up reads (changes with prior, the machine record) after the operation; SQLite's in-process wake runs them inside it.",
   } as const
@@ -354,7 +355,8 @@ describe('daemon frames, the rest: pinned statement counts at 5 and 200', () => 
       // Equal inventory now also checks both credential completion tables (3 -> 5).
       // POD-8225 (52c1998612): the second report has a new seq, so it applies again and stamps
       // its durable per-key receipt in `machine_report_values`: 5 -> 6.
-      6,
+      // The sandbox sign-in check runs even for identical inventory (POD-9336).
+      7,
     )
   })
 
