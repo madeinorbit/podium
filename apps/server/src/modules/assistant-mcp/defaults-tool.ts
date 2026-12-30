@@ -65,7 +65,7 @@ export const SET_DEFAULTS_TOOL: AssistantTool = {
   name: 'set_defaults',
   title: 'Remember what tasks run with',
   description:
-    'Remember the machine, agent, model or effort for all later tasks from this connection. Only when the person asks for it to be remembered ("always use flatblock with Astra on high"); for one task, name them in start_task instead. start_task then uses them by itself, so never pass them again. What you do not name stays as it was; clear forgets. The answer is what is remembered now.',
+    'Remember the machine, agent, model or effort for all later tasks from this connection. Only when the person asks for it to be remembered ("always use flatblock with Astra on high"); for one task, name them in start_task instead. start_task then uses them by itself, so never pass them again. It holds for every repository. What a start_task names always wins: a model remembered for one agent is never used with another, and a profile named there brings its own agent, model and effort. What is remembered comes before the profile set for you in Settings. What you do not name here stays as it was; clear forgets. The answer is what is remembered now.',
   inputSchema: {
     type: 'object',
     properties: {

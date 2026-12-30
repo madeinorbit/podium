@@ -32,7 +32,18 @@ function Probe({ id = machineId, cloud }: { id?: typeof machineId; cloud?: boole
     </div>
   )
 }
-function replica() {
+function AnyMachineProbe() {
+  const { catalog, status } = useModelCatalogState()
+  const labels = (kind: string) => catalog[kind]?.map((model) => model.label).join(', ')
+  return (
+    <div>
+      <span data-testid="status">{status}</span>
+      <span data-testid="codex">{labels('codex')}</span>
+      <span data-testid="claude">{labels('claude-code')}</span>
+    </div>
+  )
+}
+function replica({ hosted = false } = {}) {
   let rows: MachineAccessWire[] = []
   const listeners = new Set<() => void>()
   let cursor: number | null = null
@@ -47,7 +58,12 @@ function replica() {
   return {
     api,
     listeners,
-    publish(id: typeof machineId, snapshot?: MachineModelCatalog, use = 'granted') {
+    publish(
+      id: typeof machineId,
+      snapshot?: MachineModelCatalog,
+      use = 'granted',
+      extra: Partial<MachineAccessWire> = {},
+    ) {
       cursor = 1
       rows = [
         ...rows.filter((row) => row.machineId !== id),
@@ -55,7 +71,8 @@ function replica() {
           userId: asUserId('person'),
           use,
           machineId: id,
-          hostsServer: id === machineId,
+          hostsServer: !hosted && id === machineId,
+          ...extra,
           ...(snapshot ? { machineModels: snapshot } : {}),
         } as MachineAccessWire,
       ]
@@ -85,6 +102,55 @@ describe('saved model lists in the client store', () => {
     expect(screen.getByText('New')).toBeTruthy()
     act(() => f.publish(otherId, { ...saved(otherId, 'Denied'), fetchedAt: 3 }, 'denied'))
     expect(screen.getByText('Old')).toBeTruthy()
+  })
+
+  it('without a chosen machine, reads the machine that hosts the server', () => {
+    const f = replica()
+    activeReplica = f.api
+    f.publish(machineId, saved(machineId, 'Host'))
+    f.publish(otherId, { ...saved(otherId, 'Other'), fetchedAt: 2 })
+    render(<AnyMachineProbe />)
+    expect(screen.getByTestId('codex').textContent).toBe('Host')
+  })
+
+  it('without a chosen machine on hosted Podium, offers what my machines reported', () => {
+    const f = replica({ hosted: true })
+    activeReplica = f.api
+    f.publish(machineId, {
+      machineId,
+      byAgent: {
+        codex: [{ value: 'old', label: 'Old' }],
+        'claude-code': [{ value: 'opus', label: 'Opus' }],
+      },
+      fetchedAt: 1,
+    })
+    // The newer report has no Claude models: the older machine still supplies them.
+    f.publish(otherId, {
+      machineId: otherId,
+      byAgent: { codex: [{ value: 'new', label: 'New' }], 'claude-code': [] },
+      fetchedAt: 2,
+    })
+    // Neither a sandbox image nor somebody else's machine outranks my own.
+    const sandbox = asMachineId('sandbox')
+    f.publish(sandbox, { ...saved(sandbox, 'Sandbox'), fetchedAt: 3 }, 'granted', { sandbox: true })
+    const denied = asMachineId('denied')
+    f.publish(denied, { ...saved(denied, 'Denied'), fetchedAt: 4 }, 'denied')
+
+    render(<AnyMachineProbe />)
+    expect(screen.getByTestId('status').textContent).toBe('ready')
+    expect(screen.getByTestId('codex').textContent).toBe('New')
+    expect(screen.getByTestId('claude').textContent).toBe('Opus')
+
+    act(() => f.publish(otherId, { ...saved(otherId, 'Newest'), fetchedAt: 5 }))
+    expect(screen.getByTestId('codex').textContent).toBe('Newest')
+  })
+
+  it('without a chosen machine on hosted Podium, is unavailable until one reports', () => {
+    const f = replica({ hosted: true })
+    activeReplica = f.api
+    f.publish(machineId)
+    render(<AnyMachineProbe />)
+    expect(screen.getByTestId('status').textContent).toBe('unavailable')
   })
 
   it('updates mounted pickers when a model report reaches sync, with no request or timer', async () => {

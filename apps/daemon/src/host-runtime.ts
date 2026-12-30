@@ -2654,6 +2654,7 @@ export async function createDaemonHostRuntime(args: {
           sendBind(ctx, { sessionId, ...facts }),
         restateAgentState: (sessionId) => args.agentState?.restate(sessionId),
         onOutcome: (listener) => held.onOutcome(listener),
+        onMissing: (id, check) => held.onMissing(id, check),
         placeConversation: (request) => placeConversationHere(ctx, request),
         conversationGone: (session) => conversationGone(ctx, session),
         startMaterial: (request, signal) => startMaterial.fetch(request, signal),
@@ -2663,7 +2664,7 @@ export async function createDaemonHostRuntime(args: {
           const phase = args.agentState?.current(sessionId)?.phase
           return phase === 'working' || phase === 'compacting'
         },
-        alive: (sessionId) => sessionProcessAlive(sessionId),
+        alive: (sessionId, label) => sessionProcessAlive(sessionId, label),
         release: (sessionId) => held.release(sessionId),
         endProcess: (sessionId, durableLabel) => endSessionProcess(ctx, sessionId, durableLabel),
         sawTransition: async (sessionId, transitionId) =>
@@ -2894,7 +2895,7 @@ export async function createDaemonHostRuntime(args: {
   let currentBindingFacts: BindingConfirmations | undefined
   /** Whether a process of session `id` still runs: its terminal, its
    *  driver's handle, its journalled server process, or its durable host. */
-  const sessionProcessAlive = async (id: SessionId): Promise<boolean> => {
+  const sessionProcessAlive = async (id: SessionId, label?: string): Promise<boolean> => {
     // A headless session's running turn answers through its driver
     // handle below, like every other contract session.
     if (sessions.get(id)?.terminal?.kind === 'headed') return true
@@ -2910,7 +2911,7 @@ export async function createDaemonHostRuntime(args: {
         if ((error as NodeJS.ErrnoException).code !== 'ESRCH') return true
       }
     }
-    return (await durable?.has(sessions.get(id)?.label ?? ctx.durableLabelFor(id))) ?? false
+    return (await durable?.has(label ?? sessions.get(id)?.label ?? ctx.durableLabelFor(id))) ?? false
   }
   bindingStore.setSourceProcessProbe(sessionProcessAlive)
   // Quarantined bindings are cleaned up on the daemon's own timer, link or no

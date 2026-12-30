@@ -53,7 +53,13 @@ import type { WorkspaceLimits } from '../../plugins'
 import type { SessionStore } from '../../store'
 import type { CloudMachineRow } from '../../store/cloud-machines'
 import { type JobKinds, jobKinds } from '../jobs/kinds'
-import { admitStart, CAPACITY_CHECK_MS, providerFull, waitForProvider } from './capacity'
+import {
+  admitStart,
+  CAPACITY_CHECK_MS,
+  offersFor,
+  PREFERRED_CREATE,
+  waitForProvider,
+} from './capacity'
 import { judgeSandbox } from './end'
 import {
   CLOUD_MACHINE_JOBS,
@@ -110,7 +116,7 @@ type CallOutcome =
       readonly operation: CloudOperation
     }
   | { readonly kind: 'no-runtime' }
-  | { readonly kind: 'full' }
+  | { readonly kind: 'full'; readonly reason: string | undefined }
   | { readonly kind: 'lost' }
   | { readonly kind: 'refused'; readonly code: string; readonly reason: string }
 
@@ -180,7 +186,9 @@ async function callControlPlane(
     if (row.runtimeRef === null || replaces !== undefined) {
       if (kind === 'sleep' || kind === 'delete') return { kind: 'no-runtime' }
       const machine = await store.machines.getMachine(row.machineId)
-      const asked = replaces === undefined ? row.provider : row.requestedProvider
+      // Admission persisted this generation's choice, including for a
+      // replacement. Replays must send the same provider with the same key.
+      const asked = row.provider
       const created = await provider.createMachine(
         {
           tenantId,
@@ -215,7 +223,7 @@ async function callControlPlane(
     if (!(error instanceof CloudControlPlaneError)) throw error
     if (error.status === 404) return { kind: 'lost' }
     if ((kind === 'create' || kind === 'wake') && error.code === 'no-capacity')
-      return { kind: 'full' }
+      return { kind: 'full', reason: error.reason }
     if (error.code === 'quota_exceeded') {
       return { kind: 'refused', code: 'limit', reason: error.reason ?? CLOUD_AT_CAPACITY }
     }
@@ -248,6 +256,7 @@ async function storeOutcome(
   const at = new Date(now()).toISOString()
   const row = await store.cloudMachines.get(machineId)
   if (row === undefined) return
+  const preferred = kind === 'create' && row.requestedProvider === null && row.provider !== null
   if (outcome.kind === 'operation') {
     if (outcome.replaces !== undefined)
       await store.cloudMachines.clearRuntimeRef(machineId, outcome.replaces)
@@ -269,7 +278,7 @@ async function storeOutcome(
       return
     }
     const { operation } = outcome
-    const operationKind = saveWake ?? operation.kind
+    const operationKind = saveWake ?? (preferred ? PREFERRED_CREATE : operation.kind)
     await store.cloudMachines.setOperation(machineId, row.generation, {
       ref: operation.id,
       kind: operationKind,
@@ -302,10 +311,11 @@ async function storeOutcome(
     case 'full':
       await waitForProvider(
         store,
-        row,
+        preferred ? { ...row, operationKind: PREFERRED_CREATE } : row,
         kind === 'create' ? 'create' : 'wake',
         at,
         saveWake === SAVE_WAKE.auto ? true : undefined,
+        outcome.reason,
       )
       return
     case 'no-runtime':
@@ -541,7 +551,7 @@ export function defineCloudMachineJobs(
               throw error
             }
             if (ctx.signal.aborted) return { again: { delayMs: 0 } }
-            const full = await providerFull(provider, before)
+            const offers = await offersFor(provider, before)
             const admitted = await ctx.checkpoint(async () => {
               const row = await store.cloudMachines.get(id)
               if (!row || !current(row, kind, generation) || row.operationRef) return 'stale'
@@ -557,7 +567,7 @@ export function defineCloudMachineJobs(
                 row,
                 kind === 'delete' ? 'wake' : kind,
                 limits ?? undefined,
-                full,
+                offers,
                 at,
               )
             })

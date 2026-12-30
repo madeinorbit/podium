@@ -240,7 +240,11 @@ export const READ_MESSAGES_TOOL: AssistantTool = {
     properties: {
       task: { type: 'string' },
       url: { type: 'string', description: 'The conversation in Podium, for the person.' },
-      conversation: { ...NULLABLE_TEXT, description: 'The conversation shown; null when none.' },
+      session: {
+        ...NULLABLE_TEXT,
+        description: 'Whose conversation this is, by its id in conversations; null when none.',
+      },
+      conversation: { ...NULLABLE_TEXT, description: 'The old name of session.' },
       messages: {
         type: 'array',
         description: 'Oldest first.',
@@ -283,7 +287,7 @@ export const READ_MESSAGES_TOOL: AssistantTool = {
         },
       },
     },
-    required: ['task', 'url', 'conversation', 'messages', 'older', 'conversations'],
+    required: ['task', 'url', 'session', 'conversation', 'messages', 'older', 'conversations'],
   },
   annotations: { title: 'Read a task’s conversation', ...READ_ONLY },
   async run(args, ctx) {
@@ -320,6 +324,7 @@ export const READ_MESSAGES_TOOL: AssistantTool = {
     const structured = {
       task: report.displayRef,
       url: session ? linkOf(session.sessionId) : issueUrl(ctx, report.displayRef),
+      session: session?.sessionId ?? null,
       conversation: session?.sessionId ?? null,
       messages: page.said,
       ...(full ? { nextOffset: full.nextOffset } : {}),

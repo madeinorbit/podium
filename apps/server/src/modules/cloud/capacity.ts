@@ -9,6 +9,7 @@ import type { CloudRuntimeProvider } from '../../cloud-runtime'
 import type { WorkspaceLimits } from '../../plugins'
 import type { SessionStore } from '../../store'
 import type { CloudMachineRow } from '../../store/cloud-machines'
+import { deleteByItself } from './end-refs'
 import { CLOUD_MACHINE_JOBS, CloudMachineJobPayload, scheduleCloudMachineJob } from './jobs-refs'
 
 type Start = CloudCapacityWait['kind']
@@ -18,6 +19,27 @@ type Place = Awaited<ReturnType<SessionStore['cloudMachines']['places']>>[number
 // Plan changes and a host gaining room have no callback. A normal job due
 // time keeps the wait alive indefinitely without spending the failure budget.
 export const CAPACITY_CHECK_MS = 30_000
+
+// An automatic create with a disk we could free tries the preferred
+// provider alone first. Keep the distinction through the operation report.
+export const PREFERRED_CREATE = 'create-preferred'
+
+/** The first provider did not work out and there is no disk we can
+ * release for it. Keep the reservation, with a fresh key for automatic
+ * placement. Running admission again here could pin it all over again. */
+export async function fallBack(store: SessionStore, row: CloudMachineRow, at: string) {
+  const { machineId } = row
+  const generation = await store.cloudMachines.setDesired(machineId, 'awake', row.generation)
+  if (generation === undefined) return
+  await store.cloudMachines.observe(machineId, {
+    provider: null,
+    powerObserved: 'provisioning',
+    observedAt: at,
+    failureCode: null,
+    failureReason: null,
+  })
+  await scheduleCloudMachineJob(store, 'create', machineId, generation)
+}
 
 export async function queueStart(
   store: SessionStore,
@@ -37,14 +59,31 @@ export async function waitForProvider(
   kind: Start,
   at: string,
   byItself?: true,
+  failure?: string | null,
 ) {
   const id = row.machineId
   const saving = row.powerDesired === 'deleted'
+  const provider = kind === 'wake' ? row.provider : (row.requestedProvider ?? row.provider)
+  // The control plane also reports an inaccessible host or a missing image
+  // as no-capacity. Only an actual shortage can justify losing a warm disk.
+  const full = !failure || /full|no (room|capacity)|at capacity|cannot start another/i.test(failure)
+  let release = provider && (await store.cloudMachines.releaseSince(provider, row.observedAt))
+  if (provider && full && !release) {
+    const unused = await store.cloudMachines.oldestUnused(provider)
+    if (unused) {
+      await deleteByItself(store, unused)
+      release = 'releasing'
+    }
+  }
+  // Another use may have taken the disk before the refusal came back.
+  // Return an automatic start to normal placement immediately in that case.
+  if (row.operationKind === PREFERRED_CREATE && !release) return await fallBack(store, row, at)
   const generation = await store.cloudMachines.setDesired(id, row.powerDesired, row.generation)
   if (generation === undefined) return
   await store.cloudMachines.observe(id, {
     powerObserved: kind === 'create' ? 'provisioning' : 'asleep',
-    observedAt: at,
+    // Keep the start of the refused attempt as the fence for concurrent releases.
+    observedAt: release ? row.observedAt : at,
     failureCode: null,
     failureReason: null,
   })
@@ -55,29 +94,28 @@ export async function waitForProvider(
     row.startOrder,
   )
   await scheduleCloudMachineJob(store, saving ? 'delete' : kind, id, generation, {
-    delayMs: CAPACITY_CHECK_MS,
+    delayMs: release === 'released' ? 0 : CAPACITY_CHECK_MS,
     byItself,
   })
   // Other members can still make progress on a different provider.
   await advanceQueue(store)
 }
 
-/** A provider that explicitly reports no room need not create and discard
- * another runtime every check. An absent offer leaves placement to the API. */
-export async function providerFull(provider: CloudRuntimeProvider, row: CloudMachineRow) {
-  // Capabilities describe a new sandbox, including its disk reservation.
-  // A wake reuses its disk, so ask the provider to wake it on each retry.
-  if (row.capacityWait?.reason !== 'provider' || row.capacityWait.kind === 'wake') return false
+/** Capabilities are a cached sample for one size. Use them for provider
+ * order and to throttle retries, never as authority to delete a disk. */
+export async function offersFor(provider: CloudRuntimeProvider, row: CloudMachineRow) {
+  if (row.capacityWait?.kind !== 'create') return
   const requested = row.requestedProvider
-  // A transient read failure must not spend the lifecycle job's finite
-  // retry budget. Keep the ticket and try the capability check again.
+  if (requested && row.capacityWait.reason !== 'provider') return
   const capabilities = await provider.capabilities().catch(() => undefined)
-  if (!capabilities) return true
-  const { providers } = capabilities
-  const matching = providers.filter(
+  if (!capabilities) return { full: row.capacityWait.reason === 'provider' }
+  const matching = capabilities.providers.filter(
     (p) => (!requested || p.id === requested) && p.sizes.includes(row.size),
   )
-  return matching.length > 0 && !matching.some((p) => p.available)
+  return {
+    first: matching[0]?.id,
+    full: matching.length > 0 && !matching.some((p) => p.available),
+  }
 }
 
 interface Member {
@@ -164,8 +202,22 @@ async function expedite(store: SessionStore, next?: Place) {
 }
 
 /** A place was freed. Do not wait for the next plan check. */
-export async function advanceQueue(store: SessionStore) {
-  await expedite(store, queue(await store.cloudMachines.places()).next)
+export async function advanceQueue(store: SessionStore, released?: string | null) {
+  const places = await store.cloudMachines.places()
+  // Provider waits normally step aside. Give the first matching ticket
+  // another look immediately when a disk actually goes away.
+  const waiting = released
+    ? places
+        .filter(
+          (p) =>
+            p.capacityWait?.reason === 'provider' &&
+            (p.capacityWait.kind === 'wake'
+              ? p.provider === released
+              : !p.requestedProvider || p.requestedProvider === released),
+        )
+        .sort((a, b) => (a.startOrder ?? 0) - (b.startOrder ?? 0))[0]
+    : undefined
+  await expedite(store, waiting ?? queue(places).next)
 }
 
 /** The caller holds the workspace lock and checked the generation. */
@@ -174,7 +226,7 @@ export async function admitStart(
   row: CloudMachineRow,
   kind: Start,
   limits: Limits,
-  full: boolean,
+  offers: Awaited<ReturnType<typeof offersFor>>,
   at: string,
 ): Promise<boolean> {
   const { machineId, generation, capacityWait: before } = row
@@ -183,14 +235,30 @@ export async function admitStart(
   const { members, awake, next } = queue(places, limits, machineId)
   const member = members.get(row.createdByUserId)?.awake ?? 0
   let wait: CloudCapacityWait | undefined
-  if (full) wait = { kind, reason: 'provider' }
-  else if (limits && awake >= limits.awakePerWorkspace)
+  let provider = kind === 'create' ? row.requestedProvider : row.provider
+  if (limits && awake >= limits.awakePerWorkspace)
     wait = { kind, reason: 'limit', awake, limit: limits.awakePerWorkspace }
   else if (limits && member >= limits.awakePerMember)
     wait = { kind, reason: 'limit', awake: member, limit: limits.awakePerMember }
   else if (next?.machineId !== machineId) {
     wait = { kind, reason: 'turn' }
     await expedite(store, next)
+  } else {
+    const first = provider ?? offers?.first
+    const release = first && (await store.cloudMachines.releaseSince(first, row.observedAt))
+    // Once a disk is free, retry even if the cached offer is still full.
+    // A competing request may win that disk, so prefer the first provider
+    // as long as it still has another we could release.
+    if (release === 'releasing') wait = { kind, reason: 'provider' }
+    else if (kind === 'create') {
+      const retry = before.reason === 'provider'
+      const canFree =
+        first &&
+        (!provider || (retry && offers?.full)) &&
+        (await store.cloudMachines.oldestUnused(first))
+      if (canFree) provider = first
+      else if (!release && retry && offers?.full) wait = { kind, reason: 'provider' }
+    }
   }
   if (wait) {
     if (wait.reason !== before.reason || wait.awake !== before.awake || wait.limit !== before.limit)
@@ -200,6 +268,7 @@ export async function admitStart(
   await store.cloudMachines.setCapacity(machineId, generation, null, row.startOrder)
   // Operation timeouts start here. Time in the queue is unbounded.
   await store.cloudMachines.observe(machineId, {
+    provider,
     powerObserved: kind === 'create' ? 'provisioning' : 'waking',
     observedAt: at,
     failureCode: null,

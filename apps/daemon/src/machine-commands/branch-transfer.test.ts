@@ -19,7 +19,7 @@ import {
   BranchTipsCommandResult,
   type BranchTransferFacts,
 } from '@podium/protocol/daemon'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { type BranchTransferDeps, branchTransferKinds } from './branch-transfer'
 import type { CommandRunContext, CommandRunOutcome } from './kinds'
 
@@ -40,6 +40,7 @@ const temp = (name: string) => {
   return path
 }
 afterEach(() => {
+  vi.unstubAllEnvs()
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
@@ -296,6 +297,79 @@ describe('branch transfer kinds', () => {
       BranchImportCommandResult,
     )
     expect(git(target, 'cat-file', '-t', s.tip)).toBe('commit')
+  })
+
+  it('replays a thin pack when its promisor fails twice and then serves the base blob', async () => {
+    const { repo } = source()
+    git(repo, 'config', 'uploadpack.allowFilter', 'true')
+    git(repo, 'config', 'uploadpack.allowAnySHA1InWant', 'true')
+    const content = Array.from({ length: 2048 }, (_, n) => `line ${n}\n`).join('')
+    writeFileSync(join(repo, 'large'), content)
+    git(repo, 'add', 'large')
+    git(repo, 'commit', '-qm', 'base')
+    const base = git(repo, 'rev-parse', 'HEAD')
+    const root = temp('partial')
+    const target = join(root, 'target')
+    git(
+      root,
+      'clone',
+      '-q',
+      '--no-local',
+      '--no-checkout',
+      '--single-branch',
+      '--filter=blob:none',
+      repo,
+      target,
+    )
+    writeFileSync(join(repo, 'large'), `${content}change\n`)
+    git(repo, 'commit', '-qam', 'change')
+    const tip = git(repo, 'rev-parse', 'HEAD')
+    // Count only requests to the promisor, after the clone. The third is a real fetch.
+    const serve = join(root, 'serve')
+    writeFileSync(
+      serve,
+      `#!/bin/sh
+echo attempt >> "$0.calls"
+[ "$(wc -l < "$0.calls")" -ge 3 ] || exit 1
+exec git-upload-pack "$@"
+`,
+      { mode: 0o755 },
+    )
+    git(target, 'config', 'remote.origin.uploadpack', serve)
+    const transfer = facts({ repo }, target, tip)
+    const kinds = branchTransferKinds({ homeDir: () => root, retryDelayMs: 1 })
+    const files: Files = new Map()
+    ok(
+      await kinds.export.run(
+        {
+          repoPath: repo,
+          round: 1,
+          commit: tip,
+          basis: [base],
+          candidates: transfer.candidates,
+          transfer,
+        },
+        context(files),
+      ),
+      BranchExportCommandResult,
+    )
+    const result = await kinds.import.run({ repoPath: target, tip, transfer }, context(files))
+    expect(result).toMatchObject({ state: 'succeeded', result: { tip } })
+    expect(await readFile(`${serve}.calls`, 'utf8')).toBe('attempt\nattempt\nattempt\n')
+    expect(git(target, 'show', `${tip}:large`)).toBe(`${content}change`)
+  })
+
+  it('reports a corrupt pack on the first index-pack attempt', async () => {
+    const s = source()
+    const target = cloneOf(s.repo)
+    const trace = join(temp('trace'), 'git.log')
+    vi.stubEnv('GIT_TRACE', trace)
+    const result = await branchTransferKinds({ retryDelayMs: 1 }).import.run(
+      { repoPath: target, tip: s.tip, transfer: facts(s, target, s.tip) },
+      context(new Map([['bundle', Buffer.from('not a pack file')]])),
+    )
+    expect(result).toMatchObject({ state: 'failed', reason: 'import-failed' })
+    expect((await readFile(trace, 'utf8')).match(/built-in: git index-pack/g)).toHaveLength(1)
   })
 
   it('names its failures: a commit the source lacks, a pack over the limit, a missing repository, a pack without the tip', async () => {

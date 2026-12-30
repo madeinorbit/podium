@@ -272,6 +272,56 @@ describe('a start in the cloud', () => {
     expect(await w.store.cloudMachines.all()).toHaveLength(1)
   })
 
+  it('takes back the sleeping sandbox of a failed start only for the same task and wish', async () => {
+    const w = await world()
+    const { store, alice } = w
+    const place = { provider: 'cloudkin', size: 'small' } as const
+    const issueId = await w.file(place)
+    await w.start(issueId)
+    const machineId = await w.sandboxOf(issueId)
+    const [clone] = await store.machineCommands.openOfKind(machineId, 'repo.clone')
+    if (!clone) throw new Error('missing clone')
+    await endCommandAsMachine(store, clone.id, { state: 'failed', reason: 'interrupted' })
+    expect(await store.issues.getIssue(issueId)).toMatchObject({ machineId: null, branch: null })
+    await store.transact(async () => {
+      await store.cloudMachines.setRuntimeRef(machineId, 'rt-task')
+      await store.cloudMachines.setDesired(machineId, 'asleep', 1)
+      await store.cloudMachines.observe(machineId, {
+        powerObserved: 'asleep',
+        observedAt: AT,
+        failureCode: null,
+        failureReason: null,
+      })
+      await judgeSandbox(store, machineId, Date.parse(AT))
+    })
+    expect((await store.cloudMachines.get(machineId))?.deleteAt).toBeTruthy()
+    const resolve = (wish: CloudPlace, owner = alice) =>
+      w.registry.services.sandboxes.place({
+        by: 'start',
+        owner,
+        place: wish,
+        task: { id: issueId, ref: 'TASK-1', machineId: null },
+      })
+    for (const other of [
+      { ...place, provider: 'boat' },
+      { ...place, size: 'large' },
+      { ...place, sandbox: 'own' },
+    ] as const)
+      expect((await resolve(other)).isNew).toBe(true)
+    expect((await resolve(place, w.bob)).isNew).toBe(true)
+    const second = await w.start(issueId)
+    expect((await store.sessions.getSession(second))?.machineId).toBe(machineId)
+    expect(await store.cloudMachines.all()).toMatchObject([
+      {
+        machineId,
+        powerDesired: 'awake',
+        capacityWait: { kind: 'wake' },
+        unusedSince: null,
+        deleteAt: null,
+      },
+    ])
+  })
+
   it('starts a session with no task yet: a draft in a sandbox of its own; a failed one leaves none', async () => {
     const w = await world()
     const launch = async (input: Record<string, unknown>) => {

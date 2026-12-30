@@ -215,6 +215,18 @@ const MIN_MAX_SEEK =
   'one entry; the plan names only the workspace (POD-7024).'
 const ALLOWLIST: ReadonlyMap<string, string> = new Map([
   [
+    'apps/server/src/store/cloud-machines.ts:previousStart',
+    "One task's matching sandboxes in the workspace fleet, newest first. Each candidate checks for a separate checkout by the agent_branches machine index.",
+  ],
+  [
+    'apps/server/src/store/cloud-machines.ts:oldestUnused',
+    "The provider's sleeping, saved disks in the workspace fleet, ordered by when they went unused. Checks by machine exclude current tasks, sessions and incomplete saves. Only open moves can claim a target.",
+  ],
+  [
+    'apps/server/src/store/machine-moves.ts:incoming',
+    "Whether a move towards this machine is still open: reads the workspace's open moves through machine_moves_open_session, which holds no ended move, and stops at the first. A handful at most: one per session being moved right now; on so few rows Postgres scans the table.",
+  ],
+  [
     'apps/server/src/store/workspace-package.ts:pageRows',
     "The workspace package exporter/importer's bounded keyset page (POD-9039): at most PACKAGE_PAGE (500) rows of one workspace in its primary-key order, first page or after the last key. Only an explicit export/import runs it; the workspace prefix is the page's own range.",
   ],
@@ -865,6 +877,14 @@ const HINT_SHAPES: ReadonlyMap<string, HintShape> = new Map<string, HintShape>([
       values: [`'session:s1'`, WS_LITERAL, `'machine-1'`, `'waiting'`],
       reason:
         "The two backlogs a creation is checked against (POD-7907): one machine's waiting commands and those in one partition, counted in one statement. On the seed no row is 'waiting' and the generic plan takes idx_machine_commands_state_ended, whose (workspace, state) key reads the waiting commands of every machine. For the 'waiting' state itself, where ended commands are the history, Postgres reads the (workspace, machine, state) range of idx_machine_commands_machine_state, as SQLite is told to: at most the machine's cap of rows.",
+    },
+  ],
+  [
+    'apps/server/src/store/machine-commands.ts:anyOpen [undefined]',
+    {
+      alsoReads: 'idx_machine_commands_seq',
+      reason:
+        "Whether a sandbox still has a command to carry out, asked before it sleeps. For a machine with few commands, as every one on the seed, Postgres walks them by number in idx_machine_commands_seq, whose key also starts (workspace_id, machine_id). For a machine with a long history it reads the open states' range of idx_machine_commands_machine_state, as SQLite is told to (measured on a hosted database, thousands of ended commands: 14 pages, 0.3 ms).",
     },
   ],
   ...(

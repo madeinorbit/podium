@@ -599,7 +599,8 @@ export class AssistantEndpoint {
     }
     // Whether it may promise its person an alert (POD-9406); only the greeting says so.
     const alerts =
-      GREETINGS.has(method ?? '') && (await workspace.services.assistantAlerts.isOn(connection.id))
+      GREETINGS.has(method ?? '') &&
+      (await workspace.services.assistantAlerts.state(connection.id)) === 'on'
     const handler = createMcpHandler(
       () => mcpServer(this.tools, this.deps.version ?? 'dev', context, workspace.store, alerts),
       {

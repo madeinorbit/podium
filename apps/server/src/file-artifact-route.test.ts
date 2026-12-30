@@ -345,7 +345,7 @@ describe('the workspace bound to the request (POD-6963 design 2.7)', () => {
     }
   })
 
-  it('on hosted, answers only a segment that names the bound workspace by id', async () => {
+  it('on hosted, answers only a segment the edge tied to the bound workspace', async () => {
     const artifactsOf = await twoWorkspaces()
     const app = new Hono()
     bindRequestsTo(app, A, 'acme')
@@ -355,8 +355,8 @@ describe('the workspace bound to the request (POD-6963 design 2.7)', () => {
       expect(own.status).toBe(200)
       expect(await own.text()).toBe(`BYTES OF ${A}`)
     }
-    // The edge takes the artifact path's workspace segment as an id only (POD-8102, POD-9106):
-    // a slug never reaches the route.
+    // A slug names the bound workspace only when the edge resolved it for this request
+    // (POD-9421, workspace-edge.test.ts); this binding resolved none.
     for (const segment of [B, 'acme', 'other', 'second']) {
       expect((await app.request(prefixed(segment))).status).toBe(404)
     }

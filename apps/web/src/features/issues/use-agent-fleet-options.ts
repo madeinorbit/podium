@@ -64,6 +64,7 @@ export function useAgentFleet(
       }
     })
     return {
+      repoView,
       machines: hosts,
       setupMachines: hosts.length ? hosts : machines,
       options,

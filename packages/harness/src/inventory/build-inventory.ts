@@ -650,6 +650,8 @@ export interface BuildInventoryOptions {
   commandEnvironment?: CommandEnvironment
   env?: NodeJS.ProcessEnv
   exec?: ProbeExec
+  /** Bound concurrent version and identity checks. Queue time is outside each probe's timeout. */
+  probeGate?: <T>(run: () => Promise<T>) => Promise<T>
   loginExec?: LoginProbeExec
   platform?: NodeJS.Platform
   generation?: number
@@ -698,7 +700,9 @@ export async function buildResolvedInventory(
       generation: opts.generation ?? 0,
       platform: hostPlatform,
     }))
-  const exec = opts.exec ?? defaultExec
+  const run = opts.exec ?? defaultExec
+  const gate = opts.probeGate
+  const exec: ProbeExec = gate ? (...args) => gate(() => run(...args)) : run
   const loginExec = opts.loginExec ?? (opts.exec ? unavailableInjectedLoginExec : defaultLoginExec)
   // Historical tests inject an argv responder rather than executable fixture files.
   const legacyInjectedExec = Boolean(opts.exec && !opts.commandEnvironment)

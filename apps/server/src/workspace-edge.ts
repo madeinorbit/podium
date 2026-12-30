@@ -11,9 +11,9 @@
  * 2. A hosted process takes the workspace by id: `Podium-Workspace-Id`, `?workspace=<id>`,
  *    the `/files/artifact/workspace/<id>/` and `/desktop-stream/workspace/<id>/` paths. The
  *    client apps send a slug in `Podium-Workspace` when they have no id: a hosted `api` process
- *    resolves it, and a `?workspace=` value that is not an id, through the hosted edition
- *    (`resolveSlug`, POD-9106). A process without that lookup (machine, Sync) refuses a request
- *    that still carries `Podium-Workspace` with `400 workspace_selector_invalid`: live dials
+ *    resolves it, and a `?workspace=` value or an artifact path segment that is not an id,
+ *    through the hosted edition (`resolveSlug`, POD-9106). A process without that lookup
+ *    (machine, Sync) refuses a request that still carries `Podium-Workspace` with `400 workspace_selector_invalid`: live dials
  *    and `/feed` carry the id the live directory answered. Every selector present must name
  *    the same workspace, else `workspace_selector_conflict`.
  * 3. On hosted the edge checks every member and signed-in row, including plugin rows.
@@ -474,7 +474,10 @@ export function routedPath(request: Request): string {
 export const WORKSPACE_ID_HEADER = 'Podium-Workspace-Id'
 export const WORKSPACE_HEADER = 'Podium-Workspace'
 export const WORKSPACE_QUERY = 'workspace'
-/** A hosted workspace id (a registry KSUID); any other `?workspace=` value is a slug (POD-9106). */
+/**
+ * A hosted workspace id (a registry KSUID). Any other `?workspace=` value or artifact path
+ * segment is a slug (POD-9106, POD-9421).
+ */
 export const WORKSPACE_ID_SHAPE = /^ws_[0-9A-Za-z]{27}$/
 const ARTIFACT_WORKSPACE_PREFIX = '/files/artifact/workspace/'
 
@@ -739,9 +742,9 @@ export interface WorkspaceEdgeOptions<C extends EdgeComposition = EdgeCompositio
   readonly pluginEntryPoints?: readonly EntryPoint[]
   /**
    * A WORKSPACE SLUG TO ITS ID (POD-9106; design POD-9105 section 8): a hosted `api` process
-   * resolves the slug of `Podium-Workspace`, and a `?workspace=` value that is not an id, through
-   * the hosted edition (its `workspaces` and `workspace_slug_history`). Undefined for an unknown
-   * slug. Absent (a machine or Sync process, a self-hosted server): by id only, as before.
+   * resolves the slug of `Podium-Workspace`, and a `?workspace=` value or an artifact path
+   * segment that is not an id, through the hosted edition (its `workspaces` and
+   * `workspace_slug_history`). Undefined for an unknown slug. Absent (a machine or Sync process, a self-hosted server): by id only, as before.
    */
   readonly resolveSlug?: (slug: string, request: Request) => Promise<WorkspaceId | undefined>
   /**
@@ -792,6 +795,8 @@ export interface WorkspaceEdge {
 const bindings = new WeakMap<Request, ServedWorkspace>()
 const compositions = new WeakMap<Request, EdgeComposition>()
 const requestHolds = new WeakMap<Request, (options?: { linger?: boolean }) => void>()
+/** The slug an artifact path named, once the edge resolved it to the workspace it binds. */
+const artifactPathSlugs = new WeakMap<Request, string>()
 
 /**
  * THE WORKSPACE A REQUEST IS BOUND TO, by id. Throws for a request the edge did not bind:
@@ -805,6 +810,14 @@ export function boundWorkspaceOf(request: Request): WorkspaceId {
     )
   }
   return bound.id
+}
+
+/**
+ * Whether an artifact path's workspace segment names the workspace the request is bound to: by
+ * its id, or by the slug the edge resolved to it (POD-9421).
+ */
+export function artifactPathNamesBoundWorkspace(request: Request, segment: string): boolean {
+  return segment === boundWorkspaceOf(request) || segment === artifactPathSlugs.get(request)
 }
 
 /** The bound workspace's id, or undefined for an unbound request. */
@@ -1080,7 +1093,9 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
       const resolveSlug = options.resolveSlug
       const isSlug = (selector: WorkspaceSelector) =>
         selector.source === 'header' ||
-        (selector.source === 'query' && !WORKSPACE_ID_SHAPE.test(selector.value))
+        // The web app builds both from the slug in its own address.
+        ((selector.source === 'query' || selector.source === 'artifact-path') &&
+          !WORKSPACE_ID_SHAPE.test(selector.value))
       const ids = new Map<string, WorkspaceId | undefined>()
       try {
         for (const selector of selectors)
@@ -1101,6 +1116,7 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
       selectors = selectors.map((selector): WorkspaceSelector => {
         if (!isSlug(selector)) return selector
         const value = ids.get(selector.value) as string
+        if (selector.source === 'artifact-path') artifactPathSlugs.set(request, selector.value)
         return selector.source === 'header'
           ? { source: 'id-header', value }
           : { ...selector, value }

@@ -44,7 +44,13 @@
  *
  * Concrete translators carry mechanical expiry. When the support floor passes
  * their version, remove them and keep the registry, telemetry and 426 backstop
- * for the next rollout. The current window is [8, 8]. Version 8 is the
+ * for the next rollout. The current window is [9, 9]. Version 9 moves
+ * agent state and last activity out of the running session record into the
+ * activity feed (POD-9385). A wire-8 app expects those fields on the record
+ * and cannot show current state. The server asks it to update over HTTP (426)
+ * or the /client rejection frame.
+ *
+ * Version 8 introduced the
  * transcript set (POD-7320): a transcript item may have the role `thinking`
  * and a `thinking` field, a session descriptor states `capabilities.thinking`,
  * and later lanes of the set add more items. A wire-7 app parses transcript
@@ -80,7 +86,7 @@ import { z } from 'zod'
 /** Client framing evolves independently of daemon framing. Bump only for breaking
  * changes; additive features negotiate capabilities. Each floor retains the edge
  * adapters needed for cached clients and rolling daemon upgrades. */
-export const CLIENT_WIRE_VERSION = 8
+export const CLIENT_WIRE_VERSION = 9
 
 /**
  * @deprecated Use {@link versionSupport}. This equality check is NOT what the
@@ -108,7 +114,7 @@ export function isProtocolCompatible(a: number, b: number): boolean {
  * fails while an adapter for a version below this floor still exists, so the
  * floor and the adapter set cannot drift apart.
  */
-export const MIN_CLIENT_WIRE_VERSION = 8
+export const MIN_CLIENT_WIRE_VERSION = 9
 
 /**
  * Every version inside the window, ascending.

@@ -2,7 +2,7 @@
 import { wordWantsAttention } from '@podium/model'
 import { type ConnectionCommandPrincipal, connectionActor } from '../../command-principal'
 import type { DataComposition } from '../../workspace-composition'
-import { taskTurnOf } from '../assistant-connections/turn'
+import { lastActivityOf, taskTurnOf } from '../assistant-connections/turn'
 import { presentOfSeat } from '../live-readings/session-now'
 import { readableRepos } from '../repos/readable'
 import { seatOf } from './seats'
@@ -56,40 +56,41 @@ export function assistantReads(
         const seat = lead && seats.get(lead.sessionId)
         return seat ? agentStateOf(seat.status, connected.has(seat.machineId)) : null
       }
-      return found.map(({ row, node, after }) => ({
-        node,
-        after,
-        draft: row.draft === true,
-        updatedAt: row.updatedAt,
-        lastActivityAt: after.activeAt,
-        agentState: agentStateIn(node),
-        turn: taskTurnOf(
-          node.sessions.map(({ sessionId, word, status }) => {
-            const seat = seats.get(sessionId)
-            return {
-              sessionId,
-              word,
-              status: seat?.status ?? status,
-              agentState: seat && presentOfSeat(seat).agentState,
-            }
-          }),
-        ),
-        machines: machineIdsOf({ row, node, after }).flatMap((id) => {
-          const name = machines.get(id)?.name
-          return name === undefined ? [] : [{ name, online: connected.has(id) }]
-        }),
-        asking: {
-          ...row,
-          sessions: node.sessions.map(({ sessionId }) => ({
+      return found.map(({ row, node, after }) => {
+        const turnSeats = node.sessions.map(({ sessionId, word, status }) => {
+          const seat = seats.get(sessionId)
+          return {
             sessionId,
-            offer: offers[sessionId] ?? null,
-          })),
-        },
-        repoId: row.repoId ?? null,
-        parentId: row.parentId,
-        closeReason: row.closedReason,
-        mine: row.createdByActor === actor,
-      }))
+            word,
+            status: seat?.status ?? status,
+            ...(seat && presentOfSeat(seat)),
+          }
+        })
+        return {
+          node,
+          after,
+          draft: row.draft === true,
+          updatedAt: row.updatedAt,
+          lastActivityAt: lastActivityOf(row.updatedAt, turnSeats),
+          agentState: agentStateIn(node),
+          turn: taskTurnOf(turnSeats),
+          machines: machineIdsOf({ row, node, after }).flatMap((id) => {
+            const name = machines.get(id)?.name
+            return name === undefined ? [] : [{ name, online: connected.has(id) }]
+          }),
+          asking: {
+            ...row,
+            sessions: node.sessions.map(({ sessionId }) => ({
+              sessionId,
+              offer: offers[sessionId] ?? null,
+            })),
+          },
+          repoId: row.repoId ?? null,
+          parentId: row.parentId,
+          closeReason: row.closedReason,
+          mine: row.createdByActor === actor,
+        }
+      })
     },
     filedIn: async (repoId) => await store.issues.filedBy(actor, repoId),
     interaction: async (id) => await services.interactions.get(id),

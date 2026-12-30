@@ -35,6 +35,7 @@ import { createReadStream, createWriteStream } from 'node:fs'
 import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { parseGitWorktreeList } from '@podium/model'
 import {
   BRANCH_BUNDLE_FILE,
@@ -74,7 +75,7 @@ export interface BranchTransferDeps {
   readonly maxBytes?: number
   /** The repository lock's wait (60 s). */
   readonly lock?: RepoLockOptions & { readonly git?: GitRunner }
-  /** The lock-file retry's pause, for tests. */
+  /** The base pause for Git retries, for tests. */
   readonly retryDelayMs?: number
   readonly git?: GitRunner
 }
@@ -250,6 +251,38 @@ export function gitPiped(
   })
 }
 
+/**
+ * A partial clone may need to fetch a missing delta base during --fix-thin. Replay the
+ * same file only when Git names that failed fetch (LC_ALL=C), never for a bad pack.
+ * Both the pauses and every child share the original import's deadline and cancellation.
+ */
+async function indexThinPack(
+  repoPath: string,
+  path: string,
+  signal: AbortSignal,
+  retryDelayMs = 1000,
+) {
+  for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted()
+    const result = await gitPiped(
+      repoPath,
+      ['index-pack', '--stdin', '--fix-thin'],
+      { stdin: { path } },
+      signal,
+    )
+    if (
+      result.ok ||
+      attempt >= 3 ||
+      !/^fatal: could not fetch [0-9a-f]{40}(?:[0-9a-f]{24})? from promisor remote$/m.test(
+        result.output,
+      )
+    ) {
+      return result
+    }
+    await delay(retryDelayMs * 2 ** attempt, undefined, { signal })
+  }
+}
+
 /** The three kinds, with their dependencies. */
 export function branchTransferKinds(deps: BranchTransferDeps = {}): {
   readonly tips: CommandKindDefinition<BranchTipsCommandBody>
@@ -411,14 +444,11 @@ export function branchTransferKinds(deps: BranchTransferDeps = {}): {
             body.repoPath,
             async () =>
               await retryOnGitLock(
-                async () =>
-                  await gitPiped(
-                    body.repoPath,
-                    ['index-pack', '--stdin', '--fix-thin'],
-                    { stdin: { path: packPath } },
-                    signal,
-                  ),
-                deps.retryDelayMs === undefined ? {} : { delayMs: deps.retryDelayMs },
+                () => indexThinPack(body.repoPath, packPath, signal, deps.retryDelayMs),
+                {
+                  ...(deps.retryDelayMs === undefined ? {} : { delayMs: deps.retryDelayMs }),
+                  sleep: (ms) => delay(ms, undefined, { signal }),
+                },
               ),
             deps.lock,
           )

@@ -3,7 +3,7 @@
  *
  * ONLY A PERSON, IN SETTINGS. No MCP tool reads or writes the address or the key: a bot that was
  * tricked could otherwise send its person's work to a stranger. The bot may know only whether
- * alerts are on ({@link AssistantAlertService.isOn}).
+ * alerts are on ({@link AssistantAlertService.state}).
  *
  * THE KEY goes in and never comes out. It belongs to its address: another host gets no key until
  * the person enters one.
@@ -32,6 +32,10 @@ export interface AssistantAlertsView {
   readonly last: AlertDelivery | null
 }
 
+/** stopped: Podium switched them off by itself. */
+export const ALERT_STATES = ['on', 'off', 'stopped', 'unavailable'] as const
+export type AlertState = (typeof ALERT_STATES)[number]
+
 const badRequest = (message: string): TRPCError => new TRPCError({ code: 'BAD_REQUEST', message })
 
 const NEW: Omit<AlertSettings, 'url'> = { keyed: false, failures: 0, stopped: null, last: null }
@@ -39,9 +43,11 @@ const NEW: Omit<AlertSettings, 'url'> = { keyed: false, failures: 0, stopped: nu
 export class AssistantAlertService {
   constructor(private readonly store: SessionStore) {}
 
-  /** Whether Podium tells this connection about its tasks now. */
-  async isOn(id: AssistantConnectionId): Promise<boolean> {
-    return this.parts !== undefined && (await this.store.assistantAlerts.get(id)).on
+  /** Whether Podium tells this connection about its tasks now: all a bot may know of it. */
+  async state(id: AssistantConnectionId): Promise<AlertState> {
+    if (this.parts === undefined) return 'unavailable'
+    const { on, settings } = await this.store.assistantAlerts.get(id)
+    return on ? 'on' : settings?.stopped ? 'stopped' : 'off'
   }
 
   async view(member: UserId, id: AssistantConnectionId): Promise<AssistantAlertsView> {

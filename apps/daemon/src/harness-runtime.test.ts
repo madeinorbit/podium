@@ -31,6 +31,33 @@ function deferred<T>() {
 }
 
 describe('DaemonHarnessRuntime', () => {
+  it('runs at most two sandbox version probes together across inventory waves', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'probes-'))
+    try {
+      const programs = ['claude', 'codex', 'grok', 'pi']
+      for (const name of programs) writeFileSync(join(home, name), '', { mode: 0o755 })
+      let active = 0
+      let peak = 0
+      const seen = new Set<string>()
+      const runtime = new DaemonHarnessRuntime({
+        machineHome: home,
+        env: { HOME: home, PATH: home, PODIUM_CLOUD_MACHINE: '1' },
+        exec: async ([cmd]) => {
+          peak = Math.max(peak, ++active)
+          await new Promise<void>((resolve) => setImmediate(resolve))
+          active--
+          if (cmd) seen.add(cmd)
+          return '1.0.0'
+        },
+      })
+      await Promise.all([runtime.current(), runtime.refresh()])
+      for (const name of programs) expect(seen.has(join(home, name))).toBe(true)
+      expect(peak).toBe(2)
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
   it('joins an in-flight inventory wave instead of suppressing its result', async () => {
     const build = deferred<ResolvedHarnessInventory>()
     let builds = 0

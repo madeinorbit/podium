@@ -7,6 +7,7 @@ import { asMachineId, CLOUD_PLACE, HOST_REPOS } from '@podium/model/browser'
 import { Check, ChevronDown, Cloud, LoaderCircle } from 'lucide-react'
 import { observer } from 'mobx-react-lite'
 import { type JSX, useEffect, useMemo, useState } from 'react'
+import { useCommandTargetMachines } from '@/app/command-launch-data'
 import type { Trpc } from '@/app/trpc'
 import { Button } from '@/components/ui/button'
 import { DropdownMenuOwner } from '@/components/ui/dropdown-menu'
@@ -120,7 +121,14 @@ export const IssueAgentSettings = observer(function IssueAgentSettings({
   )
   const busy = disabled || state === 'saving'
   const cloud = !!issue.cloudPlace
-  const catalogMachine = !cloud && selected.machineId ? { machineId: selected.machineId } : {}
+  // Auto lists the models of the machine the task would start on, as the new-task
+  // dialog does: a model that machine does not offer would be dropped at the start.
+  const autoMachine = useCommandTargetMachines(agentFleet.repoView, agentFleet.machines, [
+    agentKind,
+  ])[agentKind]
+  const catalogMachineId =
+    selected.machineId ?? (autoMachine ? asMachineId(autoMachine) : undefined)
+  const catalogMachine = !cloud && catalogMachineId ? { machineId: catalogMachineId } : {}
 
   return (
     <DropdownMenuOwner value={menuOwner}>

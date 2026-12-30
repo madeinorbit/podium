@@ -200,6 +200,29 @@ describe('managed installs', () => {
       nextNumber: 4,
     })
     expect(ledger.currentRelease('claude-code')?.receipt?.version).toBe('2.1.318')
+    expect(existsSync(join(harnessesDir, 'launcher'))).toBe(false)
+  })
+
+  it('publishes the sandbox shell selection on install, rollback and removal, and repairs it on open', () => {
+    const dir = join(harnessesDir, 'launcher')
+    mkdirSync(dir, { recursive: true })
+    const file = join(dir, 'releases.json')
+    const selection = () => JSON.parse(readFileSync(file, 'utf8'))
+    const ledger = openLedger()
+    const lock = lockOf(ledger)
+    ledger.requestInstall('codex', 'machine-setup')
+    installNew(ledger, 'codex', '0.166.0', lock)
+    installNew(ledger, 'codex', '0.167.0', lock)
+    expect(selection()).toEqual({ codex: 2 })
+    ledger.revertToPrevious('codex', lock, 'go back')
+    expect(selection()).toEqual({ codex: 1 })
+
+    // A publisher died after committing, before replacing the launcher file.
+    rmSync(file)
+    openLedger()
+    expect(selection()).toEqual({ codex: 1 })
+    ledger.requestRemoval('codex', lock)
+    expect(selection()).toEqual({})
   })
 
   it('a publish that fails inside its transaction leaves the earlier current and previous', () => {
