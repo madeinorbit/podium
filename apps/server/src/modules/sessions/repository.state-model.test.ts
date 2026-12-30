@@ -329,6 +329,7 @@ describe('driver columns participate in draft commits', () => {
     const repo = new SessionRepository({
       sessions,
       store: {
+        assistantAlerts: { wantedFor: async () => false },
         sessions: {
           insertSession: (_scope: unknown, next: typeof row) => {
             row = next

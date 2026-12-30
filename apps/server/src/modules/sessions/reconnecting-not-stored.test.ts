@@ -20,6 +20,9 @@ const SERVER_SRC = join(import.meta.dirname, '..', '..')
 
 /** Where the quoted word may appear outside tests, and why. */
 const ALLOWED = new Set([
+  // Read-only assistant views derive agent availability and turn status from the deck.
+  'modules/assistant-connections/turn.ts',
+  'modules/assistant-mcp/start-options.ts',
   // The migration that rewrites stored values to `live`, and its bundled copy.
   'migrations/drizzle-manifest.generated.ts',
   // A machine's link state as a placement refusal (fd65f289b0): the machine is reconnecting,
