@@ -147,6 +147,11 @@ What the person sees is derived from those rows, never stored twice:
 | Signing in | a login copy this session needs is open |
 | Starting `<agent>` | the run is open |
 
+A sandbox that is up and has not connected for the first time within three minutes has failed
+(`no-connection`): its starts end with "The sandbox started but did not connect to Podium." and
+Retry, on every client. Its runtime is given back, and Retry makes a new one. The reconcile job
+judges it (`judgeFirstConnection`), so the deadline survives a restart.
+
 Targets: sandbox to daemon online under 20 s from a warm host, under 60 s cold; wake under 15 s.
 
 ### 3.4 The provider contract
@@ -199,13 +204,36 @@ way for every provider: `exec podium machine-key` prints the public key; it call
 trust root is the provider credential and the ref the control plane got from `create`. The rest is
 cloud-machines.md 5.1 and 5.8. A wake needs no enrollment.
 
+**Any image starts** (POD-9490). A release that raises the daemon wire used to stop every new
+sandbox until the images were rebuilt: the live directory refuses a daemon below the wire window,
+and a machine that never paired cannot update itself.
+
+- The enroll answer names the daemon release this server serves: `daemon: { version, installerUrl }`.
+  When the sandbox's Podium is another version, the control plane installs that one before the join,
+  with the installer the image recipe uses (`<origin>/updates/daemon/install.sh`, signature checked).
+- It does so for any other version, not only another wire. The daemon would update right after the
+  join anyway, and restart in the middle of the code download.
+- The installer runs in a home of its own. Only a complete Podium of the right version is swapped
+  in, by renames, so a cut at any point can be repeated. `~/.podium`, with the machine's key and the
+  managed agents, is not touched.
+- A sandbox that is current runs no further command: its version comes with its key.
+- After two failed installs the sandbox joins with what it has. Within the wire window it updates
+  itself as before; below it, the deadline of 3.3 ends the start.
+- **Not chosen: an update grant for a machine that is enrolled but not paired.** A machine checks a
+  deployment's release with the key it pins when it pairs. Before that every existing image refuses
+  the grant, so it would help only images made after such a change.
+- Left open: a release that switches between a sandbox's enrollment and its first connection. That
+  start ends at the deadline, and Retry works.
+
 ### 3.6 Image
 
 One recipe (`sandbox-image/` in podium-cloud) provisions any Debian or Ubuntu system: the Podium
 daemon of the deployment, every harness Podium can install unattended, git, gh, common toolchains,
 Docker, Chromium, the first-boot unit. Our own hosts bake it into a disk image; boat.dev bakes it
 into a saved snapshot. The recipe has a version; the control plane creates only from the current
-one. The daemon updates itself afterwards like any daemon.
+one. Its Podium may be older than the server's (3.5): that costs a new sandbox one download, so
+images are still rebuilt after a release, but nothing waits for it. The daemon updates itself
+afterwards like any daemon.
 
 ### 3.7 Credentials: any harness, any login
 

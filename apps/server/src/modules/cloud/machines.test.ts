@@ -1301,7 +1301,10 @@ describe('the reconcile job', () => {
     const list = vi.spyOn(cloud.provider, 'listRuntimes').mockRejectedValueOnce(new TypeError('x'))
     await w.runJob('reconcile')
     list.mockRestore()
-    expect(await store.cloudMachines.get(machineId)).toMatchObject({ ...failed, runtimeRef: 'rt-1' })
+    expect(await store.cloudMachines.get(machineId)).toMatchObject({
+      ...failed,
+      runtimeRef: 'rt-1',
+    })
 
     // The cloud still says "awake", and refuses the delete once: it stays failed.
     const refuse = vi
@@ -1309,7 +1312,10 @@ describe('the reconcile job', () => {
       .mockRejectedValueOnce(new TypeError('fetch failed'))
     await w.runJob('reconcile')
     refuse.mockRestore()
-    expect(await store.cloudMachines.get(machineId)).toMatchObject({ ...failed, runtimeRef: 'rt-1' })
+    expect(await store.cloudMachines.get(machineId)).toMatchObject({
+      ...failed,
+      runtimeRef: 'rt-1',
+    })
 
     await w.runJob('reconcile')
     expect(cloud.runtimes.size).toBe(0)
