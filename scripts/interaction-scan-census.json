@@ -515,12 +515,12 @@
       "file": "apps/mobile/src/screens/ConsoleScreen.tsx",
       "holder": "ConsoleScreen/ConsoleScreen/sandbox",
       "rule": "reader-summary",
-      "tokens": "b373d2663d2c586ab4bf83af3641f35886f603b9f39cfbcdb878446e07793ab1",
+      "tokens": "8c357e9f1714d8a28a77bc464134cc1ed114553fdd222736cc650551dc949462",
       "gate": [],
       "origin": [
         "3dc1aeaf7be1e231ecd04c0d045226f0cbd5dc296378686acd6291f894fdd5e7"
       ],
-      "fingerprint": "6c7fb8375fbaf7255c669d25e07abfe3582b8653e86dcf3fcca0c03faacc22a5",
+      "fingerprint": "4a9b956d10e5e408275816ba3633b394565c477f5d0c25ea9b01250f65a382f2",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-9375",
@@ -551,12 +551,12 @@
       "file": "apps/mobile/src/screens/SessionScreen.tsx",
       "holder": "SessionChrome/SessionChrome",
       "rule": "reader-summary",
-      "tokens": "5de9c1fe373777ffacb1775ec7b644fb505012cee5975623b70b684f93a21306",
+      "tokens": "3c83a13d6f426d363a2fa4636852656ec9c53d81677addbef1a47297c6c1def7",
       "gate": [],
       "origin": [
         "3dc1aeaf7be1e231ecd04c0d045226f0cbd5dc296378686acd6291f894fdd5e7"
       ],
-      "fingerprint": "acef3b3350c3b3ff9706a3ed88f1414d3b28e6f7607c7f3ac507983ce5bb4654",
+      "fingerprint": "3f59c8962ed6279fff77d8985b828e781a21463497ab331aadae762aa36db313",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-9375",
@@ -31060,7 +31060,7 @@
       "file": "apps/web/src/features/issues/IssueContextMenu.tsx",
       "holder": "IssueContextMenu/IssueContextMenu/renderedEntries",
       "rule": "consume:map",
-      "tokens": "9ba82360206813998c148cef866bbba7ca83b64222227edd70439088940a51ef",
+      "tokens": "1455302354d37a3071f28df04e9bca209421a449170e6b29dd45f038ee2a38cb",
       "gate": [
         "exit:then:76f123297670b5a163440e69aeda15a69e75e517f0b03f56f0c40859ebf71a7d",
         "exit:then:c6f4dae444f8a54d4e095bf0f49d5e62cda06c9f73521f138f21e11eadb25806",
@@ -31070,7 +31070,7 @@
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "de64dc934a72957f6182d88502113b6c597aa12dafd4d53e77be611e1a86e0ec",
+      "fingerprint": "2669df8bd3c6ecff43fb314254d45d0ac7cc0247fd9d01b528cabcd6e6b17bd2",
       "count": 1,
       "classification": "visible output",
       "owner": "POD-5672",
@@ -31277,7 +31277,7 @@
       "file": "apps/web/src/lib/SessionContextMenu.tsx",
       "holder": "SessionContextMenu",
       "rule": "consume:map",
-      "tokens": "f038dfacbb16eb023a0a4f5874e76f3b4fdcf5773ac79ddc9329b477455116e0",
+      "tokens": "42f21a318b974aa2c29a2a800d774e99b02d552ffc71acb1bfdd7a54e5f72aff",
       "gate": [
         "&&:ffdd3933061e9ad8d149cf8928dbf7faebe3cd2ecf03c6a314c072b396bdad0f"
       ],
@@ -31285,7 +31285,7 @@
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "e39db6dffdbb399d6f42a7c9199b667c7c936453e705df854ee17750d38d8731",
+      "fingerprint": "c3cb1445c4bd0b2a373baf6ce9df2a1cb6833a0b6774037430fe709746ed8dc4",
       "count": 1,
       "classification": "visible output",
       "owner": "POD-5672",
@@ -36246,12 +36246,12 @@
       "file": "apps/mobile/src/screens/IssueScreen.tsx",
       "holder": "IssueContent/IssueContent/sandbox",
       "rule": "reader-summary",
-      "tokens": "b3917f41fcb65913ce9f120fa3c2fa89b83494d63bbe7115bcbd02e0c9fbbecf",
+      "tokens": "de00acb247776f1e4f3aa3f3a68176d5eee2cd06f18aa16a6473db39ce2c4e81",
       "gate": [],
       "origin": [
         "3dc1aeaf7be1e231ecd04c0d045226f0cbd5dc296378686acd6291f894fdd5e7"
       ],
-      "fingerprint": "695be7f3567be4f3b0701a4f47e5ded12b9e519499fc994351b214c4a6ab2508",
+      "fingerprint": "ddb7861073fd2d40a952bd095f17b7dfae23f231d98d860f51dba3c5596328a3",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-9375",
@@ -37124,12 +37124,12 @@
       "file": "apps/web/src/lib/SessionContextMenu.tsx",
       "holder": "SessionContextMenu/handoffSession",
       "rule": "reader-summary",
-      "tokens": "6ac39003161766e73fd0c9290bd43215d451389dbb39bf33b957727189cdeb0a",
+      "tokens": "8dd7d1a1d3ee88ed4667c1b6f1793eef245d02a546a4e1d9c9a065f0b5af36e3",
       "gate": [],
       "origin": [
-        "d02ca0232256d194154e3d666c21e0b1732e6302b3c12268b8c269fbb0b8adde"
+        "f25d8dc3b73fa30fd274906cae98e109ea86f28cd811e1abad45be5e4844a1d6"
       ],
-      "fingerprint": "7e155044c7b91da7b1b5071ef7405ef7d046c3f86f823772583a9fe1ca6f5da1",
+      "fingerprint": "63a02de51ece079da361c6d364edb07fe659252d50fa07e333dbc5d2defc8660",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-6707",
@@ -43585,12 +43585,12 @@
       "file": "apps/mobile/src/screens/MissionScreen.tsx",
       "holder": "MissionScreen/MissionScreen",
       "rule": "reader-summary",
-      "tokens": "71c3ec91b803626e82c2c5b8cc41d76921defe811f13fc08c5540c2d6903e112",
+      "tokens": "d092771ea0bfd35d2770deadf4fb3f94db015323c7ea3f7970971dc2fd7b55b7",
       "gate": [],
       "origin": [
         "3dc1aeaf7be1e231ecd04c0d045226f0cbd5dc296378686acd6291f894fdd5e7"
       ],
-      "fingerprint": "8ded135655b4f1273da3cf185bd6e43ff67f4f95df35dddaa5037148b7872d31",
+      "fingerprint": "3ea75cfa84f721fd132cce4a6612bd7da777078d11430e2cb6c7da16802ac0d1",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-9375",
