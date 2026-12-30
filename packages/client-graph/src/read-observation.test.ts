@@ -7,6 +7,7 @@ import {
   READ_SETTLE_MS,
 } from '../../client-core/src/runtime-root/services/read-acknowledgements'
 import type { ScreenState } from '../../client-core/src/ui/state'
+import { reportAgents } from './live-fixture'
 import { createPoolNavigationProvider } from './navigation-provider'
 import { MobxPool } from './pool'
 import { worklistView } from './worklist/view-model'
@@ -20,6 +21,7 @@ function fixture() {
   vi.useFakeTimers()
   vi.setSystemTime(base)
   const pool = new MobxPool({ selectedIssueId: 'root', coarseNow: base })
+  reportAgents(pool).online('host', true)
   let activity = stamp()
   let issueReadAt: string | null = null
   let sessionReadAt: string | null = null
@@ -45,7 +47,8 @@ function fixture() {
     archived: false,
     unread: id === 'seat' ? !sessionReadAt || sessionReadAt < activity : true,
     readAt: id === 'seat' ? sessionReadAt : null,
-    agentState: { phase: 'working', since: stamp() },
+    machineId: 'host',
+    agentState: { state: 'working', since: activity, turnFinishedAt: activity },
   })
   const paint = () =>
     pool.apply({

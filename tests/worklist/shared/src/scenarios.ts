@@ -1362,7 +1362,7 @@ export function applyHeartbeat(
   ctx: ScenarioEngine,
   sessionId = ctx.targets.heartbeatSessionId,
 ): string {
-  patchSession(ctx, sessionId, { lastActiveAt: ctx.stamp() })
+  patchSession(ctx, sessionId, { finalActivityAt: ctx.stamp() })
   return sessionId
 }
 

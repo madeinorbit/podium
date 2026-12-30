@@ -1,6 +1,5 @@
 import { attachMissionTestPreferences } from './mission-screen.test.fixture'
 import { MissionDeckIssueModel, MissionDeckModel, missionView } from './mission-view'
-import { reportAgents } from './live-fixture'
 import { MobxPool } from './pool'
 
 /** The task is absent at mount; its two resident seats already name it.
@@ -40,7 +39,6 @@ export function coldMissionRowFixture() {
   const pool = new MobxPool({ selectedIssueId: 'root', coarseNow: now }, undefined, {
     schedule: () => () => {},
   })
-  reportAgents(pool)
   attachMissionTestPreferences(pool)
   pool.apply({
     type: 'replace',

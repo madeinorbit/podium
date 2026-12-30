@@ -9,9 +9,11 @@
  * they showed the live session (the policy holds live sessions), not the one
  * that ended long ago, and they never asked for the rest.
  */
+import { runInAction } from 'mobx'
 import { afterEach, describe, expect, it } from 'vitest'
 import { type CollectionServer, session } from '../../sync/src/conformance/collection-server'
 import { issuePages } from './issue-page'
+import { liveFixture } from './live-fixture'
 import { LOADING } from './loading'
 import { closedValue, ISSUE } from './test-support/device.test.fixture'
 import {
@@ -160,6 +162,18 @@ describe('the issue page of a closed issue opened from search', () => {
       putSession(server, 'parked', { status: 'hibernated', finalActivityAt: OLD })
       putKid(server)
     })
+    // While running, the feed supplies time, even on an already closed issue.
+    runInAction(() =>
+      liveFixture(device.pool).live.applyActivityFeed([
+        {
+          kind: 'update',
+          removed: [],
+          changed: ['now', 'kid-now'].map((id) => ({
+            id, activityAt: RECENT, busy: false, live: true, agent: null,
+          })),
+        },
+      ]),
+    )
     const page = openPage(device, () => [
       device.pool.issueObject('old').liveSeatId,
       device.pool.issueObject('kid').liveSeatId,

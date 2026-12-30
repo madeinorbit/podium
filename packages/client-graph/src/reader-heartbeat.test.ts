@@ -268,7 +268,7 @@ it.each([
       schedule: () => () => {},
     },
   )
-  reportAgents(pool)
+  const feed = reportAgents(pool)
   const questions: ReaderQuestion[] = [
     { kind: 'commandSessions' },
     { kind: 'pausedSessions' },
@@ -293,7 +293,7 @@ it.each([
     count = 0,
     setup = 0,
     machine: unknown
-  const apply = (event: RowSourceEvent) => {
+  const apply = (event: RowSourceEvent, publish = () => pool.apply(event)) => {
     for (const row of event.rows) {
       if (row.value === undefined) rows.delete(`${row.kind}:${row.id}`)
       else rows.set(`${row.kind}:${row.id}`, row)
@@ -313,7 +313,7 @@ it.each([
         }
       if (questionEntity(question) === 'session') expected[at]!.sort()
     }
-    pool.apply(event)
+    publish()
     if (stops.length) {
       expect(seen).toEqual(expected)
       expect(recent).toEqual(rebuilt.ids({ kind: 'headerRecentSession' }))
@@ -354,7 +354,18 @@ it.each([
       membership = vi.spyOn(source, 'readerContains')
     const checks = pool.queries.counts.revisionChecks
     const probes = pool.queries.counts.membershipChecks
-    apply({ type: 'update', rows: [session('active', { activityAt: '2026-10-09' })] })
+    // Publish the heartbeat once on the feed. Keep the corresponding row
+    // change in the independent rebuilt index only.
+    apply(
+      { type: 'update', rows: [session('active', { activityAt: '2026-10-09' })] },
+      () => feed.sessionActivity('active', {
+        active: true,
+        lastInputAt: null,
+        lastOutputAt: '2026-10-09',
+        activityAt: '2026-10-09',
+        busy: false,
+      }),
+    )
     console.info(
       '[query heartbeat]',
       JSON.stringify({

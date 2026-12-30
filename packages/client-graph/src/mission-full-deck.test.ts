@@ -4,7 +4,7 @@ import { type AgentRuntimeState, agentStateOfRecord } from '@podium/model'
 import { autorun, runInAction } from 'mobx'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fullDevice } from './full-device-fixture'
-import { reportAgents } from './live-fixture'
+import { liveFixture, reportAgents } from './live-fixture'
 import type { FullDeck } from './mission-full-deck'
 import { MissionScreen } from './mission-screen'
 import { attachMissionTestPreferences } from './mission-screen.test.fixture'
@@ -831,10 +831,11 @@ describe('execution buckets', () => {
       ],
     })
     runInAction(() =>
-      reportAgents(pool).live.applyActivityFeed([
+      liveFixture(pool).live.applyActivityFeed([
         {
-          kind: 'snapshot',
-          entries: [{ id: 'shell', activityAt: stamp, busy: true, live: true, agent: null }],
+          kind: 'update',
+          removed: [],
+          changed: [{ id: 'shell', activityAt: stamp, busy: true, live: true, agent: null }],
         },
       ]),
     )

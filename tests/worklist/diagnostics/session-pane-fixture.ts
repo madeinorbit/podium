@@ -39,7 +39,7 @@ export function sessionPaneFixture(): SessionView[] {
     { status: 'exited', agentKind: 'shell', exitCode: 0 },
     { status: 'exited', neverBound: true, spawnFailure: 'synthetic spawn refusal' },
     { status: 'exited', resumable: false },
-    { status: 'starting' },
+    { status: 'starting', agentState: undefined, unread: false },
     {
       condition: 'logged-out',
       agentKind: SYNTHETIC_CODEX_KIND,

@@ -17,6 +17,7 @@ const session = (id: string, patch: object = {}) =>
     agentKind: 'codex',
     status: 'live',
     archived: false,
+    unread: false,
     createdAt: stamp,
     activityAt: stamp,
     agentState: { state: 'idle', since: stamp, workingMsTotal: 42, outcome: 'done' },

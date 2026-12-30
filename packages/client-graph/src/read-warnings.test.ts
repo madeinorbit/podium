@@ -1,3 +1,4 @@
+import { feedAgent } from '@podium/client-core/demo'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
@@ -7,6 +8,7 @@ import { autorun, observable, runInAction } from 'mobx'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { session, WORLD_NOW } from '../../sync/src/conformance/collection-server'
 import { BODY_INSTANCE_WARNING_THRESHOLD } from './collections'
+import { liveFixture } from './live-fixture'
 import type { MobxPool } from './pool'
 import { relationLinks } from './shared/links'
 import { type RawRelationReader, rawRelationReaderProblems } from './shared/raw-relation-readers'
@@ -171,7 +173,7 @@ describe('raw on-demand relation reads', () => {
       origin: { kind: 'spawn' },
       cwd: '/synthetic',
       finalActivityAt: stamp,
-      agentState: { phase: 'working', since: stamp },
+      machineId: 'host',
     })
     const device = await openEmptyDevice({
       world: (server) => {
@@ -190,6 +192,21 @@ describe('raw on-demand relation reads', () => {
       },
     })
     devices.push(device)
+    const feed = liveFixture(device.pool)
+    feed.online('host', true)
+    const report = (state: 'working' | 'idle') =>
+      runInAction(() => feed.live.applyActivityFeed([{
+        kind: 'update',
+        removed: [],
+        changed: [{
+          id: 'worker',
+          live: true,
+          busy: false,
+          activityAt: stamp,
+          agent: feedAgent({ state, since: stamp }),
+        }],
+      }]))
+    report('working')
     const counts: number[] = []
     const opened = device.observe(
       () => device.pool.issueObject('i0'),
@@ -203,21 +220,7 @@ describe('raw on-demand relation reads', () => {
     expect(counts.at(-1)).toBe(1)
     expect(opened.model.live).toBe(true)
     expect(opened.model.memberSessionIds).toEqual(['worker'])
-    runInAction(() =>
-      device.pool.apply({
-        type: 'update',
-        rows: [
-          {
-            kind: 'session',
-            id: 'worker',
-            value: {
-              ...worker,
-              agentState: { phase: 'idle', since: stamp },
-            },
-          },
-        ],
-      }),
-    )
+    report('idle')
     await device.untilIdle()
     expect(counts.at(-1)).toBe(0)
     expect(opened.model.live).toBe(true)
