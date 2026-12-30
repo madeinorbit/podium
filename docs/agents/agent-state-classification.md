@@ -188,9 +188,9 @@ the per-record parser.
 
 ### Live vs. on-disk
 
-`stop_reason` is the **on-disk** (transcript) signal. The **live** equivalent is the agent-state
-detector's `Stop` hook → `turn_completed` → phase `idle`/`needs_user` (see §4). When the chat is
-following a live tail, the same record gains `stop_reason:"end_turn"` the moment the turn lands.
+A transcript's `stop_reason` can identify the final answer as it arrives on a live
+tail. The agent's status and the list of remaining work decide whether the session
+can rest. A final answer can appear while a background command keeps running.
 
 ---
 
