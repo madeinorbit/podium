@@ -94,7 +94,7 @@ describe('useAttachments', () => {
     await act(async () => await result.current.processFiles([file]))
     expect(result.current.attachments[0]).toMatchObject({
       state: 'failed',
-      error: 'The image is too large to attach (maximum 7.5 MiB).',
+      error: 'The file is too large to attach (maximum 7.5 MiB).',
     })
     expect(mutate).not.toHaveBeenCalled()
   })

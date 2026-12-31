@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DAEMON_WIRE_VERSION, type PeerHelloReply } from '@podium/protocol'
 import { connectivityPath, readConnectivityForTest } from '@podium/runtime/connectivity'
+import { LINK_PING_INTERVAL_MS } from '@podium/runtime/link-heartbeat'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WebSocketServer } from 'ws'
 import { type ReconnectTimers, startDaemon } from './daemon'
@@ -69,9 +70,11 @@ describe('daemon connectivity state (#19)', () => {
       timers,
       next: async () => {
         // The successful HELLO cancels its acknowledgement deadline. Observe
-        // the surviving reconnect timer, not the first timer the transport arms.
-        await vi.waitFor(() => expect(active.size).toBe(1))
-        return [...active][0]!
+        // the surviving reconnect timer, not the first timer the transport arms, nor the ping
+        // of a link that is still up.
+        const others = () => [...active].filter((timer) => timer.ms !== LINK_PING_INTERVAL_MS)
+        await vi.waitFor(() => expect(others()).toHaveLength(1))
+        return others()[0]!
       },
     }
   }

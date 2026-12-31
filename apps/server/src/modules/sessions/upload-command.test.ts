@@ -517,7 +517,7 @@ describe('upload.place staged request', () => {
     })
     expect(result).toMatchObject({
       kind: 'invalid',
-      message: 'The image is too large to attach (maximum 7.5 MiB).',
+      message: 'The file is too large to attach (maximum 7.5 MiB).',
     })
   })
 })

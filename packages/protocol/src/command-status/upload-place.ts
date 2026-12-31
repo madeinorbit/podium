@@ -12,7 +12,7 @@ export const uploadPlaceStatus = defineCommandStatus<
   cancel: 'before-start',
   detail: (result) => (result.error ? [result.error] : undefined),
   reasons: {
-    'too-large': 'The image is too large to attach (maximum 7.5 MiB).',
+    'too-large': 'The file is too large to attach (maximum 7.5 MiB).',
     'write-failed': '{machine} could not write the image. Try attaching it again.',
     'timed-out': '{machine} took too long; the image was not uploaded. Try attaching it again.',
     'handoff-open': 'The session is moving to another machine; try again when it is there',

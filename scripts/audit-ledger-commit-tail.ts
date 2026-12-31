@@ -97,11 +97,19 @@ interface RosterEntry {
  */
 const COMMIT_SITE_ROSTER: ReadonlyMap<string, RosterEntry> = new Map([
   [
+    'apps/server/src/modules/messages/characterization-support.ts',
+    {
+      sites: 1,
+      disposition:
+        "Test support only: writes the person's last-sent time of a task for message tests whose writers have no ledger; nothing is installed after the write returns.",
+    },
+  ],
+  [
     'apps/server/src/test-support/chat-items.ts',
     {
       sites: 1,
       disposition:
-        'Test-support fixture writes a session\'s items through the system commit; no process projection is installed after the write returns.',
+        "Test-support fixture writes a session's items through the system commit; no process projection is installed after the write returns.",
     },
   ],
   [
@@ -191,7 +199,7 @@ const COMMIT_SITE_ROSTER: ReadonlyMap<string, RosterEntry> = new Map([
     {
       sites: 1,
       disposition:
-        'The history result handler commits the session\'s stored chat-history state and returns whether the row changed; no process projection is installed on return.',
+        "The history result handler commits the session's stored chat-history state and returns whether the row changed; no process projection is installed on return.",
     },
   ],
   [
