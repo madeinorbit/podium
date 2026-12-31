@@ -7,8 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.5.0-edge.3] - 2026-12-31
-
 **Chats you can rely on: Podium keeps every conversation itself and tells you correctly what each agent is doing. Also new: a reworked phone web app.**
 
 ### Added
@@ -19,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The `podium` command on every machine.** Sign in once with `podium auth login`, and it works on machines that are only connected to your server.
 
 ### Changed
-- **Agent status you can trust.** Working, Waiting, Idle, Needs you and Error now mean the same on every screen. Waiting means that only a timer or a background command is left; an open session shows what its agent is doing right now.
+- **Agent status you can trust.** Working, Waiting, Idle, Needs you and Error now mean the same on every screen. Waiting means that only a timer or a background command is left, or that a start waits for its machine; an open session shows what its agent is doing right now.
 - **The phone web app is reworked:** Work, Tasks, chat, task page, terminal and Settings, with larger touch targets and errors that say what to do.
 - **HTML artifacts just work.** Pages with their own scripts, links to other pages, charts or web fonts now run in the viewer, on desktop, web and phone. `podium issue artifact --add page.html` also attaches the files the page needs. Pages may load code and fonts from public CDNs.
 - **Moving your server to another computer** has no 512 MB limit any more, and machines that were offline during the move find the new server by themselves.
@@ -41,7 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **"Open in browser"** shows an artifact in any browser without a sign-in. The link works for 12 to 24 hours, for everyone who has it.
 - **Desktop app:** downloads no longer replace Podium with the file.
 - **Linux desktop app** (experimental): it now starts on Ubuntu 24.04 too. Older systems are not supported.
-- **Windows desktop app** (experimental): terminals open on a fresh Windows without installing anything else.
+- **Windows desktop app** (experimental): terminals open on a fresh Windows without installing anything else. Ctrl+C stops the running command.
 
 ### Upgrading from 0.4.0
 - **The first start takes longer** (about a minute for a 2 GB database on a small server with an SSD) and needs free disk of about 2.5× `podium.db`; with less, the update stops and 0.4.0 keeps running.
@@ -55,6 +53,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Idle headless chats now pause** like terminal sessions and wake with your next message. The limits are under Settings → Machines.
 - **The server now runs as four processes**, still one service on one port. If you set `--roles` or `PODIUM_SERVER_ROLES`, a list that names `sync` with another role no longer starts; most installs set neither.
 - **Going back to 0.4.0.** Restore the pre-update database, clear a few files on every machine, and reinstall with `--version 0.4.0`; changes made on 0.5.0 are lost. Follow the [rollback steps](docs/data-and-upgrades.md#going-back-to-040).
+
+## [0.5.0-edge.3] - 2026-12-31
 
 ## [0.5.0-edge.2] - 2026-12-31
 
