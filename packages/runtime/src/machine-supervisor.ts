@@ -38,6 +38,7 @@ import { WORKSPACE_LINK_RETRY_MS, writeConnectivity } from './connectivity'
 import { probeEndpoint } from './endpoint-probe'
 import { followMove, LiveDirectoryRefusal, saysMoved } from './follow-move'
 import { fsyncPath } from './fsync'
+import { type LinkHeartbeat, startLinkHeartbeat } from './link-heartbeat'
 import { loadMachineState, readMachineState, updateMachineState } from './local-machine'
 import {
   acknowledgeMachineCredentialRotation,
@@ -1071,7 +1072,23 @@ export function createMachineSupervisorConnection(
       liveOpened = false
       const active = new WebSocket(url)
       socket = active
+      let heartbeat: LinkHeartbeat | undefined
       active.addEventListener('open', () => {
+        // Bun's socket pings and terminates; the DOM type does not know it.
+        const pinging = active as WebSocket & { ping?(): void; terminate?(): void }
+        if (pinging.ping) {
+          const beat = startLinkHeartbeat({
+            ping: () => pinging.ping?.(),
+            onSilent: () => {
+              if (socket === active)
+                log.warn('the server stopped answering on the machine link; linking again')
+              pinging.terminate?.()
+            },
+          })
+          heartbeat = beat
+          active.addEventListener('ping' as 'message', beat.heard)
+          active.addEventListener('pong' as 'message', beat.heard)
+        }
         if (socket === active) {
           liveOpened = true
           hello = dialer.hello()
@@ -1079,6 +1096,7 @@ export function createMachineSupervisorConnection(
         }
       })
       active.addEventListener('message', (event) => {
+        heartbeat?.heard()
         if (socket !== active) return
         let decoded: unknown
         try {
@@ -1281,6 +1299,7 @@ export function createMachineSupervisorConnection(
       })
       active.addEventListener('error', () => {})
       active.addEventListener('close', (event) => {
+        heartbeat?.stop()
         if (socket !== active) return
         socket = undefined
         // The code may be spent and this machine's key enrolled, with the answer lost on the way

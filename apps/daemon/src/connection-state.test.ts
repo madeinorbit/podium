@@ -36,6 +36,7 @@ import vectors from '@podium/protocol/server-locate-vectors'
 import { loadConfig, saveConfig } from '@podium/runtime/config'
 import { readConnectivityForTest, writeConnectivity } from '@podium/runtime/connectivity'
 import { readDaemonHealth, writeDaemonHealth } from '@podium/runtime/daemon-health'
+import { LINK_PING_INTERVAL_MS } from '@podium/runtime/link-heartbeat'
 import { ParentProcess } from '@podium/runtime/parent-process'
 import { removeRecord, writeRecord } from '@podium/runtime/run-registry'
 import { developmentSourceVersion } from '@podium/runtime/source-version'
@@ -679,6 +680,44 @@ describe('daemon connection credential state machine', () => {
   })
 })
 
+describe('the machine’s own heartbeat (POD-9625)', () => {
+  async function linked() {
+    const clock = timerHarness()
+    const sockets = [new PingingSocket(), new PingingSocket()]
+    const first = sockets[0] as PingingSocket
+    const { state } = remoteConnection(sockets, clock.timers)
+    const started = state.start()
+    first.emit('open')
+    first.message(ok)
+    await started
+    return { clock, first, state }
+  }
+
+  it('ends a link the server went silent on, and goes to redial', async () => {
+    const { clock, first, state } = await linked()
+    for (let n = 0; n < 3; n++) clock.runNext(LINK_PING_INTERVAL_MS)
+    expect(first.pings).toBe(3)
+    expect(first.terminateCalls).toBe(0)
+    clock.runNext(LINK_PING_INTERVAL_MS)
+    expect(first.terminateCalls).toBe(1)
+    expect(state.state).toBe('backoff')
+    expect(clock.next(LINK_PING_INTERVAL_MS)).toBeUndefined()
+    await state.close()
+  })
+
+  it('keeps a link that answers, and stops with its socket', async () => {
+    const { clock, first, state } = await linked()
+    for (let n = 0; n < 12; n++) {
+      clock.runNext(LINK_PING_INTERVAL_MS)
+      if (n % 3 === 2) first.emit('pong')
+    }
+    expect(first.terminateCalls).toBe(0)
+    first.finishClose()
+    expect(clock.next(LINK_PING_INTERVAL_MS)).toBeUndefined()
+    await state.close()
+  })
+})
+
 class FakeSocket extends EventEmitter {
   readyState = 1
   sent: Array<string | Uint8Array> = []
@@ -711,6 +750,13 @@ class FakeSocket extends EventEmitter {
   }
   binary(data: Uint8Array): void {
     this.emit('message', data as RawData, true)
+  }
+}
+
+class PingingSocket extends FakeSocket {
+  pings = 0
+  ping(): void {
+    this.pings += 1
   }
 }
 

@@ -59,6 +59,7 @@ import { WORKSPACE_LINK_RETRY_MS, writeConnectivity } from '@podium/runtime/conn
 import { readDaemonHealth, writeDaemonHealth } from '@podium/runtime/daemon-health'
 import { probeEndpoint } from '@podium/runtime/endpoint-probe'
 import { followMove, LiveDirectoryRefusal, saysMoved } from '@podium/runtime/follow-move'
+import { type LinkHeartbeat, startLinkHeartbeat } from '@podium/runtime/link-heartbeat'
 import { machineLiveProofHeaders } from '@podium/runtime/live-proof'
 import { readMachineState } from '@podium/runtime/local-machine'
 import { loadSupervisorState } from '@podium/runtime/machine-supervisor'
@@ -217,7 +218,10 @@ interface SocketLike {
   send(data: string | Uint8Array): void
   close(): void
   terminate(): void
+  /** Absent on an injected transport, which then runs without the machine's own heartbeat. */
+  ping?(): void
   once(event: 'open' | 'close', listener: () => void): this
+  on(event: 'ping' | 'pong', listener: () => void): this
   on(event: 'message', listener: (raw: RawData, isBinary?: boolean) => void): this
   on(event: 'close', listener: (code: number) => void): this
   on(event: 'error', listener: (error: unknown) => void): this
@@ -1661,6 +1665,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       !closing && socket === active && socketGeneration === generation
     let dialer: ReturnType<typeof createHandshakeDialer> | undefined
     let opened = false
+    let heartbeat: LinkHeartbeat | undefined
     openDeadline = {
       generation,
       handle: timers.setTimeout(() => {
@@ -1675,6 +1680,22 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       if (!isCurrent()) return
       opened = true
       clearOpenDeadline(generation)
+      if (active.ping) {
+        const beat = startLinkHeartbeat({
+          timers,
+          ping: () => active.ping?.(),
+          onSilent: () => {
+            if (isCurrent()) {
+              lastSocketError = 'the server stopped answering pings'
+              log.warn('the server stopped answering on this link; linking again')
+            }
+            active.terminate()
+          },
+        })
+        heartbeat = beat
+        active.on('ping', beat.heard)
+        active.on('pong', beat.heard)
+      }
       if (invalidSockets.has(active)) return
       let bindingSessionIds: readonly string[] | undefined
       try {
@@ -1707,6 +1728,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       }
     })
     active.on('message', (raw, isBinary) => {
+      heartbeat?.heard()
       if (!isCurrent() || invalidSockets.has(active)) return
       if (!dialer && isBinary) {
         closeForInvalidBinary(
@@ -1778,6 +1800,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       lastSocketError = describeSocketError(error)
     })
     active.on('close', async (code: number, reason?: unknown) => {
+      heartbeat?.stop()
       if (socket !== active || socketGeneration !== generation) return
       lastCloseReason = reason === undefined ? undefined : String(reason).slice(0, 120) || undefined
       socket = undefined

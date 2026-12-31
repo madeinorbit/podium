@@ -20,6 +20,7 @@
     "./scope": "./src/scope.ts",
     "./daemon-health": "./src/daemon-health.ts",
     "./connectivity": "./src/connectivity.ts",
+    "./link-heartbeat": "./src/link-heartbeat.ts",
     "./run-registry": "./src/run-registry.ts",
     "./crash-store": "./src/crash-store.ts",
     "./join": "./src/join.ts",
