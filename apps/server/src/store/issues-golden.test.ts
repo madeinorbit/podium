@@ -314,6 +314,7 @@ describe('IssuesRepository: purgeIssueUserState (no test executes this today)', 
       joinedVia: null,
       assignedAt: null,
       assignedBy: null,
+      lastSentAt: null,
     })
     await store.close()
   })

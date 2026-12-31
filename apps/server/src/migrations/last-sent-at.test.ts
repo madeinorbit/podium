@@ -38,10 +38,18 @@ const message = (id: string, to: string, at: string, more: object = {}) => ({
   created_at: at,
   ...more,
 })
+const issue = (n: number) => ({
+  workspace_id: 'w',
+  id: `i${n}`,
+  seq: n,
+  stage: 'backlog',
+  type: 'task',
+  priority: 2,
+})
 const SEED: readonly (readonly [string, Record<string, unknown>])[] = [
-  ['issues', { workspace_id: 'w', id: 'i1', seq: 1 }],
-  ['issues', { workspace_id: 'w', id: 'i2', seq: 2 }],
-  ['issues', { workspace_id: 'w', id: 'i3', seq: 3 }],
+  ['issues', issue(1)],
+  ['issues', issue(2)],
+  ['issues', issue(3)],
   ['sessions', { workspace_id: 'w', id: 's1', issue_id: 'i1' }],
   ['sessions', { workspace_id: 'w', id: 's2', issue_id: 'i2' }],
   ['sessions', { workspace_id: 'w', id: 'free', issue_id: null }],

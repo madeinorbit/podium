@@ -263,6 +263,7 @@ describe('per-user issue state (POD-1076)', () => {
       joinedVia: null,
       assignedAt: null,
       assignedBy: null,
+      lastSentAt: null,
     })
     // An issue nobody touched has NO row — absence is the single spelling.
     expect(
