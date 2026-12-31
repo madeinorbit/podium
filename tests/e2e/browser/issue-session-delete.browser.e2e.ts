@@ -19,7 +19,7 @@ test('sidebar issue delete removes its sessions and the tracker can restore the 
     timeout: 60_000,
   })
 
-  const aside = page.locator('aside').first()
+  const aside = page.locator('aside.worklist-column')
   await aside.waitFor({ state: 'visible', timeout: 60_000 })
   const rows = aside.getByTestId('unified-issue-row')
   if ((await rows.count()) === 0) {

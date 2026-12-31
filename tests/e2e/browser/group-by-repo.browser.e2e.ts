@@ -14,13 +14,13 @@ async function openShell(page: Page): Promise<void> {
   await page.waitForFunction(() => !document.querySelector('.app-loading'), undefined, {
     timeout: 60_000,
   })
-  await page.locator('aside').first().waitFor({ state: 'visible', timeout: 60_000 })
+  await page.locator('aside.worklist-column').waitFor({ state: 'visible', timeout: 60_000 })
 }
 
 test('work rows group under always-on project section labels', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 })
   await openShell(page)
-  const aside = page.locator('aside').first()
+  const aside = page.locator('aside.worklist-column')
 
   // Seed a WORK row: spawn an agent (creates a draft issue in the harness repo).
   const repoName = await launchDraft(page)

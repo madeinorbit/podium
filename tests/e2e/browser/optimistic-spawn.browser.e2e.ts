@@ -21,7 +21,7 @@ async function openUnified(page: Page): Promise<ReturnType<Page['locator']>> {
   await page.waitForFunction(() => !document.querySelector('.app-loading'), undefined, {
     timeout: 60_000,
   })
-  const aside = page.locator('aside').first()
+  const aside = page.locator('aside.worklist-column')
   await aside.waitFor({ state: 'visible', timeout: 60_000 })
   // The unified layout is THE sidebar now — no switcher to flip.
   return aside

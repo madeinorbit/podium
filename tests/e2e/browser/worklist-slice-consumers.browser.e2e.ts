@@ -30,7 +30,7 @@ async function openShell(page: Page): Promise<void> {
   await page.waitForFunction(() => !document.querySelector('.app-loading'), undefined, {
     timeout: 60_000,
   })
-  await page.locator('aside').first().waitFor({ state: 'visible', timeout: 60_000 })
+  await page.locator('aside.worklist-column').waitFor({ state: 'visible', timeout: 60_000 })
 }
 
 test('sidebar and command palette both render from the one published worklist slice', async ({
@@ -44,7 +44,7 @@ test('sidebar and command palette both render from the one published worklist sl
 
   await page.setViewportSize({ width: 1280, height: 900 })
   await openShell(page)
-  const aside = page.locator('aside').first()
+  const aside = page.locator('aside.worklist-column')
 
   // ---- CONSUMER 1: the sidebar. Seed a work row with a real click. ----
 

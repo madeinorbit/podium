@@ -6,7 +6,7 @@ import { type APIRequestContext, expect, type Page, test } from '@playwright/tes
 import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { loginTestClient } from '../../../apps/server/src/test-support/client-auth'
 import { harnessEnv } from '../harness-env'
-import { podium, RELAY } from './_harness'
+import { deferUpdateOffers, podium, RELAY } from './_harness'
 
 /**
  * POD-2414 — THE BLOCKED-SESSION BAR, DRIVEN END TO END.
@@ -82,19 +82,12 @@ async function openChat(page: Page): Promise<void> {
       },
     ])
   }
+  await deferUpdateOffers(page)
   await page.goto(`/?server=${RELAY}&e2e=1`)
   await page.waitForFunction(() => !document.querySelector('.app-loading'), undefined, {
     timeout: 60_000,
   })
-  await page.locator('aside').first().waitFor({ state: 'visible', timeout: 60_000 })
-  // The harness box routinely has an edge build available, and the update
-  // dialog is modal — it covers the sidebar this spec navigates from. Hide it
-  // (never "Update Podium": that would restart the thing under test).
-  const update = page.getByRole('dialog', { name: 'Podium update' })
-  if (await update.isVisible().catch(() => false)) {
-    await update.getByRole('button', { name: 'Hide' }).click()
-    await update.waitFor({ state: 'hidden', timeout: 15_000 }).catch(() => {})
-  }
+  await page.locator('aside.worklist-column').waitFor({ state: 'visible', timeout: 60_000 })
   const repoDialog = page.getByRole('dialog', { name: 'Find repositories' })
   if (await repoDialog.isVisible().catch(() => false)) {
     await repoDialog.getByRole('button', { name: 'Close' }).click()

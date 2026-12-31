@@ -94,19 +94,18 @@ async function persistedSessionState(
           const rows = tx.objectStore('entities').getAll()
           rows.onerror = () => reject(rows.error ?? new Error('failed to read kernel entities'))
           rows.onsuccess = () => {
-            const records = (
+            const row = (
               rows.result as Array<{
                 principal: string
                 entity: string
                 entityId: string
                 value: { sessionId?: string; snoozedUntil?: string | null }
               }>
-            ).filter((candidate) => candidate.entity === 'sessionUserState')
-            const row = records.find(candidate => candidate.value.sessionId === wanted)
+            ).find((candidate) => candidate.entity === 'sessionUserState' && candidate.value.sessionId === wanted)
             db.close()
             resolve(
               row === undefined
-                ? {stateRows: records.length, snoozes: records.filter(r=>Object.hasOwn(r.value,'snoozedUntil')).length, principal: '', hasSnooze: false, snoozedUntil: null}
+                ? null
                 : {
                     principal: row.principal,
                     hasSnooze: Object.hasOwn(row.value, 'snoozedUntil'),
@@ -170,7 +169,8 @@ test.describe('the web engine on the kernel replica', () => {
     await openApp(page)
     await expectKernelPath(page)
     await newSession(page, 'Shell')
-    const sessionId = await openSessionId(page)
+    const sessionId = await page.locator('.native-tab-active[data-session]').getAttribute('data-session')
+    if (!sessionId) throw new Error('No active session to snooze')
     const seeded = await sidebarText(page)
     expect(seeded.length).toBeGreaterThan(0)
 

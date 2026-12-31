@@ -19,7 +19,7 @@ const HTTP = RELAY.replace(/^ws/, 'http')
 /** Keep background release offers from covering the settings interaction under test. */
 export async function deferUpdateOffers(page: Page): Promise<void> {
   await page.addLocatorHandler(
-    page.getByRole('dialog', { name: 'Podium update', exact: true }),
+    page.getByTestId('update-panel').and(page.locator('[data-state=offer]')),
     async (dialog) => {
       await dialog.getByRole('button', { name: 'Later', exact: true }).click()
     },
@@ -143,7 +143,7 @@ export async function gotoWorkspace(page: Page): Promise<void> {
 export async function launchDraft(page: Page, project?: RegExp): Promise<string> {
   const composer = page.getByTestId('cold-start-deck')
   if (!(await composer.isVisible())) {
-    await page.locator('aside').first().getByTestId('new-task-button').click()
+    await page.getByTestId('new-task-button').click()
   }
   const choice = composer.getByRole('button', { name: /^Project:/ })
   await expect(choice).toBeVisible()

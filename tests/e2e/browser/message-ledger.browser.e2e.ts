@@ -24,7 +24,7 @@ test('Messages dock tab lists ledger rows for the active session', async ({ page
   if (await repoDialog.isVisible().catch(() => false)) {
     await repoDialog.getByRole('button', { name: 'Close' }).click()
   }
-  const aside = page.locator('aside').first()
+  const aside = page.locator('aside.worklist-column')
   await aside.waitFor({ state: 'visible', timeout: 60_000 })
   await launchDraft(page)
   await expect(page.locator('button[aria-label="New panel"]:visible').first()).toBeVisible({

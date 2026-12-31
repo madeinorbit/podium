@@ -92,7 +92,7 @@ test('non-retryable usage errors remain explicit on nested session rows', async 
   await page.waitForFunction(() => !document.querySelector('.app-loading'), undefined, {
     timeout: 60_000,
   })
-  const aside = page.locator('aside').first()
+  const aside = page.locator('aside.worklist-column')
   await aside.waitFor({ state: 'visible', timeout: 60_000 })
   const issueRow = aside.getByTestId('unified-issue-row').filter({ hasText: title }).first()
   await expect(issueRow).toBeVisible({ timeout: 30_000 })
