@@ -107,8 +107,12 @@ export const BRANCH_TIPS_KIND = 'branch.tips' as const satisfies MachineCommandK
 export const BRANCH_EXPORT_KIND = 'branch.export' as const satisfies MachineCommandKind
 export const BRANCH_IMPORT_KIND = 'branch.import' as const satisfies MachineCommandKind
 
-/** Each leg of a person's start must reach its machine within two minutes. */
-export const BRANCH_START_BY_MS = 2 * 60_000
+/**
+ * How long a leg of a person's start waits for its machine. A machine that is off is waited for,
+ * as every other start does (POD-9621): the task reads Waiting and names the machine, and a stop
+ * ends the wait. A week, so that a machine that never comes back does not hold a task for good.
+ */
+export const BRANCH_START_BY_MS = 7 * 24 * 60 * 60_000
 
 /** The system writer of the session columns the chain writes. */
 const ORIGIN = 'sessions.lifecycle'
@@ -680,7 +684,7 @@ export async function startResumeTransfer(
       `refs/heads/${branch}`,
     ],
     retryOf: command.id,
-    // A start a person or an agent asked for answers in minutes; one a message woke waits.
+    // One a message woke waits without a limit.
     ...(body.wish.origin === 'queued-message' ? {} : { startByMs: BRANCH_START_BY_MS }),
   }
   const opened = await openBranchTransfer(store, {

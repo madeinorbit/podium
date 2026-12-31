@@ -23,7 +23,7 @@ import {
 import type { IssueWorkFolderPlan } from '@podium/protocol/daemon'
 import { slugifyBranch } from '../../issue-util'
 import type { IssueRow, SessionStore } from '../../store'
-import { BRANCH_START_BY_MS, type StartTransfer } from '../issues/branch-transfer'
+import type { StartTransfer } from '../issues/branch-transfer'
 import { cloneRefusalOf, type SourceRepo } from '../repos/ensure-on-machine'
 import { type StartClone, worktreePathFor } from '../sessions/clone-start'
 import { SandboxPlacementRefused } from './placement'
@@ -37,6 +37,9 @@ export interface OwnCheckout {
   readonly transfer?: StartTransfer
   readonly clone?: StartClone
 }
+
+/** A sandbox costs money while it waits for a machine that is off: two minutes a leg. */
+const SANDBOX_BRANCH_START_BY_MS = 2 * 60_000
 
 const sourceOf = (
   repo: SourceRepo,
@@ -152,7 +155,7 @@ export async function planOwnCheckout(
           ]),
         ],
         ...(target ? { targetRepoPath: target.path } : {}),
-        startByMs: BRANCH_START_BY_MS,
+        startByMs: SANDBOX_BRANCH_START_BY_MS,
         ...(custodian !== null && custodian !== owner ? { sourceMember: custodian } : {}),
       },
     }
