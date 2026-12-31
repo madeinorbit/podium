@@ -11417,13 +11417,14 @@
       "rule": "spread",
       "tokens": "d1bd52769420ecb75210941fadaa615b41bd42b2b9bbd507740f1145e5d25f79",
       "gate": [
-        "exit:then:8cddfe7a8450c3ac43f375595b0bf0b6fd15f61e58e656489bf47d673eef0e18",
+        "exit:then:e61aaf584c7bec2b200b4d31cd9d81913d84077135520c4600c9aa8ead8da3cd",
+        "exit:then:e81fde03ce080c74e688dbc297bbd63862ab39878d2e7c84b7d8f615a5364c30",
         "exit:then:6d6a6f6b36bc0443f46dc6650a79b724bc6db8c627183f7d11ea828aa04914a4"
       ],
       "origin": [
         "40bfe2cb8da61cc58952dbeb7b9bce024cddf2791654685a461bf0d7aa895b79"
       ],
-      "fingerprint": "b9cf9e2029bf02bb66ab4cb625530878c0caf642438e947a49f7d4d503e01b62",
+      "fingerprint": "6f92fc37728ad474757181ad34d70b522ad7573668b91466f2a92a863698eba8",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
@@ -11434,7 +11435,7 @@
     },
     {
       "file": "packages/client-core/src/runtime-root/services/pane-link-service.ts",
-      "holder": "PaneLinkService/openLinkedSession",
+      "holder": "PaneLinkService/openLinkedSession/landing",
       "rule": "reader-summary",
       "tokens": "25dbbba8aa85d58a95277af44e16957df6b65cff49d9a770aea112868dd79e4f",
       "gate": [
@@ -11443,7 +11444,7 @@
       "origin": [
         "40bfe2cb8da61cc58952dbeb7b9bce024cddf2791654685a461bf0d7aa895b79"
       ],
-      "fingerprint": "3b3bee6295bae93643ee9026a19111aa3a00df0c247ff1c9c6504482982ecafa",
+      "fingerprint": "1ebd38fa7cafe46983701685cfd1f92dee79f5ed427809028acf37fc3c56ed93",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
