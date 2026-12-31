@@ -338,7 +338,9 @@ function TranscriptMirrorRow({
       label={label}
       description={
         <>
-          So a session stays searchable after the machine that ran it is gone.
+          {hosted
+            ? 'So a session stays searchable after the machine that ran it is gone.'
+            : 'With this on, the server also keeps your older chats, whole long tool outputs and images, so you can read and search them when the machine that ran them is offline or gone. With it off, they stay on that machine: older chats open only while it is online, and chat text is not added to search. The text of chats you run now is stored on the server either way, because Podium shows them from there.'}
           {forcedBy && <span className="settings-micro mt-1 block text-warning">{forcedBy}</span>}
         </>
       }

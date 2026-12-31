@@ -6,7 +6,11 @@ import { action, compareStructural, observable, observableRef, reaction } from '
 import type { SocketHub } from '../socket-transport/socket-hub'
 import type { TranscriptConnection } from '../transcript/contracts'
 import { isCodexAsyncQuestion, isPendingAskQuestion } from '../values/ask-question'
-import type { OlderMessages, SessionOlderMessages } from '../values/older-messages'
+import type {
+  OlderMessages,
+  OlderMessagesReason,
+  SessionOlderMessages,
+} from '../values/older-messages'
 import { type ConversationContext, nativeSessionCanInterrupt } from './contracts'
 import type { DraftStore } from './draft-store'
 import {
@@ -222,7 +226,7 @@ export class ConversationService {
     const session = this.options.readSession?.()
     if (session?.agentKind === 'shell') return null
     const reason = log.pageRead
-      ? session?.olderMessages
+      ? this.missingOlder(session)
       : log.connected === false
         ? 'app-offline'
         : 'not-read'
@@ -232,6 +236,24 @@ export class ConversationService {
       machine: session?.homeMachineName ?? 'the machine it ran on',
       oldestAt: this.oldestAt,
       empty,
+    }
+  }
+  /** Why, once the server's page was read: the read's own answer when the messages are only on the
+   *  session's machine (POD-9520), else what the session's record says. */
+  private missingOlder(session: ConversationSession | undefined): OlderMessagesReason | undefined {
+    const onMachine = session?.historyState ? undefined : this.transcript.onMachine
+    switch (onMachine) {
+      case undefined:
+        return session?.olderMessages
+      case 'more':
+      case 'end':
+        return undefined
+      case 'offline':
+        return session?.olderMessages === 'machine-gone' ? 'machine-gone' : 'machine-offline'
+      case 'failed':
+        return 'not-read'
+      default:
+        return onMachine
     }
   }
   /** When the oldest message that has a time was written. */
@@ -279,6 +301,13 @@ export class ConversationService {
           if (done && this.transcript.historyStored()) this.showArrivedOlder()
         },
         { fireImmediately: true },
+      ),
+      reaction(
+        // `loading`: nothing is stored and the machine is online.
+        () => this.options.readSession?.()?.olderMessages === 'loading',
+        (online) => {
+          if (online && this.transcript.machineBack()) this.showArrivedOlder()
+        },
       ),
     )
     this.sends.start()

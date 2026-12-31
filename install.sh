@@ -298,7 +298,17 @@ if [ -n "$VERSION" ] && [ "$(cat "$STAGE/headless/VERSION")" != "$VERSION" ]; th
   echo "podium: release bundle does not match requested version $VERSION — refusing to install" >&2
   rm -rf "$STAGE"; exit 1
 fi
-rm -rf "$DEST"; mv "$STAGE/headless" "$DEST"; rm -rf "$STAGE"
+# LEGACY(remove-after: 2027-03): releases up to 0.4.0 keep OpenCode conversations in the program
+# folder. They move into the new one, whose first start takes them out (POD-9519). A folder that is
+# already out is linked, so that an older version installed again finds it.
+CHATS="$HOME/.local/share/podium-opencode"
+if [ -e "$DEST/opencode" ] || [ -L "$DEST/opencode" ]; then
+  mv "$DEST/opencode" "$STAGE/headless/opencode"
+elif [ -d "$CHATS" ] && [ "$DEST" = "$HOME/.local/share/podium" ]; then
+  ln -s "$CHATS" "$STAGE/headless/opencode"
+fi
+if [ -e "$DEST" ] || [ -L "$DEST" ]; then mv "$DEST" "$STAGE/replaced"; fi
+mv "$STAGE/headless" "$DEST"; rm -rf "$STAGE"
 if [ "$INSTANCE" = "default" ]; then
   ln -sf "$DEST/podium" "$BIN/$COMMAND"
 else

@@ -170,6 +170,7 @@ import { bindAssistantAlerts } from './modules/assistant-connections/notify-part
 import { pluginAssistantConnections } from './modules/assistant-connections/platform-port'
 import { registerChatBodyReadRoute } from './modules/chat-bodies/read-route'
 import { registerChatBodyUploadRoute } from './modules/chat-bodies/upload-route'
+import { bindTranscriptCopies, fixedTranscriptCopies } from './modules/chat-history/copies'
 import { registerMachineUploadRoute } from './modules/chat-history/upload-route'
 import { registerCloudEnrollRoute } from './modules/cloud/enroll-route'
 import {
@@ -1124,6 +1125,11 @@ async function bootServer(
           config,
           process.env,
         )) === 'on',
+  )
+  // Whether the machines copy their chats up (POD-9520), above the person's own switch.
+  bindTranscriptCopies(
+    database,
+    fixedTranscriptCopies({ hosted, option: opts.transcriptLake, config, env: process.env }),
   )
   let boundPort = opts.port ?? 0
   // Whether a server move holds this process's data plane back: set at update adoption

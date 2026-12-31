@@ -166,6 +166,20 @@ describe('history upload route', () => {
     expect(await fileCount(files)).toBe(1)
   })
 
+  it('takes no pack while copies of transcripts are off (POD-9520)', async () => {
+    const { app, store, files, token } = await fixture()
+    await session(store, 's', MACHINE)
+    await store.settings.setSettings({
+      ...(await store.settings.getSettings()),
+      transcripts: { mirror: false },
+    })
+    const refused = await put(app, 's', await packOf(-9, 0), { token: token() })
+    expect(refused.status).toBe(403)
+    expect(await refused.json()).toEqual({ ok: false, reason: 'copies-off' })
+    expect(await stored(store)).toBe(0)
+    expect(await fileCount(files)).toBe(0)
+  })
+
   const refusals: [
     string,
     number,

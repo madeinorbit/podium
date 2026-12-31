@@ -586,4 +586,54 @@ describe('why older messages are missing (POD-9195)', () => {
       f.dispose()
     }
   })
+
+  describe('while transcripts are kept off the server (POD-9520)', () => {
+    it.each([
+      ['offline', 'machine-offline', 'machine-offline'],
+      ['offline', 'machine-gone', 'machine-gone'],
+      ['lost', 'loading', 'lost'],
+      ['unreadable', 'loading', 'unreadable'],
+      ['failed', 'loading', 'not-read'],
+      ['end', 'loading', undefined],
+    ] as const)('a page that says %s (its record: %s) is %s', async (onMachine, recorded, reason) => {
+      const f = opened(async () => ({ items: [], hasMore: false, historyState: null, onMachine }))
+      try {
+        runInAction(() => f.session.set({ status: 'hibernated', olderMessages: recorded }))
+        await f.conversation.start()
+        expect(f.conversation.olderMessages?.reason).toBe(reason)
+      } finally {
+        f.dispose()
+      }
+    })
+
+    it('reads the messages once their machine is back online, and asks only once', async () => {
+      const pages: Page[] = [
+        { items: [], hasMore: false, historyState: null, onMachine: 'offline' },
+        {
+          items: [kept('a', 0)],
+          head: 's:0',
+          hasMore: false,
+          historyState: null,
+          onMachine: 'end',
+        },
+      ]
+      const read = vi.fn(async () => pages.shift()!)
+      const f = opened(read)
+      try {
+        runInAction(() => f.session.set({ status: 'hibernated', olderMessages: 'machine-offline' }))
+        await f.conversation.start()
+        expect(f.conversation.olderMessages).toMatchObject({
+          reason: 'machine-offline',
+          empty: true,
+        })
+        runInAction(() => f.session.set({ status: 'hibernated', olderMessages: 'loading' }))
+        await vi.waitFor(() => expect(f.conversation.transcript.ids.slice()).toEqual(['a']))
+        expect(f.conversation.olderMessages).toBeNull()
+        await storedReadSettled()
+        expect(read).toHaveBeenCalledTimes(2)
+      } finally {
+        f.dispose()
+      }
+    })
+  })
 })

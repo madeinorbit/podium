@@ -13,6 +13,9 @@
  *    ({@link MACHINE_UPLOAD_SHA256_HEADER}), and which is a pack file of exactly the range named,
  *    every item with rev 0, its key the item's own (`chatItemKey`), each key once.
  *
+ * While the person keeps transcripts off the server (`copies.ts`) every one is refused, whatever
+ * the daemon believes.
+ *
  * The same range with the same file again is answered as done; the same range with another
  * file, or a range that meets a stored one, is refused. The file is written first, outside any
  * transaction; the row goes in one short commit that checks the range again. A file left without
@@ -21,6 +24,7 @@
 import type { BlobStore } from '@podium/blob-store'
 import { createLogger } from '@podium/logger'
 import { type MachineId, type SessionId, TranscriptItem } from '@podium/model'
+import { COPIES_OFF_REASON } from '@podium/protocol'
 import {
   CHAT_HISTORY_BELOW_HEADER,
   MACHINE_UPLOAD_MAX_BYTES,
@@ -32,6 +36,7 @@ import type { SessionStore } from '../../store'
 import type { ChatHistoryBelow } from '../../store/chat-history'
 import { chatItemKey } from '../../store/chat-items'
 import { chatPackKey, writeChatPackFile } from '../../store/chat-pack-file'
+import { keepsTranscriptCopies } from './copies'
 import { verifyMachineUploadToken } from './upload-token'
 
 const log = createLogger('server:machine-upload')
@@ -41,7 +46,10 @@ export const CHAT_HISTORY_UPLOAD_ROUTE = '/machine-upload/history/:sessionId/:fi
 /** What the route needs of the request's workspace. */
 export interface MachineUploadWorkspace {
   readonly id: string
-  readonly store: Pick<SessionStore, 'chatHistory' | 'machines' | 'secrets' | 'transact'>
+  readonly store: Pick<
+    SessionStore,
+    'chatHistory' | 'database' | 'machines' | 'secrets' | 'settings' | 'transact'
+  >
   readonly files: Pick<BlobStore, 'head' | 'put' | 'get' | 'conditionalWrites'>
 }
 
@@ -134,6 +142,7 @@ export function registerMachineUploadRoute(app: Hono, options: MachineUploadRout
     const machineId: MachineId = verified.claims.machineId
     const machine = await store.machines.getMachine(machineId)
     if (!machine || machine.revokedAt || machine.supersededBy) return refuse(403, 'machine revoked')
+    if (!(await keepsTranscriptCopies(store))) return refuse(403, COPIES_OFF_REASON)
 
     // 2. What the path and headers name.
     const sessionId = c.req.param('sessionId') as SessionId

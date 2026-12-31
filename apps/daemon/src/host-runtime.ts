@@ -151,6 +151,8 @@ import { ChatBodySpool } from './chat-bodies/spool'
 import { ChatBodyUploader } from './chat-bodies/uploader'
 import { ChatHistoryBackfill } from './chat-history/backfill'
 import { ChatHistoryCalls } from './chat-history/calls'
+import { TranscriptCopies } from './chat-history/copies'
+import { OlderPages } from './chat-history/older-pages'
 import { createCloudSleep } from './cloud-sleep'
 import { type AccessMarker, SessionAccessStore } from './control/access'
 import type { DaemonContext, DurableBackend } from './control/context'
@@ -178,7 +180,7 @@ import {
   stopSessionProcess,
 } from './control/session'
 import { headlessTurnChildEnv } from './control/session-env'
-import { sourceForRead, transcriptAnnotations } from './control/transcripts'
+import { addressOf, sourceForRead, transcriptAnnotations } from './control/transcripts'
 import {
   createSchemaGate,
   refuseConvergence,
@@ -1519,6 +1521,10 @@ export async function createDaemonHostRuntime(args: {
         forwarding: logForwarding,
       })
     : undefined
+  // The older messages of chats that are kept off the server, read here (POD-9520).
+  const olderPages = new OlderPages({
+    readSource: async (request) => await sourceForRead(ctx, addressOf(request)),
+  })
   const ctx: DaemonContext = {
     send,
     topicWatches,
@@ -1623,6 +1629,7 @@ export async function createDaemonHostRuntime(args: {
         credentials: () => credentialPorts(ctx),
         managementAccount: async () => await resolveManagementAccount(ctx),
         archive: ctx,
+        olderPages,
         usage: ctx,
       }),
     }),
@@ -2471,6 +2478,8 @@ export async function createDaemonHostRuntime(args: {
   const unregisterSandboxGit = args.machineSettings
     ? sandboxGit?.register(args.machineSettings, () => machineId)
     : undefined
+  // Whether chats are copied up (POD-9520): the server's setting, on while there is none.
+  const transcriptCopies = new TranscriptCopies(args.machineSettings, () => machineId)
   const chatHistory =
     args.runtimeEventsPending && args.machineUploadUrl
       ? new ChatHistoryBackfill({
@@ -2478,6 +2487,7 @@ export async function createDaemonHostRuntime(args: {
           readSource: (session) => sourceForRead(ctx, session),
           outboxPending: args.runtimeEventsPending,
           holdsRunning: (sessionId) => heldSessions?.holds(sessionId) ?? false,
+          copies: () => transcriptCopies.on(),
           uploadUrl: args.machineUploadUrl,
           spoolRoot: join(stateDir(), 'chat-history-spool'),
         })
@@ -2486,6 +2496,7 @@ export async function createDaemonHostRuntime(args: {
   const chatBodySpool = new ChatBodySpool(join(stateDir(), 'chat-body-spool'))
   chatBodyCapture = createChatBodyCapture({
     spool: chatBodySpool,
+    copies: () => transcriptCopies.on(),
     toolOutputDirOf: (sessionId) =>
       observers.toolOutputDirOf(sessionId) ??
       ctx.sessions.get(sessionId)?.harnessContext?.roots.toolOutput,
@@ -2511,8 +2522,16 @@ export async function createDaemonHostRuntime(args: {
           outboxPending: args.runtimeEventsPending,
           uploadUrl: args.machineUploadUrl,
           linked: () => args.isConnected(),
+          copies: () => transcriptCopies.on(),
         })
       : undefined
+  transcriptCopies.onChange((on) => {
+    if (!on) chatHistory?.stop()
+    if (!args.isConnected()) return
+    // Copies are on again: what stayed here goes up. Off: bodies that wait are reported lost.
+    if (on) void chatHistory?.linkUp()
+    void chatBodies?.linkUp()
+  })
   if (args.heldSessionStore) {
     heldSessions = new HeldSessions({
       store: args.heldSessionStore,
@@ -3068,6 +3087,8 @@ export async function createDaemonHostRuntime(args: {
     hibernation?.close()
     cloudSleep?.close()
     forgetSleepListener?.()
+    transcriptCopies.close()
+    olderPages.close()
     chatHistory?.close()
     unregisterSandboxGit?.()
     sandboxGitCalls.close()

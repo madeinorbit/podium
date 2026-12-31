@@ -1146,14 +1146,40 @@ interface AgentConcurrencyHistoryResult {
 }
 
 /**
+ * OLDER MESSAGES, READ FROM THEIR MACHINE (POD-9520).
+ *
+ * While the person keeps transcripts off the server (`copies.ts`), the messages a harness wrote
+ * before the item store existed are only in its own files on the session's machine. A read that
+ * reaches the end of what the store holds goes on here: the machine is asked for the page below
+ * (`transcript.older`), and what it answers goes to the reader and is stored nowhere.
+ *
+ * THE NUMBERS ARE THE BACKFILL'S. The machine numbers those messages down from the session's
+ * lowest stored item, exactly as it would to copy them up, so the read's anchors mean the same
+ * place whether a page came from the store or the machine, and a chat that is open when copies
+ * are turned on again goes on from where it stands.
+ *
+ * WHAT A READER IS TOLD. `onMachine` says how that went, so a chat can say why messages are
+ * missing: `more` and `end` for a page that worked, else that the machine is offline, cannot read
+ * them, cannot find where they belong, or gave no answer.
+ *
+ * Nothing is asked while the copy of the event log's items (POD-9054) runs after an update: the
+ * numbers would move under the reader.
+ */
+
+/** How reading the messages that are only on the machine went. */
+type OlderOnMachine = 'more' | 'end' | 'offline' | 'lost' | 'unreadable' | 'failed';
+
+/**
  * A SESSION'S CONVERSATION, READ FROM PODIUM'S STORE (POD-9056; design POD-9047).
  *
  * One read for the chat views (`sessions.transcriptRead`), the read toolkit (`sessions.read`,
  * `sessions.recap`), the answer delivery and synthesis, and the credential switch's tail. It reads
- * the conversation item store (`chat_items` and its packs, `store/chat-items.ts`) and nothing
- * else: never the session's machine, never the transcript lake. So it answers the same with the
- * machine off, revoked or gone. Text still being written is not stored, so it is not here; the
- * live follow carries it.
+ * the conversation item store (`chat_items` and its packs, `store/chat-items.ts`), never the
+ * transcript lake. So it answers the same with the machine off, revoked or gone. ONE EXCEPTION
+ * (POD-9520): while the person keeps transcripts off the server, the messages from before a
+ * session's stored ones are on its machine only, and a read that reaches them asks it
+ * (`chat-history/older-on-machine.ts`). Text still being written is not stored, so it is not
+ * here; the live follow carries it.
  *
  * THE PAGE keeps the shape client apps page with: `items`, `head`, `tail`, `hasMore`, `reset`.
  * Items are in seq order, the order they arrived in. `head` and `tail` are opaque anchors of the
@@ -1187,6 +1213,11 @@ interface TranscriptSlice {
      * {@link SessionTranscripts.read}, from the session's row.
      */
     historyState?: SessionHistoryState | null;
+    /**
+     * Transcripts are kept off the server and this session's older messages are on its machine
+     * (POD-9520): how reading them there went. Absent everywhere else.
+     */
+    onMachine?: OlderOnMachine;
 }
 
 /**

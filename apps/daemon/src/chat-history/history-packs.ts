@@ -92,91 +92,77 @@ export interface BuildHistoryPacksInput {
   readonly scanLimit?: number
 }
 
-/** Read the source and spool its history's files. */
-export async function buildHistoryPacks(input: BuildHistoryPacksInput): Promise<HistoryPackPlan> {
-  const byKey = await cut(input, input.join?.key, input.join)
-  if (byKey.kind === 'plan') return byKey.plan
+/** What {@link historyBelowJoin} reads, and where it says which items lie at or after the join. */
+export interface HistoryBelowJoinInput {
+  readonly source: TranscriptSource
+  readonly join: ChatHistoryJoin | undefined
+  /** A read of the source starts: nothing seen before it counts. */
+  readonly begin: () => void
+  /** The key of an item at or after the join. */
+  readonly stored: (key: string) => void
+  /** Called between pages; throws to stop the read. */
+  readonly pause?: (() => Promise<void> | void) | undefined
+  readonly scanLimit?: number | undefined
+}
+
+/** How a history's read ended: at the source's start, or without one. */
+export type HistoryBelowJoinEnd =
+  | { readonly kind: 'end' }
+  | { readonly kind: 'cannot-join'; readonly reason: CannotJoinReason }
+  | { readonly kind: 'too-long' }
+
+/**
+ * THE ITEMS BEFORE THE JOIN, newest first, as the source holds them (see the head of this file):
+ * read a page at a time, so a caller that stops early has read no further than it asked.
+ */
+export async function* historyBelowJoin(
+  input: HistoryBelowJoinInput,
+): AsyncGenerator<TranscriptItem, HistoryBelowJoinEnd> {
+  const { join } = input
+  const byKey = yield* readBelow(input, join?.key, join)
+  if (byKey.kind !== 'missed') return byKey
   // The key is not in the source: its item, found by content, and cut below by its own key.
-  const join = input.join as ChatHistoryJoin
-  const match = findByFingerprint(byKey.candidates, join)
-  const timed = join.ts !== undefined && Number.isFinite(Date.parse(join.ts))
+  const point = join as ChatHistoryJoin
+  const match = findByFingerprint(byKey.candidates, point)
+  const timed = point.ts !== undefined && Number.isFinite(Date.parse(point.ts))
   if (!match)
-    return cannotJoin(
-      input.spoolDir,
-      !timed && byKey.candidates.length > 0 ? 'no-time' : 'not-found',
-    )
-  if (match.ambiguous) return cannotJoin(input.spoolDir, 'ambiguous')
+    return {
+      kind: 'cannot-join',
+      reason: !timed && byKey.candidates.length > 0 ? 'no-time' : 'not-found',
+    }
+  if (match.ambiguous) return { kind: 'cannot-join', reason: 'ambiguous' }
   const key = historyItemKey(byKey.candidates[match.index]!)
-  if (key === '') return cannotJoin(input.spoolDir, 'not-found')
-  const byMatch = await cut(input, key, undefined)
+  if (key === '') return { kind: 'cannot-join', reason: 'not-found' }
+  const byMatch = yield* readBelow(input, key, undefined)
   // The source changed between the two reads (a replaced file): nothing is guessed.
-  return byMatch.kind === 'plan' ? byMatch.plan : cannotJoin(input.spoolDir, 'not-found')
+  return byMatch.kind === 'missed' ? { kind: 'cannot-join', reason: 'not-found' } : byMatch
 }
 
 /**
- * One read of the source, cut below the item keyed `joinKey` (everything when none). When that
- * key is not there: `missed`, with the items that may be the join item by `point`'s fingerprint,
- * oldest first; the read then stops once the fingerprint cannot find anything older.
+ * One read of the source below the item keyed `joinKey` (everything when none). When that key is
+ * not there: `missed`, with the items that may be the join item by `point`'s fingerprint, oldest
+ * first; the read then stops once the fingerprint cannot find anything older.
  */
-async function cut(
-  input: BuildHistoryPacksInput,
+async function* readBelow(
+  input: HistoryBelowJoinInput,
   joinKey: string | undefined,
   point: FingerprintPoint | undefined,
-): Promise<Cut> {
-  try {
-    return await cutBelow(input, joinKey, point)
-  } catch (error) {
-    if (error instanceof ItemTooLarge) return plan(await unfit(input.spoolDir, 'item-too-large'))
-    throw error
-  }
-}
-
-type Cut =
-  | { readonly kind: 'plan'; readonly plan: HistoryPackPlan }
+): AsyncGenerator<
+  TranscriptItem,
+  | { readonly kind: 'end' }
+  | { readonly kind: 'too-long' }
   | { readonly kind: 'missed'; readonly candidates: TranscriptItem[] }
-
-/** A file past the upload limit: one item too large for a file. */
-class ItemTooLarge extends Error {}
-
-async function cutBelow(
-  input: BuildHistoryPacksInput,
-  joinKey: string | undefined,
-  point: FingerprintPoint | undefined,
-): Promise<Cut> {
-  const maxFileBytes = input.maxFileBytes ?? MACHINE_UPLOAD_MAX_BYTES
+> {
   const scanLimit = input.scanLimit ?? HISTORY_SCAN_LIMIT
-  await rm(input.spoolDir, { recursive: true, force: true })
-  await mkdir(input.spoolDir, { recursive: true })
-
+  input.begin()
   // Before the join is found, every key read is at or after it.
   let found = joinKey === undefined
   const fingerprint = point?.fingerprint
   // The items that may be the join item by content, newest first.
   const candidates: TranscriptItem[] = []
-  const packs: SpooledHistoryPack[] = []
   let scanned = 0
-  const history = new HistoryCut({
-    next: input.join === undefined ? 0 : input.join.seq - 1,
-    rawBytes: input.rawBytes,
-    maxItems: input.maxItems,
-    write: async (encoded) => {
-      if (encoded.bytes.byteLength > maxFileBytes) throw new ItemTooLarge()
-      const path = join(input.spoolDir, `${encoded.firstSeq}.pack`)
-      await writeFile(path, encoded.bytes)
-      packs.push({
-        firstSeq: encoded.firstSeq,
-        lastSeq: encoded.lastSeq,
-        items: encoded.items,
-        sha256: encoded.sha256,
-        bytes: encoded.bytes.byteLength,
-        path,
-      })
-    },
-  })
-
   let anchor: string | undefined
   for (;;) {
-    input.signal?.throwIfAborted()
     const page = await input.source.readSlice({
       ...(anchor ? { anchor } : {}),
       direction: 'before',
@@ -186,15 +172,15 @@ async function cutBelow(
       const item = page.items[at] as TranscriptItem
       scanned += 1
       if (found) {
-        await history.add(item)
+        yield item
         continue
       }
       const key = historyItemKey(item)
-      history.stored(key)
+      input.stored(key)
       if (key === joinKey) found = true
       else if (fingerprint && mayMatchFingerprint(item, fingerprint)) candidates.push(item)
     }
-    if (scanned > scanLimit) return plan(await unfit(input.spoolDir, 'too-long'))
+    if (scanned > scanLimit) return { kind: 'too-long' }
     // Not found by key, and the fingerprint can match nothing older than this page.
     if (!found && point && fingerprintSettled(page.items as TranscriptItem[], point)) break
     const head = page.head
@@ -202,17 +188,75 @@ async function cutBelow(
     anchor = head
     await input.pause?.()
   }
-  if (!found) return { kind: 'missed', candidates: candidates.reverse() }
-  await history.end()
-  if (packs.length === 0) {
-    await rm(input.spoolDir, { recursive: true, force: true })
-    return plan({ kind: 'none' })
-  }
-  // Made newest first; a plan names them oldest first.
-  return plan({ kind: 'packs', packs: packs.reverse(), skipped: history.skipped })
+  return found ? { kind: 'end' } : { kind: 'missed', candidates: candidates.reverse() }
 }
 
-const plan = (made: HistoryPackPlan) => ({ kind: 'plan', plan: made }) as const
+/** A file past the upload limit: one item too large for a file. */
+class ItemTooLarge extends Error {}
+
+/** Read the source and spool its history's files. */
+export async function buildHistoryPacks(input: BuildHistoryPacksInput): Promise<HistoryPackPlan> {
+  const maxFileBytes = input.maxFileBytes ?? MACHINE_UPLOAD_MAX_BYTES
+  await rm(input.spoolDir, { recursive: true, force: true })
+  await mkdir(input.spoolDir, { recursive: true })
+  const packs: SpooledHistoryPack[] = []
+  const newCut = () =>
+    new HistoryCut({
+      next: input.join === undefined ? 0 : input.join.seq - 1,
+      rawBytes: input.rawBytes,
+      maxItems: input.maxItems,
+      write: async (encoded) => {
+        if (encoded.bytes.byteLength > maxFileBytes) throw new ItemTooLarge()
+        const path = join(input.spoolDir, `${encoded.firstSeq}.pack`)
+        await writeFile(path, encoded.bytes)
+        packs.push({
+          firstSeq: encoded.firstSeq,
+          lastSeq: encoded.lastSeq,
+          items: encoded.items,
+          sha256: encoded.sha256,
+          bytes: encoded.bytes.byteLength,
+          path,
+        })
+      },
+    })
+  let history = newCut()
+  input.signal?.throwIfAborted()
+  const items = historyBelowJoin({
+    source: input.source,
+    join: input.join,
+    begin: () => {
+      history = newCut()
+    },
+    stored: (key) => history.stored(key),
+    pause: async () => {
+      await input.pause?.()
+      input.signal?.throwIfAborted()
+    },
+    scanLimit: input.scanLimit,
+  })
+  try {
+    for (;;) {
+      const next = await items.next()
+      if (!next.done) {
+        await history.add(next.value)
+        continue
+      }
+      if (next.value.kind === 'cannot-join') return cannotJoin(input.spoolDir, next.value.reason)
+      if (next.value.kind === 'too-long') return unfit(input.spoolDir, 'too-long')
+      break
+    }
+    await history.end()
+  } catch (error) {
+    if (error instanceof ItemTooLarge) return unfit(input.spoolDir, 'item-too-large')
+    throw error
+  }
+  if (packs.length === 0) {
+    await rm(input.spoolDir, { recursive: true, force: true })
+    return { kind: 'none' }
+  }
+  // Made newest first; a plan names them oldest first.
+  return { kind: 'packs', packs: packs.reverse(), skipped: history.skipped }
+}
 
 async function cannotJoin(spoolDir: string, reason: CannotJoinReason): Promise<HistoryPackPlan> {
   await rm(spoolDir, { recursive: true, force: true })

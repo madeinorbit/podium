@@ -2073,6 +2073,8 @@ export async function main(
     case 'parent': {
       claimInstanceStateRoot({ instanceId: resolveInstanceId() })
       const parentLogging = configureProcessLogging({ role: 'parent' })
+      const { rescueOpencodeStoresAtStart } = await import('@podium/runtime/parent-process')
+      rescueOpencodeStoresAtStart()
       // LEGACY(remove-after: 2027-06): a server that moved here under Podium 0.4.0.
       const { finishOldPromotion } = await import('@podium/runtime/old-server-move')
       if (finishOldPromotion(stateDir())) config = loadConfig()
@@ -2775,6 +2777,11 @@ export async function main(
       return
     }
     case 'in-process':
+      // Under a parent, that parent has done it.
+      if (plan.roles.daemon && process.env.PODIUM_UNDER_PARENT !== '1') {
+        const { rescueOpencodeStoresAtStart } = await import('@podium/runtime/parent-process')
+        rescueOpencodeStoresAtStart()
+      }
       return runInProcess(plan, loadHost, deferLegacyConfig ? commitStartupConfig : undefined)
   }
 }

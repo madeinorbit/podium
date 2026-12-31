@@ -601,3 +601,62 @@ describe('golden: pi shell logs', () => {
     expect(spool.list()).toEqual([])
   })
 })
+
+describe('while transcripts are kept off the server (POD-9520)', () => {
+  const off = (item: TranscriptItem) =>
+    createChatBodyCapture({ spool, transcriptPathOf: () => transcript, copies: () => false })(
+      SESSION,
+      item,
+    )
+
+  it.each([
+    'text',
+    'file',
+  ] as const)('a long output (%s) keeps its preview and says where the rest is', (where) => {
+    const whole = output(60_000)
+    const file = join(toolResultsDirOf(transcript), 'long.txt')
+    writeFileSync(file, whole)
+    const done = off({
+      id: 'r',
+      role: 'tool',
+      text: '',
+      toolExecution: { output: { capture: 'truncated' } },
+      fullOutput: where === 'text' ? { text: whole } : { file },
+    } as TranscriptItem & FullOutputCarrier)
+    expectPreview(done, whole)
+    expect(done.toolExecution?.output).toMatchObject({
+      capture: 'truncated',
+      note: 'The whole output stays on the machine that ran it.',
+    })
+    expect(done.toolExecution?.output?.body).toBeUndefined()
+    expect(spool.list()).toEqual([])
+  })
+
+  it('a short output is whole in its item, as ever', () => {
+    const done = off({
+      id: 'r',
+      role: 'tool',
+      text: '',
+      fullOutput: { text: 'ok\n' },
+    } as TranscriptItem & FullOutputCarrier)
+    expect(done.toolResult).toBe('ok\n')
+    expect(done.toolExecution?.output).toEqual({ capture: 'complete' })
+  })
+
+  it('an image keeps its label only', () => {
+    const done = off({
+      id: 'i',
+      role: 'user',
+      text: 'look',
+      tags: [{ kind: 'image', label: 'shot.png' }],
+      imageSources: [{ tag: 0, base64: 'iVBORw0KGgo=' }],
+    } as unknown as TranscriptItem)
+    expect(done).toEqual({
+      id: 'i',
+      role: 'user',
+      text: 'look',
+      tags: [{ kind: 'image', label: 'shot.png' }],
+    })
+    expect(spool.list()).toEqual([])
+  })
+})

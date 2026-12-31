@@ -440,7 +440,9 @@ export type ExperimentalFlags = z.infer<typeof ExperimentalFlags>
  * INSTANCE tier, and it has to be: the mirror is one directory on one disk that
  * every reader searches, so two people cannot hold two answers. `mirror`
  * ABSENT means the built-in default (on), which is what every install has always
- * done; an explicit `false` stops the mirror and the indexer.
+ * done; an explicit `false` stops the mirror and the indexer, and keeps the
+ * older chats, whole long tool outputs and images of every machine on that
+ * machine (POD-9520). The text of the chats that run now is stored either way.
  *
  * A deployment can take the choice away entirely — `PODIUM_TRANSCRIPT_LAKE` and
  * `config.transcriptLake` both sit ABOVE this row in the usual precedence — and

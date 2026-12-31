@@ -156,6 +156,45 @@ describe('history backfill', () => {
     expect(backfill.lastPass?.cannotJoin).toEqual({ 'not-found': 0, ambiguous: 1, 'no-time': 0 })
   })
 
+  test('copies off: nothing is asked or sent; a running pass stops; on again it goes up (POD-9520)', async () => {
+    const sources = { a: [item(0), item(1)], b: [item(0), item(1)] }
+    const server = new FakeServer([
+      { sessionId: sid('a'), agentKind: 'claude-code', cwd: '/w' },
+      { sessionId: sid('b'), agentKind: 'claude-code', cwd: '/w' },
+    ])
+    let copies = false
+    const looks: (() => unknown)[] = []
+    const backfill = new ChatHistoryBackfill(
+      deps(server, sources, join(dir, 'spool'), {
+        copies: () => copies,
+        later: (look) => {
+          looks.push(look)
+          return () => {
+            looks.length = 0
+          }
+        },
+        readSource: async (session) => {
+          // The switch goes off while the second session is read.
+          if (session.sessionId === 'b' && server.uploads.length === 1) {
+            copies = false
+            backfill.stop()
+          }
+          return sliceSource(sources[session.sessionId as 'a' | 'b'])
+        },
+      }),
+    )
+    expect(backfill.linkUp()).toBeUndefined()
+    expect(server.listCalls).toBe(0)
+    copies = true
+    await backfill.linkUp()
+    expect(server.uploads.map((u) => u.sessionId)).toEqual(['a'])
+    expect(looks).toEqual([])
+    copies = true
+    server.uploads.length = 0
+    await backfill.linkUp()
+    expect(Object.fromEntries(server.states)).toEqual({ a: 'done', b: 'done' })
+  })
+
   test('uploads what lies before the join and reports done, none and cannot-join', async () => {
     const sources = {
       a: Array.from({ length: 50 }, (_, n) => item(n)),

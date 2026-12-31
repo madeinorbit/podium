@@ -41,9 +41,14 @@ export const CHAT_BODY_TOTAL_HEADER = 'x-podium-body-total'
 
 /** Why a body will not come. `dropped`: more bodies waited on the daemon than it keeps.
  *  `too-large`: an image larger than the server keeps (POD-9064); with a preview its row says so
- *  through `preview-only`, without one through this report. */
-export const CHAT_BODY_LOST_REASONS = ['dropped', 'too-large'] as const
+ *  through `preview-only`, without one through this report.
+ *  `copies-off`: the person turned copies of transcripts off while it waited (POD-9520). */
+export const CHAT_BODY_LOST_REASONS = ['dropped', 'too-large', 'copies-off'] as const
 export type ChatBodyLostReason = (typeof CHAT_BODY_LOST_REASONS)[number]
+
+/** A machine upload's refusal while copies of transcripts are off (POD-9520): nothing was taken,
+ *  and nothing will be until they are on again. */
+export const COPIES_OFF_REASON = 'copies-off' satisfies ChatBodyLostReason
 
 const SHA256 = /^[0-9a-f]{64}$/
 

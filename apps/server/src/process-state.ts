@@ -703,6 +703,12 @@ export const PROCESS_STATE: readonly ProcessStateEntry[] = [
     "a store's ledger composition, reached only with that store",
   ),
   nothing(
+    `${S}modules/chat-history/copies.ts`,
+    'fixedAnswers',
+    'a StoreDatabase, weakly',
+    'what the environment and the kind of server decide above the switch; read once at boot',
+  ),
+  nothing(
     `${S}modules/files/job-storage.ts`,
     'storage',
     'a StoreDatabase, weakly',

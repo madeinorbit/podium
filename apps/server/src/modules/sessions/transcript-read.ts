@@ -3,10 +3,12 @@
  *
  * One read for the chat views (`sessions.transcriptRead`), the read toolkit (`sessions.read`,
  * `sessions.recap`), the answer delivery and synthesis, and the credential switch's tail. It reads
- * the conversation item store (`chat_items` and its packs, `store/chat-items.ts`) and nothing
- * else: never the session's machine, never the transcript lake. So it answers the same with the
- * machine off, revoked or gone. Text still being written is not stored, so it is not here; the
- * live follow carries it.
+ * the conversation item store (`chat_items` and its packs, `store/chat-items.ts`), never the
+ * transcript lake. So it answers the same with the machine off, revoked or gone. ONE EXCEPTION
+ * (POD-9520): while the person keeps transcripts off the server, the messages from before a
+ * session's stored ones are on its machine only, and a read that reaches them asks it
+ * (`chat-history/older-on-machine.ts`). Text still being written is not stored, so it is not
+ * here; the live follow carries it.
  *
  * THE PAGE keeps the shape client apps page with: `items`, `head`, `tail`, `hasMore`, `reset`.
  * Items are in seq order, the order they arrived in. `head` and `tail` are opaque anchors of the
@@ -28,6 +30,7 @@ import {
   UnreadableChatPack,
 } from '../../store/chat-items'
 import type { SessionRow } from '../../store/types'
+import type { OlderOnMachine, OlderOnMachineReads } from '../chat-history/older-on-machine'
 import { MachineQueryRefused } from '../machine-queries'
 import { defineQueryKind, type ForMachineContext } from '../machine-queries/kinds'
 import type { LakeReadSession, MemoryReader } from '../memory/service'
@@ -66,6 +69,11 @@ export interface TranscriptSlice {
    * {@link SessionTranscripts.read}, from the session's row.
    */
   historyState?: SessionHistoryState | null
+  /**
+   * Transcripts are kept off the server and this session's older messages are on its machine
+   * (POD-9520): how reading them there went. Absent everywhere else.
+   */
+  onMachine?: OlderOnMachine
 }
 
 const ANCHOR = /^s:(-?\d{1,16})$/
@@ -136,6 +144,11 @@ export function transcriptSessionOf(
 }
 
 // Asked by server code only: the caller has checked the reader before it asks.
+defineQueryKind({
+  kind: K.transcriptOlder,
+  serverFields: ['agentKind', 'cwd', 'resume', 'pathHint'],
+  forMachine: transcriptAddress,
+})
 defineQueryKind({
   kind: K.transcriptContext,
   serverFields: ['agentKind', 'cwd', 'resume', 'pathHint'],
@@ -243,6 +256,8 @@ export interface SessionTranscriptsDeps {
   readonly store: Pick<SessionStore, 'sessions' | 'chatItems'>
   /** Whether the reader may read the session's transcript. */
   readonly canReadSession: (reader: MemoryReader, sessionId: SessionId) => Promise<boolean>
+  /** The messages kept on the session's machine (POD-9520); absent: only the store is read. */
+  readonly older?: Pick<OlderOnMachineReads, 'staysThere' | 'page'>
 }
 
 export class SessionTranscripts {
@@ -262,9 +277,43 @@ export class SessionTranscripts {
       if (!row || row.deletedAt) return { items: [], hasMore: false, rev: 0, historyState: null }
       const page = await readStoredTranscript(this.deps.store.chatItems, input, options)
       perf.record('phase', 'transcriptRead.items', page.items.length, DEPLOYMENT)
-      return { ...page, historyState: row.historyState ?? null }
+      const older = row.historyState ? undefined : await this.older(row, input, page, options)
+      return { ...page, ...older, historyState: row.historyState ?? null }
     } finally {
       perf.record('phase', 'transcriptRead.total', performance.now() - startedAt, DEPLOYMENT)
+    }
+  }
+
+  /**
+   * What the machine adds to a page that reached the start of what the store holds. A page with
+   * stored items only says there may be more, so opening a chat never waits for the machine; the
+   * next page, below them, is the machine's.
+   */
+  private async older(
+    row: SessionRow,
+    input: TranscriptReadInput,
+    page: TranscriptSlice,
+    options: TranscriptPageOptions,
+  ): Promise<Partial<TranscriptSlice> | undefined> {
+    const reads = this.deps.older
+    if (!reads || input.direction !== 'before' || page.hasMore || row.agentKind === 'shell') return
+    if (!(await reads.staysThere())) return
+    if (page.items.length > 0) return { hasMore: true, onMachine: 'more' }
+    const limit = Math.max(1, Math.min(TRANSCRIPT_PAGE_MAX_ITEMS, Math.floor(input.limit)))
+    const before = input.anchor === undefined ? undefined : anchorSeq(input.anchor)
+    const found = await reads.page(input.sessionId, { before, limit })
+    if (!found) return
+    const first = found.items[0]
+    const last = found.items.at(-1)
+    return {
+      items: found.items.map(({ seq, item }) =>
+        // Rev 0, as a copied message has: it was never changed since the store exists.
+        options.positions ? { ...item, seq, rev: 0 } : item,
+      ),
+      ...(first ? { head: transcriptAnchor(first.seq) } : {}),
+      ...(last ? { tail: transcriptAnchor(last.seq) } : {}),
+      hasMore: found.onMachine === 'more',
+      onMachine: found.onMachine,
     }
   }
 }
