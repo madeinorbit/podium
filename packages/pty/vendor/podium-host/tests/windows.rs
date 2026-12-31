@@ -38,16 +38,11 @@ fn recv(pipe: &mut fs::File) -> (u8, Vec<u8>) {
     pipe.read_exact(&mut p).unwrap();
     (p[0], p[1..].to_vec())
 }
-#[test]
-fn detached_host_survives_termination_of_launcher_job() {
-    let name = format!(r"\\.\pipe\podium-host-job-test-{}", std::process::id());
-    let pidfile =
-        std::env::temp_dir().join(format!("podium-host-job-test-{}.pid", std::process::id()));
+/// `podium-host create …` in a job of its own that lets the detached host out (cargo's own job
+/// does not), waited for, and then the whole job killed.
+fn create_from_a_job(args: &str) {
     let exe = env!("CARGO_BIN_EXE_podium-host");
-    let mut cmd = wide(format!(
-        "\"{exe}\" create --socket {name} --pidfile \"{}\" --no-pty --linger-secs 0 -- powershell.exe -NoLogo -NoProfile -Command \"Write-Output JOB_BOUNDARY; Start-Sleep 60\"",
-        pidfile.display()
-    ));
+    let mut cmd = wide(format!("\"{exe}\" create {args}"));
     unsafe {
         let job = Handle(CreateJobObjectW(null(), null()));
         assert!(!job.0.is_null());
@@ -93,6 +88,16 @@ fn detached_host_survives_termination_of_launcher_job() {
         assert_ne!(TerminateJobObject(job.0, 91), 0);
         drop(job);
     }
+}
+#[test]
+fn detached_host_survives_termination_of_launcher_job() {
+    let name = format!(r"\\.\pipe\podium-host-job-test-{}", std::process::id());
+    let pidfile =
+        std::env::temp_dir().join(format!("podium-host-job-test-{}.pid", std::process::id()));
+    create_from_a_job(&format!(
+        "--socket {name} --pidfile \"{}\" --no-pty --linger-secs 0 -- powershell.exe -NoLogo -NoProfile -Command \"Write-Output JOB_BOUNDARY; Start-Sleep 60\"",
+        pidfile.display()
+    ));
     let mut pipe = fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -148,13 +153,12 @@ fn detached_host_survives_termination_of_launcher_job() {
 #[test]
 fn typed_ctrl_c_ends_the_running_command() {
     let name = format!(r"\\.\pipe\podium-host-ctrl-c-test-{}", std::process::id());
-    let status = std::process::Command::new(env!("CARGO_BIN_EXE_podium-host"))
-        .args(["create", "--socket", &name, "--linger-secs", "0", "--"])
-        .args(["ping.exe", "-n", "60", "127.0.0.1"])
-        .status()
+    create_from_a_job(&format!("--socket {name} --linger-secs 0 -- ping.exe -n 60 127.0.0.1"));
+    let mut pipe = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&name)
         .unwrap();
-    assert!(status.success());
-    let mut pipe = fs::OpenOptions::new().read(true).write(true).open(&name).unwrap();
     let mut hello = vec![0, 1, 1];
     hello.extend(0u64.to_be_bytes());
     pipe.write_all(&frame(1, &hello)).unwrap();
@@ -170,5 +174,8 @@ fn typed_ctrl_c_ends_the_running_command() {
     let started = std::time::Instant::now();
     pipe.write_all(&frame(2, &[0, 0, 0, 1, 3])).unwrap();
     while recv(&mut pipe).0 != 0x88 {}
-    assert!(started.elapsed() < Duration::from_secs(20), "ping ran to its end");
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "ping ran to its end"
+    );
 }
