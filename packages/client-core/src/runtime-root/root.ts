@@ -575,6 +575,7 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
         state: () => this.ui.screen,
         publish: (patch) => this.ui.patch(patch),
         pruneGraceMs: init.workspacePruneGraceMs,
+        linkedPane: () => this.paneLinks.pendingPane,
         ready: () => !this.follow.pendingTopology,
       }),
       markRead: this.markRead,
