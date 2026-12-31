@@ -5,7 +5,7 @@ interface Surface {
   loaded: boolean
 }
 
-const WARM_AT_ONCE = 4
+const WARM_AT_ONCE = 2
 
 /** Lazy declarations register without fetching; idle warming follows new declarations. */
 export class LazySurfaceRegistry {

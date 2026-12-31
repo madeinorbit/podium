@@ -71,5 +71,5 @@ it('warms a few surfaces at a time, so a page behind a proxy is not refused', as
   }
   await registry.warm()
   expect(registry.snapshot().unloaded).toBe(0)
-  expect(peak).toBe(4)
+  expect(peak).toBe(2)
 })
