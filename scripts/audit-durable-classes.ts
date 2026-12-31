@@ -1496,6 +1496,11 @@ export const NON_CLASS_WRITE_SITES: readonly { readonly file: string; readonly r
         'Opens and migrates the container of the already classified database tables; physical database lifecycle owns no second classification of their rows.',
     },
     {
+      file: 'apps/mobile/scripts/generate-service-worker.ts',
+      reason:
+        'Build step: writes the phone website’s sw.js into its export. No product data.',
+    },
+    {
       file: 'apps/server/src/migrations/backup-update-state.ts',
       reason:
         'Edits a published pre-update backup, never the live database: it removes the update the copy was taken in, so an older server that opens it does not take that update up again.',
