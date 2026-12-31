@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **Chats that stay readable when the machine is off.** Podium now shows chats from your server, which also keeps their images and the full output of commands. Older chats are copied over in the background.
-- **Work waits for an offline machine.** Write a new task for a machine that is off, or press "Start work" on one: the task says what it waits for, and the agent starts by itself when the machine is back.
+- **Work waits for an offline machine.** Press "Start work" on a task whose machine is off: the task says what it waits for, and the agent starts by itself when the machine is back.
 - **A shell on the phone.** Open the shell of a task's folder from the chat, task and flight deck menus.
 - **More for headless agents** (Settings → Labs). The chat shows their thinking and the answer while they are being written, on the phone too. When Codex asks to use a tool, allow or decline it right there.
 - **The `podium` command on every machine.** Sign in once with `podium auth login`, and it works on machines that are only connected to your server.
