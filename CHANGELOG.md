@@ -7,28 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-**Your chats now live on your server, every screen agrees on what each agent is doing, and the phone web app is reworked.**
+**Leave your desk. Your work comes with you.**
 
-### Added
-- **Chats stay readable** when their machine is off.
-- **"Start work" waits for an offline machine**, up to a week (web app).
-- **Phone web app:** reworked, now with a shell in the task's folder.
-- **HTML artifacts** run with their scripts, charts and web fonts.
+### Close the laptop, keep the conversation
+Your chats now live on your server. Shut the machine an agent ran on, pick up your phone, and the whole conversation is there: every message, every image, the full output of each command.
 
-### Removed
-- **Superagent, Telegram and Shipping.** Superagent chats are exported as files; Telegram and Shipping data is deleted.
+### Run things from your phone
+We rebuilt the phone web app. Follow an agent, answer its question, stop it, merge its work, or open a shell in the task's folder, all from the sofa or the train.
 
-### Fixed
-- **Chats:** steadier scrolling, links open the right chat, and Stop works right after sending.
-- **Teams:** members can no longer read questions from another member's private session.
-- **Desktop apps:** downloads, Ubuntu 24.04, and Ctrl+C on Windows.
+### Hand out work to a machine that's asleep
+Press "Start work" in the web app on your computer, even if the task's machine is off. The agent starts by itself when the machine is back.
 
-### Upgrading
-- **Free disk of 2.5× `podium.db`** is needed, and the first start takes longer.
-- **Back up `~/.config/podium/vault-default.key`.** The server needs it to start.
-- **Let agents finish, then update the server, machines and apps together.** If the Windows app runs your server, quit and reopen it once more.
-- **From 0.3.1:** signing in from another computer now needs HTTPS.
-- Read [all upgrade notes](docs/data-and-upgrades.md#upgrading-to-050) and [how to go back](docs/data-and-upgrades.md#going-back-to-040).
+### Know when you're needed
+Working, Waiting and Needs you now mean the same on every screen. Waiting carries on without you. Needs you is the one to open.
+
+### See it instead of reading about it
+Ask an agent for a chart, a prototype or an interactive report. The page now runs right inside Podium, on your phone too.
+
+### Before you update
+- You need free disk of 2.5× `podium.db` and a backup of `~/.config/podium/vault-default.key`. The server can't start without that key.
+- Let agents finish, then update the server, machines and apps together. Leave machines on for a while so older chats can be copied.
+- Superagent, Telegram and Shipping are gone.
+- Coming from 0.3.1, signing in from another computer needs HTTPS.
+
+[All upgrade notes](docs/data-and-upgrades.md#upgrading-to-050) · [Going back to 0.4.0](docs/data-and-upgrades.md#going-back-to-040)
 
 ## [0.5.0-edge.5] - 2026-12-31
 
