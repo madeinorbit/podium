@@ -22,7 +22,7 @@ import { attachWorklistPool } from '../src/app/store-worklist-pool'
 import { ChatView } from '../src/features/chat/ChatView'
 import { transcriptGeometry } from '../src/features/chat/TranscriptWindow'
 import { createRecorder, type Recorder } from './chat-scroll-recorder'
-import { generateTranscript, seededRandom } from './chat-scroll-transcript'
+import { generateShortLastTurn, generateTranscript, seededRandom } from './chat-scroll-transcript'
 import { createHeaderFixture } from './header-fixture'
 import '../src/index.css'
 import '../src/styles.css'
@@ -40,6 +40,8 @@ const selfCheck = params.get('selfcheck') === '1'
 // layout gives it in the app.
 const paneWidth = Number(params.get('paneWidth') ?? 0)
 const lastTurnRows = Number(params.get('lastTurnRows') ?? 0)
+// POD-9605: so many long turns above a last turn shorter than the pane.
+const shortLastTurn = Number(params.get('shortLastTurn') ?? 0)
 // POD-9023: 'off' runs the controller's fallback (no browser anchoring) on an
 // engine that anchors, as on Safari before 27; 'on' forces it. Default: detect.
 const anchoringParam = params.get('anchoring')
@@ -503,12 +505,15 @@ function installSelfCheck() {
 }
 
 function installChat() {
-  const generated = generateTranscript({
-    rows,
-    seed,
-    origin: location.origin,
-    ...(lastTurnRows > 0 ? { lastTurnRows } : {}),
-  })
+  const generated =
+    shortLastTurn > 0
+      ? generateShortLastTurn(shortLastTurn, 110)
+      : generateTranscript({
+          rows,
+          seed,
+          origin: location.origin,
+          ...(lastTurnRows > 0 ? { lastTurnRows } : {}),
+        })
   let items: TranscriptItem[] = generated.items
   const turnStarts = new Set(generated.turnStarts)
   // POD-9195: the index below which the machine has not sent its items yet.
@@ -923,12 +928,14 @@ function installChat() {
         nonLatinBefore: generated.nonLatinBefore,
         compactionAt: generated.compactionAt,
         turns: generated.turnStarts.length,
+        lastTurnStart: generated.turnStarts.at(-1),
         imageCount: generated.imageCount,
       },
       ready: () =>
         listeners.size > 0 &&
         Boolean(feedScroller()?.querySelector('[data-transcript-row]')) &&
-        (feedScroller()?.scrollHeight ?? 0) > (feedScroller()?.clientHeight ?? 0) + 200,
+        (shortLastTurn > 0 ||
+          (feedScroller()?.scrollHeight ?? 0) > (feedScroller()?.clientHeight ?? 0) + 200),
       scroller: feedScroller,
       errors: () => [...errors],
       stats: () => ({

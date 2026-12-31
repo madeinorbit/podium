@@ -109,6 +109,8 @@ interface Scenario {
   paneWidth?: number
   /** Rows of the transcript's last turn, prompt to tail (see generateTranscript). */
   lastTurnRows?: number
+  /** Long turns above a last turn shorter than the pane (POD-9605). */
+  shortLastTurn?: number
   /** Records with the composer focused (otherwise it is blurred after setup). */
   composer?: boolean
   setup?: (ctx: Ctx) => Promise<Outcome | void>
@@ -262,6 +264,125 @@ function endFar(by: 'End' | 'button'): Scenario {
       await ctx.phase('rest')
       await sleep(600)
       return { deepRows: deep, tailRows: await count(), collapseMs }
+    },
+  }
+}
+
+/** POD-9605: a last turn shorter than the pane, so the feed has no scroll range
+ *  when the reader first scrolls up. One small scroll must leave the last turn
+ *  where it is, with the history just above it and not the whole chat loaded;
+ *  the next one moves by its own distance; scrolling on reaches the first
+ *  message; Jump to bottom comes back. `streaming`: the same first scroll while
+ *  the last turn is still being written. */
+function shortLastTurnUp(streaming: boolean): Scenario {
+  return {
+    group: 'short-last-turn',
+    shortLastTurn: 3,
+    record: async (ctx) => {
+      const { items, lastTurnStart } = await ctx.call<{ items: number; lastTurnStart: number }>(
+        '__chatScroll.generated',
+      )
+      interface Place {
+        scrollTop: number
+        gapToTail: number
+        rows: number
+        minServed: number
+        promptTop: number | null
+        firstShown: boolean
+      }
+      const place = () =>
+        ctx.call<Place>(
+          `(() => {
+          const s = __chatScroll.scroller()
+          const box = s.getBoundingClientRect()
+          const flow = [...s.querySelectorAll('[data-transcript-row]:not([data-transcript-detached])')]
+          const first = flow.find((row) => row.dataset.transcriptRow === 'r-0')?.getBoundingClientRect()
+          return {
+            scrollTop: Math.round(s.scrollTop),
+            gapToTail: Math.round(s.scrollHeight - s.clientHeight - s.scrollTop),
+            rows: flow.length,
+            minServed: __chatScroll.stats().minServed,
+            promptTop: __chatScroll.rowOffset('r-' + arg),
+            firstShown: Boolean(first) && first.height > 0 && first.bottom > box.top && first.top < box.bottom,
+          }
+        })()`,
+          lastTurnStart,
+        )
+      const moved = (from: Place, to: Place) =>
+        from.promptTop === null || to.promptTop === null
+          ? null
+          : Math.round(to.promptTop - from.promptTop)
+      /** Until the prepared history has entered and the feed is still again. The
+       *  shift is the last turn's move over the entry, within about 50 ms. */
+      const historyEntered = async (before: Place) => {
+        const started = Date.now()
+        let last = before
+        let now = before
+        while (Date.now() - started < 30_000 && now.rows < before.rows + 100) {
+          await sleep(50)
+          last = now
+          now = await place()
+        }
+        const enteredMs = Date.now() - started
+        await sleep(3000)
+        return { enteredMs, entryShift: moved(last, now), movedAfterEntry: moved(now, await place()) }
+      }
+      if (streaming) {
+        await ctx.phase('follow')
+        await ctx.call('__chatScroll.stream.start()')
+        await sleep(1000)
+      } else {
+        await ctx.phase('rest')
+        await sleep(400)
+      }
+      const opened = await place()
+      await ctx.phase('input')
+      await ctx.scroll(-100, 50)
+      await sleep(250)
+      await ctx.phase('rest')
+      const entry = await historyEntered(opened)
+      const one = await place()
+      const oneScroll = {
+        items,
+        ...entry,
+        // While the turn is written, a feed without scroll range grows upward
+        // from its end: the two shifts above say whether the reader is held.
+        ...(streaming ? {} : { movedByOneScroll: moved(opened, one) }),
+        gapAfterOneScroll: one.gapToTail,
+        servedAfterOneScroll: items - one.minServed,
+        rowsAfterOneScroll: one.rows,
+      }
+      if (streaming) {
+        await ctx.call('__chatScroll.stream.stop()')
+        return oneScroll
+      }
+      await ctx.phase('input')
+      await ctx.scroll(-100, 50)
+      await sleep(400)
+      await ctx.phase('rest')
+      await sleep(400)
+      const two = await place()
+      await ctx.phase('input')
+      let bursts = 0
+      while (bursts < 200 && !(await place()).firstShown) {
+        await ctx.scroll(-900, 150)
+        await sleep(50)
+        bursts += 1
+      }
+      await sleep(300)
+      await ctx.phase('rest')
+      await sleep(600)
+      const top = await place()
+      await ctx.phase('jump')
+      await ctx.page.getByRole('button', { name: 'Jump to bottom' }).click()
+      await sleep(1500)
+      return {
+        ...oneScroll,
+        movedByNextScroll: moved(one, two),
+        firstReached: top.firstShown ? 1 : 0,
+        burstsToFirst: bursts,
+        gapAfterJump: (await place()).gapToTail,
+      }
     },
   }
 }
@@ -1077,6 +1198,8 @@ const SCENARIOS: Record<string, Scenario> = {
       return { scrollbarWidth: bar.width }
     },
   },
+  'short-last-turn': shortLastTurnUp(false),
+  'short-last-turn-streaming': shortLastTurnUp(true),
   'minimap-click': {
     group: 'scrollbar-minimap',
     setup: (ctx) => preloadAndPlace(ctx, 0.6),
@@ -1494,6 +1617,7 @@ async function runOnce(
       ...(scenario.selfCheck ? { selfcheck: '1' } : {}),
       ...(scenario.paneWidth ? { paneWidth: String(scenario.paneWidth) } : {}),
       ...(scenario.lastTurnRows ? { lastTurnRows: String(scenario.lastTurnRows) } : {}),
+      ...(scenario.shortLastTurn ? { shortLastTurn: String(scenario.shortLastTurn) } : {}),
     })
     await page.goto(`${origin}/test/chat-scroll-recording.browser.html?${query}`)
     await page

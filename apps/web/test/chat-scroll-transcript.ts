@@ -233,3 +233,58 @@ export function generateTranscript(options: {
     imageCount,
   }
 }
+
+/**
+ * Long turns above a last turn shorter than the pane (POD-9605): `steps` of one
+ * line and one command per turn, then a one-line question and a two-line answer.
+ * The newest page holds no other prompt, so an open draws the last turn alone.
+ */
+export function generateShortLastTurn(turns: number, steps: number): GeneratedTranscript {
+  const items: TranscriptItem[] = []
+  const turnStarts: number[] = []
+  let at = Date.UTC(2026, 10, 1, 8, 0, 0)
+  const push = (item: Omit<TranscriptItem, 'id' | 'cursor' | 'ts'>) => {
+    const index = items.length
+    at += 5000
+    items.push({
+      ...item,
+      id: `r-${index}`,
+      cursor: `c-${index}`,
+      ts: new Date(at).toISOString(),
+    } as TranscriptItem)
+  }
+  for (let turn = 1; turn <= turns; turn += 1) {
+    turnStarts.push(items.length)
+    push({
+      role: 'user',
+      promptEntry: true,
+      text: `Turn ${turn}: count to ${steps}, one command per step.`,
+    })
+    for (let step = 1; step <= steps; step += 1) {
+      push({ role: 'assistant', text: `Step ${step} of ${steps} in turn ${turn}.` })
+      push({
+        role: 'tool',
+        text: '',
+        toolName: 'Bash',
+        toolInput: `echo ${step}`,
+        toolUseId: `use-${items.length}`,
+        toolResult: String(step),
+      })
+    }
+  }
+  turnStarts.push(items.length)
+  push({ role: 'user', promptEntry: true, text: 'Which step was the last one?' })
+  push({
+    role: 'assistant',
+    answer: true,
+    text: `Step ${steps} was the last one.\n\nNothing is left to do.`,
+  })
+  return {
+    items,
+    turnStarts,
+    nonLatinBefore: 0,
+    estimatedRows: items.length,
+    compactionAt: -1,
+    imageCount: { sized: 0, unsized: 0, gallery: 0 },
+  }
+}

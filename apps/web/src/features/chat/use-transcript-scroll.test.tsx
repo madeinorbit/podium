@@ -14,6 +14,8 @@ let api: UseTranscriptScrollResult
 let loadOlder = vi.fn()
 let viewport = 400
 let tail = 40
+/** The feed's auto-margin spacer: content shorter than the pane sits at its end. */
+let spacer = false
 let heights = new Map<string, number>()
 let observers: Array<{ notify: () => void; targets: Set<Element> }> = []
 let clock = 0
@@ -44,6 +46,7 @@ function Harness({
   lookupAnchorRow,
   renderStart = 0,
   prompts,
+  detached,
 }: {
   keys?: string[]
   moreAbove?: boolean
@@ -55,6 +58,8 @@ function Harness({
   lookupAnchorRow?: (key: string) => number | undefined
   renderStart?: number
   prompts?: ReadonlySet<string>
+  /** The shelf's prompt, kept out of flow at the head of the list. */
+  detached?: string
 }) {
   const scrollerRef = useRef<HTMLDivElement | null>(null)
   api = useTranscriptScroll({
@@ -88,6 +93,7 @@ function Harness({
               data-block={index}
               data-operator-prompt={prompts?.has(key) ? 'true' : undefined}
               data-pinnable={prompts?.has(key) ? 'true' : undefined}
+              data-transcript-detached={key === detached ? '' : undefined}
             >
               {key}
             </div>
@@ -235,6 +241,7 @@ beforeEach(() => {
   vi.spyOn(performance, 'now').mockImplementation(() => realNow() + clock)
   viewport = 400
   tail = 40
+  spacer = false
   heights = new Map()
   observers = []
   loadOlder = vi.fn()
@@ -274,15 +281,16 @@ beforeEach(() => {
   ) {
     return this.hasAttribute('data-scroller') ? viewport : 0
   })
+  const contentHeight = (scroller: HTMLElement) =>
+    [...scroller.querySelectorAll<HTMLElement>('[data-block]')].reduce(
+      (sum, el) => sum + (heights.get(el.dataset.rowKey!) ?? 100),
+      tail,
+    )
   vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (
     this: HTMLElement,
   ) {
-    return this.hasAttribute('data-scroller')
-      ? [...this.querySelectorAll<HTMLElement>('[data-block]')].reduce(
-          (sum, el) => sum + (heights.get(el.dataset.rowKey!) ?? 100),
-          tail,
-        )
-      : 0
+    if (!this.hasAttribute('data-scroller')) return 0
+    return spacer ? Math.max(viewport, contentHeight(this)) : contentHeight(this)
   })
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
     this: HTMLElement,
@@ -291,6 +299,7 @@ beforeEach(() => {
     const parent = this.closest<HTMLElement>('[data-scroller]')
     if (!parent) return rect(0, 0)
     let offset = -parent.scrollTop
+    if (spacer) offset += Math.max(0, viewport - contentHeight(parent))
     for (const element of parent.querySelectorAll<HTMLElement>('[data-block]')) {
       const height = heights.get(element.dataset.rowKey!) ?? 100
       if (element === this) return rect(offset, height)
@@ -833,6 +842,45 @@ describe('transcript scrolling', () => {
     act(() => root.render(<Harness keys={['older-a', 'older-b', ...held]} renderStart={998} />))
     expect(scroller().scrollTop).toBe(280)
     expect(top('row-0')).toBe(-80)
+  })
+
+  it.each([
+    ['the controller holds', false],
+    ['the browser anchors', true],
+  ])('keeps a last turn shorter than the pane in place when history enters above it: %s (POD-9605)', (_, anchors) => {
+    setTranscriptAnchoringForTests(anchors)
+    try {
+      spacer = true
+      const last = ['last-prompt', 'last-answer']
+      const steps = Array.from({ length: 12 }, (_, index) => `step-${index}`)
+      // The whole turn sits below the line the reader is anchored on.
+      for (const key of last) heights.set(key, 50)
+      renderHarness(<Harness keys={last} moreAbove renderStart={20} />)
+      expect(scroller().scrollTop).toBe(0)
+      const reading = top('last-prompt')
+      expect(reading).toBe(260)
+      act(() => scroller().dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true })))
+      expect(loadOlder).toHaveBeenCalledTimes(1)
+      // The page is in the log. The feed puts the first turn's prompt at the head
+      // for the shelf: no height, out of flow, at the last turn's top edge.
+      heights.set('first-prompt', 0)
+      renderHarness(
+        <Harness
+          keys={['first-prompt', ...last]}
+          detached="first-prompt"
+          moreAbove
+          renderStart={13}
+        />,
+      )
+      expect(top('last-prompt')).toBe(reading)
+      // The prepared rows enter, and that prompt joins the flow.
+      heights.delete('first-prompt')
+      renderHarness(<Harness keys={['first-prompt', ...steps, ...last]} renderStart={0} />)
+      expect(top('last-prompt')).toBe(reading)
+      expect(scroller().scrollTop).toBe(scroller().scrollHeight - viewport)
+    } finally {
+      setTranscriptAnchoringForTests(undefined)
+    }
   })
 
   it('keeps its anchor through loading-only commits until the actual older rows mount', () => {
