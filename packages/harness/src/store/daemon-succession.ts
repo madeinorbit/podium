@@ -5,7 +5,8 @@
  * (`compareProviderCursor`). Between two processes only what the AGENT wrote can be compared. A
  * process that kept nothing of the one before it counts hooks from one again, and names the
  * agent's file without the suffix that process had given it. So the file is known by its device
- * and inode, and the place in it by its byte offset; nothing else is evidence.
+ * and inode (the agent moved it), or by its path, which holds the conversation's own id (a disk
+ * was restored, a container rebuilt); the place in it by its byte offset. Nothing else is evidence.
  *
  * Until 0.5.0 a daemon kept its counts in memory only, so the first one after an update counted
  * lower than the server's checkpoint and every event of a working session was refused.
@@ -24,10 +25,18 @@ const FILE_OFFSETS = ['transcript', 'file', 'updates'] as const
 const NO_FILE = 'missing'
 
 /** The file a cursor points into, or undefined when it names none that could be read. */
-function fileOf(cursor: ProviderCursor): string | undefined {
-  const { device, inode } = parseClaudeTranscriptSegmentId(cursor.segmentId) ?? cursor
+function fileOf(cursor: ProviderCursor): { id: string; path: string | undefined } | undefined {
+  const claude = parseClaudeTranscriptSegmentId(cursor.segmentId)
+  const { device, inode } = claude ?? cursor
   if (!device || !inode || inode === NO_FILE) return undefined
-  return `${device}:${inode}`
+  return { id: `${device}:${inode}`, path: claude?.path ?? cursor.pathHint }
+}
+
+function sameFile(before: ProviderCursor, after: ProviderCursor): boolean {
+  const was = fileOf(before)
+  const is = fileOf(after)
+  if (!was || !is) return false
+  return was.id === is.id || (was.path !== undefined && was.path === is.path)
 }
 
 /**
@@ -42,10 +51,8 @@ export function compareAcrossDaemons(
 ): 'goes-on' | 'went-back' | 'unproven' {
   if (before.segmentId !== after.segmentId && after.predecessorSegmentId === before.segmentId)
     return 'goes-on'
-  const file = fileOf(before)
-  const sameFile = file !== undefined && file === fileOf(after)
   if (
-    !sameFile &&
+    !sameFile(before, after) &&
     compareProviderCursor({ ...before, components: {} }, { ...after, components: {} }) ===
       'incomparable'
   )

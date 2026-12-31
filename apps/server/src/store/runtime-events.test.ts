@@ -3974,7 +3974,7 @@ describe('the conversation item store behind the gate (POD-9053)', () => {
         const completed = turnEvent({ at: AT, seq: 0, turnEpoch: 3, ev: 'completed' })
         const on = { transcript: 499072, hook: 1, seq: 10 }
         expect(
-          await f.outcome('other', f.of(completed, on, segmentOf('/transcript.jsonl', '8'))),
+          await f.outcome('other', f.of(completed, on, segmentOf('/another.jsonl', '8'))),
         ).toBe('unproven-segment-rotation')
         // Its items are the session's all the same: what the agent wrote is never lost.
         expect(
@@ -3983,7 +3983,7 @@ describe('the conversation item store behind the gate (POD-9053)', () => {
             f.of(
               itemAt({ key: 'a', seq: 0, turnEpoch: 3 }),
               on,
-              segmentOf('/transcript.jsonl', '8'),
+              segmentOf('/another.jsonl', '8'),
             ),
           ),
         ).toBe('committed')

@@ -53,9 +53,19 @@ describe('what a new daemon process says about the agent’s file (POD-9567)', (
     ).toBe('went-back')
   })
 
+  it('a file at the same path is the same file on a restored disk, unless it is shorter', () => {
+    // A live Codex session of the lab, after its machine was rebuilt.
+    const was = file('codex-rollout:1048596:17628344', { file: 392158 }, { device: '1048596' })
+    const is = (offset: number) =>
+      file('codex-rollout:47:2780232', { file: offset }, { device: '47', inode: '2780232' })
+    expect(compareAcrossDaemons(was, is(406555))).toBe('goes-on')
+    expect(compareAcrossDaemons(was, is(100))).toBe('went-back')
+    expect(compareAcrossDaemons(was, { ...is(406555), pathHint: '/other.jsonl' })).toBe('unproven')
+  })
+
   it('another file needs its link', () => {
     const before = claude({ transcript: 100 })
-    const other = claude({ transcript: 200 }, { inode: '8' })
+    const other = claude({ transcript: 200 }, { inode: '8', path: '/b.jsonl' })
     expect(compareAcrossDaemons(before, other)).toBe('unproven')
     expect(compareAcrossDaemons(before, { ...other, predecessorSegmentId: before.segmentId })).toBe(
       'goes-on',
