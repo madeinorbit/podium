@@ -68,6 +68,10 @@ export const CHECK_RECORDINGS: CheckRecording[] = [
     ],
   },
   { project: 'webkit-desktop', rows: 300, scenarios: ['hand-flick'] },
+  // POD-9605: a last turn shorter than the pane (its own small transcript; the
+  // rows option does not apply). One small scroll took the reader to the start.
+  { project: 'chromium-desktop', rows: 1, scenarios: ['short-last-turn'] },
+  { project: 'webkit-desktop', rows: 1, scenarios: ['short-last-turn'] },
   // return-to-tail: Newest after fast touch paging took back 162 px at the
   // touchdown before POD-9023 (POD-9018).
   { project: 'chromium-pixel', rows: 5000, scenarios: ['fling', 'width-change', 'return-to-tail'] },
@@ -143,6 +147,9 @@ export type Measure =
    *  after reaching it while the reply streams (C2). */
   | 'msToTail'
   | 'framesOffTailAfterReaching'
+  /** A last turn shorter than the pane: how far the first small scroll moved it,
+   *  px, once the history above it had entered (POD-9605). */
+  | 'movedByOneScroll'
 
 export interface Limit {
   /** Scenario, project and rows the limit applies to; '*' for every one. */
@@ -229,6 +236,13 @@ export const LIMITS: Limit[] = [
     rows: 5000,
     max: { over50: 1 },
     why: 'Streaming above a reader costs no long frames.',
+  },
+  {
+    scenario: 'short-last-turn',
+    project: '*',
+    rows: '*',
+    max: { movedByOneScroll: 1 },
+    why: 'POD-9605: the feed has no scroll range then, so the history enters above a reader who has not moved. The jump was 8 652 to 8 791 px in all four projects; 0 since.',
   },
   {
     scenario: 'fling',

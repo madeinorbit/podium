@@ -111,6 +111,11 @@ function measure(
     case 'framesOffTailAfterReaching':
       // Never reaching the tail fails the limit.
       return number(run.outcome?.[name]) ?? Number.POSITIVE_INFINITY
+    case 'movedByOneScroll': {
+      // The row gone from the feed fails the limit.
+      const moved = number(run.outcome?.[name])
+      return moved === null ? Number.POSITIVE_INFINITY : Math.abs(moved)
+    }
     default:
       return number(m[name])
   }
