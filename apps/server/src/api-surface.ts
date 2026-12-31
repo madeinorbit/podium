@@ -344,6 +344,7 @@ export const API_DRIVEN: ReadonlySet<string> = new Set<string>([
   'trpc:issues.ready',
   'trpc:issues.markRead',
   'trpc:machines.list',
+  'trpc:machines.listWithRepos',
   'trpc:machines.descriptors',
   'trpc:discovery.lastMachineScan',
   'trpc:credentials.list',
@@ -543,7 +544,7 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
   ...procedures('machineQueries', [[['ask'], spec('d', 'POD-8030')]]),
   ...procedures('machines', [
     // Rows, and `machine_links` for who is connected (POD-8162).
-    [['list', 'descriptors'], A],
+    [['list', 'listWithRepos', 'descriptors'], A],
     // The writes are rows (POD-8188, `modules/machines/writes.ts`); each answers with the
     // caller's machines from rows (POD-8162), and the synced ones run in the fleet sync path,
     // which reads no registry (POD-8196).
