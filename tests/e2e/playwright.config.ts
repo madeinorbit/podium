@@ -33,7 +33,11 @@ export default defineConfig({
     },
     {
       name: 'webkit-desktop',
-      testMatch: ['**/pwa-update-handoff.browser.e2e.ts', '**/draft-caret.browser.e2e.ts'],
+      testMatch: [
+        '**/pwa-update-handoff.browser.e2e.ts',
+        '**/draft-caret.browser.e2e.ts',
+        '**/crowded-first-load.browser.e2e.ts',
+      ],
       use: {
         ...devices['Desktop Safari'],
         ...(process.env.PODIUM_CARET_WEBKIT_EXECUTABLE

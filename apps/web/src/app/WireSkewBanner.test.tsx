@@ -66,6 +66,34 @@ describe('the app-start fallback', () => {
   })
 })
 
+describe('the start message while files are on their way', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    delete document.documentElement.dataset.firstLoad
+  })
+
+  it('waits while refused files are asked for again, and appears when that ends', () => {
+    vi.useFakeTimers()
+    const fallback = installAppStartFallback()
+    document.documentElement.dataset.firstLoad = 'repairing'
+    vi.advanceTimersByTime(20_000)
+    expect(fallback.hidden).toBe(true)
+    delete document.documentElement.dataset.firstLoad
+    vi.advanceTimersByTime(500)
+    expect(fallback.hidden).toBe(false)
+  })
+
+  it('waits for a slow first download, but not for ever', () => {
+    vi.useFakeTimers()
+    vi.spyOn(document, 'readyState', 'get').mockReturnValue('interactive')
+    const fallback = installAppStartFallback()
+    vi.advanceTimersByTime(29_000)
+    expect(fallback.hidden).toBe(true)
+    vi.advanceTimersByTime(2_000)
+    expect(fallback.hidden).toBe(false)
+  })
+})
+
 describe('the space the skew banner reserves', () => {
   it('rounds a fractional height UP', () => {
     // Down would leave a sliver of the command bar under the banner, which is

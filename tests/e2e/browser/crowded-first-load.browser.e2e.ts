@@ -1,0 +1,97 @@
+/**
+ * THE FIRST VISIT BEHIND A PROXY THAT REFUSES REQUESTS (POD-9570). A Cloudflare
+ * quick tunnel answers 429 above 200 requests at once; the page used to ask for 250
+ * files before it started, and ended in "Podium's app did not start". Each test is a
+ * new visitor: Playwright's context has no cache and no service worker.
+ */
+import { expect, type Page, test } from '@playwright/test'
+import { type CrowdedProxy, startCrowdedProxy } from '../crowded-proxy'
+import { RELAY } from './_harness'
+
+const TARGET = RELAY.replace(/^ws/, 'http')
+const SCRIPT = /^\/(?:mobile\/_expo|assets)\/.*\.js$/
+
+test.use({ ignoreHTTPSErrors: true })
+test.skip(({ isMobile }) => isMobile, 'The desktop and the phone page are both opened by address.')
+
+let proxy: CrowdedProxy
+test.afterEach(async () => proxy.close())
+
+const fallback = (page: Page) => page.locator('#app-start-fallback')
+
+async function appStarted(page: Page): Promise<void> {
+  await expect(async () => {
+    expect((await page.locator('#root').innerText()).trim()).not.toBe('')
+  }).toPass({ timeout: 40_000 })
+  await expect(fallback(page)).toHaveCount(0)
+}
+
+/** Fails the test if the message is ever on screen, not only at the end. */
+async function watchMessage(page: Page): Promise<() => Promise<boolean>> {
+  await page.addInitScript(() => {
+    setInterval(() => {
+      const message = document.getElementById('app-start-fallback')
+      if (message && !message.hidden) sessionStorage.setItem('test.message-shown', '1')
+    }, 50)
+  })
+  return () => page.evaluate(() => sessionStorage.getItem('test.message-shown') === '1')
+}
+
+for (const path of ['/?desktop=1', '/mobile']) {
+  test(`${path}: the first load stays far below the limit`, async ({ page }) => {
+    proxy = await startCrowdedProxy({ target: TARGET, limit: 100, delayMs: 100 })
+    const messageShown = await watchMessage(page)
+    await page.goto(`${proxy.origin}${path}`)
+    await appStarted(page)
+    // The app fetches the rest of itself after the first paint.
+    await page.waitForTimeout(5_000)
+    expect(proxy.refused).toEqual([])
+    expect(proxy.peak()).toBeLessThan(50)
+    expect(await messageShown()).toBe(false)
+  })
+
+  test(`${path}: refused scripts are asked for again and the app starts`, async ({ page }) => {
+    proxy = await startCrowdedProxy({
+      target: TARGET,
+      delayMs: 50,
+      refuse: (asked, seen) =>
+        SCRIPT.test(asked) && seen < 2 ? { status: 429, retryAfter: 2 } : undefined,
+    })
+    const messageShown = await watchMessage(page)
+    await page.goto(`${proxy.origin}${path}`)
+    await appStarted(page)
+    expect(proxy.refused.length).toBeGreaterThan(0)
+    expect(await messageShown()).toBe(false)
+  })
+}
+
+test('a server that never gives the scripts ends in the message, without a reload', async ({
+  page,
+}) => {
+  proxy = await startCrowdedProxy({
+    target: TARGET,
+    refuse: (asked) => (SCRIPT.test(asked) ? { status: 503 } : undefined),
+  })
+  await page.goto(`${proxy.origin}/?desktop=1`)
+  await expect(fallback(page)).toBeVisible({ timeout: 30_000 })
+  await expect(fallback(page).getByRole('button', { name: 'Reload' })).toBeVisible()
+  const asked = proxy.asked.length
+  await page.waitForTimeout(3_000)
+  expect(proxy.asked.length).toBe(asked)
+  expect(proxy.asked.filter((one) => one === '/')).toHaveLength(1)
+})
+
+test('scripts that arrive but never load end in the message after two reloads', async ({
+  page,
+}) => {
+  proxy = await startCrowdedProxy({
+    target: TARGET,
+    cacheControl: 'no-store',
+    refuse: (asked, _seen, destination) =>
+      SCRIPT.test(asked) && destination === 'script' ? { status: 429 } : undefined,
+  })
+  await page.goto(`${proxy.origin}/?desktop=1`)
+  await expect(fallback(page)).toBeVisible({ timeout: 30_000 })
+  await page.waitForTimeout(3_000)
+  expect(proxy.asked.filter((one) => one === '/')).toHaveLength(3)
+})
