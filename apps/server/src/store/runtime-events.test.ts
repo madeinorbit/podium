@@ -3850,7 +3850,7 @@ describe('the conversation item store behind the gate (POD-9053)', () => {
             },
           },
           {
-            linked: () => true,
+            answers: () => true,
             hold,
             newestOf: async (sessionId) => {
               asked += 1
