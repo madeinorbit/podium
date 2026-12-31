@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { generatePhoneServiceWorker } from './generate-service-worker'
+import { generatePhoneServiceWorker, takeOverRefusedBuild } from './generate-service-worker'
 
 /**
  * The phone's worker (POD-7179), generated over a small export shaped like
@@ -69,8 +69,9 @@ describe('the phone service worker', () => {
   })
 
   it('waits for the handshake: it takes over on SKIP_WAITING, not by itself', () => {
-    // The one skipWaiting is the message handler's: none runs on install.
-    expect(sw.match(/self\.skipWaiting\(\)/g)).toHaveLength(1)
+    // One is the message handler's, the other replaces a build the server refuses (below).
+    expect(sw.match(/self\.skipWaiting\(\)/g)).toHaveLength(2)
+    expect(sw.startsWith(takeOverRefusedBuild())).toBe(true)
     expect(sw).toMatch(/"SKIP_WAITING"===\w+\.data\.type&&self\.skipWaiting\(\)/)
     expect(sw).toContain('self.clients.claim()')
   })
@@ -85,5 +86,53 @@ describe('the phone service worker', () => {
   // does not load under this lane's resolution, so its shape is checked here.
   it('has the one index.html entry the build stamp rewrites', () => {
     expect(sw.match(/\{url:"index\.html",revision:"[0-9a-f]{32}"\}/g)).toHaveLength(1)
+  })
+})
+
+describe('a build the server refuses (POD-9582, POD-9592)', () => {
+  /** One browser: its Cache Storage outlives the workers that install into it. */
+  function browser() {
+    const notes = new Map<string, string>()
+    const cache = {
+      match: async (key: string) =>
+        notes.has(key) ? { text: async () => notes.get(key) } : undefined,
+      put: async (key: string, response: Response) => {
+        notes.set(key, await response.text())
+      },
+    }
+    const run = async (type: 'install' | 'activate', script: string, active: boolean) => {
+      const handlers: Record<string, (event: unknown) => void> = {}
+      let skipped = false
+      const self = {
+        registration: { active: active ? {} : null },
+        addEventListener: (name: string, handler: (event: unknown) => void) => {
+          handlers[name] = handler
+        },
+        skipWaiting: async () => {
+          skipped = true
+        },
+      }
+      new Function('self', 'caches', script)(self, { open: async () => cache })
+      const work: Promise<unknown>[] = []
+      handlers[type]?.({ waitUntil: (promise: Promise<unknown>) => work.push(promise) })
+      await Promise.all(work)
+      return skipped
+    }
+    return run
+  }
+
+  it('waits on the first install, and beside a build the server still takes', async () => {
+    const run = browser()
+    expect(await run('install', takeOverRefusedBuild(9, 9), false)).toBe(false)
+    await run('activate', takeOverRefusedBuild(9, 9), false)
+    expect(await run('install', takeOverRefusedBuild(9, 9), true)).toBe(false)
+    expect(await run('install', takeOverRefusedBuild(10, 9), true)).toBe(false)
+  })
+
+  it('replaces a build below the floor, and one from before the note', async () => {
+    const run = browser()
+    expect(await run('install', takeOverRefusedBuild(9, 9), true)).toBe(true)
+    await run('activate', takeOverRefusedBuild(9, 9), true)
+    expect(await run('install', takeOverRefusedBuild(11, 10), true)).toBe(true)
   })
 })

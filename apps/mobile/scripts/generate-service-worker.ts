@@ -8,7 +8,8 @@
  *
  *  - no `skipWaiting`: a new build installs and WAITS, so a running page keeps
  *    the precache its lazy chunks come from; Refresh hands over through the
- *    shared reload handshake (`src/lib/phone-service-worker.ts`).
+ *    shared reload handshake (`src/lib/phone-service-worker.ts`). One exception:
+ *    a build the server no longer accepts has nothing to keep ({@link takeOverRefusedBuild}).
  *  - `clientsClaim`: once the swap is authorised it completes in one step.
  *  - no source map, so two builds of one commit stay byte-identical.
  *  - outdated precaches are deleted on activation.
@@ -37,10 +38,14 @@
  * precached type in the export must be in the worker's manifest.
  */
 import { createHash } from 'node:crypto'
-import { readdirSync, readFileSync } from 'node:fs'
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { type GenerateSWOptions, generateSW } from 'workbox-build'
 import { freshPageRoute } from '../../../packages/client-core/src/service-worker/fresh-page-route'
+import {
+  CLIENT_WIRE_VERSION,
+  MIN_CLIENT_WIRE_VERSION,
+} from '../../../packages/protocol/src/version'
 
 export const PHONE_BASE_PATH = '/mobile'
 
@@ -98,12 +103,39 @@ function precachedTypeFiles(distDir: string): string[] {
     .filter((path) => path !== 'sw.js' && !/^workbox-[^/]*\.js$/.test(path))
 }
 
+/**
+ * A BUILD THE SERVER REFUSES IS REPLACED AT ONCE (POD-9582, POD-9592). The new worker normally
+ * waits for Refresh. A page below the server's wire floor gets 426 for everything it asks, and one
+ * without saved data showed that error on every reload, with no Refresh in sight, until it was
+ * closed. So each worker notes the wire of its build when it becomes the active one, and a new
+ * worker that finds a lower one than its server accepts does not wait. The page reloads when it is
+ * taken over, 0.4.0's too. Up to 0.5.0-edge.1 no worker left a note, which counts as too old.
+ */
+export function takeOverRefusedBuild(
+  wire: number = CLIENT_WIRE_VERSION,
+  accepted: number = MIN_CLIENT_WIRE_VERSION,
+): string {
+  return `(()=>{
+const open=()=>caches.open("podium-phone-wire"),note="${PHONE_BASE_PATH}/wire-of-active-build";
+self.addEventListener("install",(event)=>{event.waitUntil((async()=>{
+if(!self.registration.active)return;
+const noted=await(await open()).match(note);
+if((noted?Number(await noted.text()):0)<${accepted})self.skipWaiting();
+})().catch(()=>{}))});
+self.addEventListener("activate",(event)=>{event.waitUntil((async()=>{
+await(await open()).put(note,new Response("${wire}"));
+})().catch(()=>{}))});
+})();
+`
+}
+
 export async function generatePhoneServiceWorker(
   distDir: string,
 ): Promise<{ count: number; size: number }> {
   const options = phoneServiceWorkerOptions(distDir)
   const { count, size, warnings } = await generateSW(options)
-  const worker = readFileSync(options.swDest, 'utf8')
+  const worker = takeOverRefusedBuild() + readFileSync(options.swDest, 'utf8')
+  writeFileSync(options.swDest, worker)
   const missing = precachedTypeFiles(distDir).filter((path) => !worker.includes(`url:"${path}"`))
   if (warnings.length > 0 || missing.length > 0) {
     throw new Error(
