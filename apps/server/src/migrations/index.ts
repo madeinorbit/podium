@@ -44,6 +44,7 @@ import {
 } from './backup'
 import { discardBackupSeed } from './backup-seed'
 import { forgetUpdateInBackup, forgetUpdateInNewestBackup } from './backup-update-state'
+import { carriedBefore } from './carried-state'
 import { DRIZZLE_MIGRATIONS } from './drizzle-manifest.generated'
 import {
   folderMillis,
@@ -360,6 +361,7 @@ export function* drizzleMigrationSteps(
         // that new account eligible while seeding every account on upgrades.
         sql: mintIdsIn(
           [
+            ...carriedBefore(m.name),
             m.sql,
             ...(opts.skipSchemaRepair === true ? [] : schemaRepairsAfter(m.name, applied)),
           ].join('\n--> statement-breakpoint\n'),
