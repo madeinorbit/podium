@@ -276,7 +276,7 @@ function endFar(by: 'End' | 'button'): Scenario {
  *  the last turn is still being written. */
 function shortLastTurnUp(streaming: boolean): Scenario {
   return {
-    group: 'short-last-turn',
+    group: 'short-tail',
     shortLastTurn: 3,
     record: async (ctx) => {
       const { items, lastTurnStart } = await ctx.call<{ items: number; lastTurnStart: number }>(
@@ -325,7 +325,11 @@ function shortLastTurnUp(streaming: boolean): Scenario {
         }
         const enteredMs = Date.now() - started
         await sleep(3000)
-        return { enteredMs, entryShift: moved(last, now), movedAfterEntry: moved(now, await place()) }
+        return {
+          enteredMs,
+          entryShift: moved(last, now),
+          movedAfterEntry: moved(now, await place()),
+        }
       }
       if (streaming) {
         await ctx.phase('follow')

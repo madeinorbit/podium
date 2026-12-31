@@ -631,7 +631,11 @@ export function useDomTranscriptScroll(
         retained = rowAtLine(scroller, contentRef.current, line)
         rect = visible(retained)
         // The line can fall below the last row of a short or trailing view.
-        if (!rect && retained?.previousElementSibling && isReadingRow(retained.previousElementSibling)) {
+        if (
+          !rect &&
+          retained?.previousElementSibling &&
+          isReadingRow(retained.previousElementSibling)
+        ) {
           retained = retained.previousElementSibling as HTMLElement
           rect = visible(retained)
         }
