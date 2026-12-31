@@ -1,6 +1,6 @@
 import type { ProviderCursor } from '@podium/protocol'
 import { describe, expect, it } from 'vitest'
-import { claudeTranscriptSegmentId } from '../adapters/claude-code/state-provider'
+import { claudeTranscriptSegmentId } from './adapters/claude-code/state-provider'
 import { compareAcrossDaemons, leavesFileNotYetWritten } from './daemon-succession'
 
 const claude = (
