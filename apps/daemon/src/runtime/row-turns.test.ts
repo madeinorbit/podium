@@ -64,7 +64,7 @@ describe('which turn a typed message opened', () => {
     f.journal.record(delivered('m'))
     f.set(idle(T0))
     f.set(working(T1))
-    expect(f.of('m')).toEqual({ turn: T0 })
+    expect(f.of('m')).toEqual({ turn: T0, taken: true, recorded: true })
   })
 
   it('and of the next turn when the running one ended without recording it', () => {
@@ -83,6 +83,6 @@ describe('which turn a typed message opened', () => {
     f.journal.start('m')
     f.journal.record({ t: 'delivery', rowId: 'm', outcome: 'failed' })
     f.set(working(T1))
-    expect(f.of('m')).toEqual({ neverRan: true })
+    expect(f.of('m')).toEqual({ taken: true, neverRan: true })
   })
 })
