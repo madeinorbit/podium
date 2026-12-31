@@ -36,7 +36,8 @@ export interface CrowdedProxy {
 /**
  * A proxy like a Cloudflare quick tunnel (POD-9570): HTTP/2 over TLS, so a browser
  * sends every request at once instead of six per host, some distance to the server,
- * and 429 for each request above `limit` open ones.
+ * and 429 for each request above `limit` open ones. It does not name itself to the
+ * server, so the page is a local visitor's and opens the app without a sign-in.
  */
 export async function startCrowdedProxy(options: {
   target: string
@@ -112,7 +113,7 @@ export async function startCrowdedProxy(options: {
         port: target.port,
         path: url,
         method: req.method,
-        headers: { ...headers, host: `localhost:${port}`, 'x-forwarded-proto': scheme },
+        headers: { ...headers, host: `localhost:${port}` },
       },
       (from) => {
         const kept = Object.fromEntries(
