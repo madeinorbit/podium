@@ -827,17 +827,20 @@ export function createSessionObservers(deps: SessionObserversDeps) {
     // adapters without the method (Claude and the poll-only rest).
     observations.get(sessionId)?.observation.onInterruptRequested?.()
     const causal = claudeCausal.get(sessionId)
-    const epoch = causal?.observer.openTurnEpoch
-    if (!causal || epoch === null || epoch === undefined) return
+    if (!causal) return
+    // A Stop right after the send is faster than the hook that opens the turn (POD-9618): then it
+    // is the turn that opens while Claude settles, and the probe below still asks for its proof.
+    let epoch = causal.observer.openTurnEpoch
     if (causal.interruptTimer !== undefined) clearTimeout(causal.interruptTimer)
     const settleMs = deps.interruptSettleMs ?? CLAUDE_INTERRUPT_SETTLE_MS
     let probes = 0
     const probeLater = (): void => {
       causal.interruptTimer = setTimeout(() => {
         causal.interruptTimer = undefined
+        epoch ??= causal.observer.openTurnEpoch
         if (claudeCausal.get(sessionId) !== causal || causal.observer.openTurnEpoch !== epoch)
           return
-        enqueueClaudeInterruptProbe(sessionId, epoch)
+        if (epoch !== null) enqueueClaudeInterruptProbe(sessionId, epoch)
         probes += 1
         if (probes < CLAUDE_INTERRUPT_PROBES) probeLater()
       }, settleMs)

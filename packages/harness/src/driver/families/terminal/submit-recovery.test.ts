@@ -393,7 +393,9 @@ describe('a steer typed into a running turn (POD-5855)', () => {
  * sends came back to the box with the Up key (`popAll`). The fake shows a
  * paste the way Claude's box does: each image path as `[Image #N]` in front.
  */
-function boxWorld(options: { swallowFirstEnter?: boolean; held?: boolean } = {}) {
+function boxWorld(
+  options: { swallowFirstEnter?: boolean; held?: boolean; recorded?: boolean; phase?: string } = {},
+) {
   const writes: string[] = []
   const notices: InputHeldNotice[] = []
   const submitted: string[] = []
@@ -404,7 +406,7 @@ function boxWorld(options: { swallowFirstEnter?: boolean; held?: boolean } = {})
     now: Date.now,
     running: () => true,
     live: () => true,
-    phase: () => 'idle',
+    phase: () => options.phase ?? 'idle',
     lastOutputAtMs: () => Date.now(),
     setTimer: (callback, ms) => setTimeout(callback, ms),
     clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
@@ -413,7 +415,9 @@ function boxWorld(options: { swallowFirstEnter?: boolean; held?: boolean } = {})
     observedTurnEpoch: () => 0,
     echoAccept: {
       watch: () => ({
-        accepted: new Promise<AcceptSeen>(() => {}),
+        accepted: options.recorded
+          ? Promise.resolve<AcceptSeen>({})
+          : new Promise<AcceptSeen>(() => {}),
         ...(options.held ? { held: Promise.resolve() } : {}),
         cancel() {},
       }),
@@ -423,6 +427,14 @@ function boxWorld(options: { swallowFirstEnter?: boolean; held?: boolean } = {})
     foreignWriteCount: () => 0,
     write(bytes) {
       writes.push(bytes)
+      if (bytes === '\x1b') return
+      if (/^\x15+$/.test(bytes)) {
+        draft = draft
+          .split('\n')
+          .slice(0, -bytes.length / 2)
+          .join('\n')
+        return
+      }
       if (bytes === '\r') {
         if (swallow) {
           swallow = false
@@ -461,6 +473,71 @@ function boxWorld(options: { swallowFirstEnter?: boolean; held?: boolean } = {})
     draft: () => draft,
   }
 }
+
+describe('a prompt Claude puts back into its box after a stop (POD-9618)', () => {
+  it('a recorded prompt: taken out, never submitted, and the next message goes in alone', async () => {
+    vi.useFakeTimers()
+    const run = boxWorld({ recorded: true })
+    try {
+      const first = run.send('stop this\nat once')
+      await vi.advanceTimersByTimeAsync(SUBMIT_VERIFY_DELAY_MS)
+      expect(await first).toMatchObject({ outcome: 'accepted' })
+      run.machine.interrupt()
+      run.pullBack('stop this\nat once')
+      run.submitted.length = 0
+      const next = run.send('the next message')
+      await vi.advanceTimersByTimeAsync(SUBMIT_VERIFY_DELAY_MS * 2)
+      expect(await next).toMatchObject({ outcome: 'accepted' })
+      expect(run.submitted).toEqual(['the next message'])
+    } finally {
+      run.machine.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('a prompt not recorded yet: its row ends as never run, although the phase still says working', async () => {
+    vi.useFakeTimers()
+    const run = boxWorld({ phase: 'working' })
+    try {
+      const onUnrecorded = vi.fn()
+      const first = run.machine.deliver('stop this', {
+        origin: 'human',
+        delivery: 'steer',
+        onLateProof: () => {},
+        onUnrecorded,
+      })
+      await vi.advanceTimersByTimeAsync(300)
+      run.machine.interrupt()
+      run.pullBack('stop this')
+      run.submitted.length = 0
+      await vi.advanceTimersByTimeAsync(SUBMIT_VERIFY_DELAY_MS * 2)
+      expect(await first).toMatchObject({ outcome: 'unverified' })
+      expect(onUnrecorded).toHaveBeenCalledWith(expect.any(String), 'not-recorded')
+      expect(run.draft()).toBe('')
+      expect(run.submitted).toEqual([])
+    } finally {
+      run.machine.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it("somebody's own draft after a stop is left alone", async () => {
+    vi.useFakeTimers()
+    const run = boxWorld({ recorded: true })
+    try {
+      const first = run.send('stop this')
+      await vi.advanceTimersByTimeAsync(SUBMIT_VERIFY_DELAY_MS)
+      await first
+      run.machine.interrupt()
+      run.pullBack('stop this and look at that')
+      expect(await run.send('mail')).toMatchObject({ refusal: { reason: 'busy' } })
+      expect(run.draft()).toBe('stop this and look at that')
+    } finally {
+      run.machine.dispose()
+      vi.useRealTimers()
+    }
+  })
+})
 
 describe('the input box before a send (POD-9033)', () => {
   it('submits an earlier send whose Enter was swallowed before typing the next', async () => {
