@@ -103,7 +103,7 @@ test('real two-member invitations, reset links, and one-device sign-out', async 
   await page.getByRole('button', { name: 'Invite', exact: true }).click()
   await page.getByRole('textbox', { name: 'Email', exact: true }).fill(['dana', 'example.com'].join('@'))
   await page.getByRole('button', { name: 'Create invite link', exact: true }).click()
-  const invite = await page.getByLabel('Invite link').inputValue()
+  const invite = await page.getByRole('textbox', { name: 'Invite link', exact: true }).inputValue()
   expect(invite).toContain('#invite=')
   await expect(page.getByRole('button', { name: 'Copy link' })).toBeVisible()
   if (info.project.name.startsWith('chromium-')) {
@@ -261,12 +261,12 @@ test('reported account capabilities show mail and providers without host-only co
     0,
   )
   await page.getByRole('button', { name: 'Invite', exact: true }).click()
-  await page.getByLabel('Email', { exact: true }).fill('mailed@example.com')
+  await page.getByRole('textbox', { name: 'Email', exact: true }).fill(['mailed', 'example.com'].join('@'))
   await page.getByRole('button', { name: 'Admin', exact: true }).click()
   await page.getByLabel('Your password', { exact: true }).fill('alice-fixture-password')
   await page.getByRole('button', { name: 'Send invitation' }).click()
   await expect(page.getByText('Invitation emailed.')).toBeVisible()
-  await expect(page.getByLabel('Invite link')).toHaveCount(0)
+  await expect(page.getByRole('textbox', { name: 'Invite link', exact: true })).toHaveCount(0)
   const mailPath = resolve(evidence, `${info.project.name}-mailed-invitation.png`)
   await page.screenshot({ path: mailPath, fullPage: true, animations: 'disabled' })
   await info.attach('mailed-invitation', { path: mailPath, contentType: 'image/png' })
