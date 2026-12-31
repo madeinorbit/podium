@@ -179,10 +179,20 @@ interface HeldInput {
 const UNSUBMITTED_MEMORY = 16
 
 /** One send this machine typed whose proof has not arrived (POD-9033). */
+/**
+ * Empties one screen row of the input box: Ctrl-U deletes a row and, on the next press, joins two.
+ * On an empty box it does nothing (POD-4651). Written only where {@link InjectionPorts.readInput}
+ * showed the box, which only Claude's screen reader does.
+ */
+const CLEAR_INPUT_ROW = '\x15\x15'
+const CLEAR_INPUT_TRIES = 3
+
 interface Unsubmitted {
   body: string
   /** The foreign-write count right after its typing, when known. */
   foreignWrites: number | undefined
+  /** It waits in the agent's own queue: a stop of the running turn is not a stop of this. */
+  queued?: boolean
 }
 
 /**
@@ -592,6 +602,30 @@ export function createTerminalInjection(
   }
 
   /**
+   * WHAT A STOP MAY PUT BACK (POD-9618). A turn stopped before its first word: Claude takes the
+   * prompt out of the conversation and puts it back into its input box, whether or not it had
+   * recorded it. That text is not a person's draft, and it must not be submitted either. So a stop
+   * remembers the sends typed before it; their text found in the box is taken out.
+   */
+  const typedSends: Unsubmitted[] = []
+  let returnable: Unsubmitted[] = []
+  let stops = 0
+
+  /** Take out of the box what a stop put back: true once the box is empty. */
+  async function clearReturned(draft: string): Promise<boolean> {
+    let left = draft
+    for (let tries = 0; tries < CLEAR_INPUT_TRIES; tries++) {
+      ports.write(CLEAR_INPUT_ROW.repeat(left.split('\n').length), 'control')
+      await sleep(INPUT_FLUSH_POLL_MS)
+      const now = ports.running() ? await readInput() : undefined
+      if (now === undefined) return false
+      if (now.trim() === '') return true
+      left = now
+    }
+    return false
+  }
+
+  /**
    * Whether the box holds exactly these sends, in order, and nothing else
    * (POD-9033), or a token Claude shows in place of hidden pasted text. Each
    * image path line Claude took out of a paste shows as an `[Image #N]` in
@@ -620,8 +654,8 @@ export function createTerminalInjection(
   /** Whether this box text is this machine's own unconfirmed sends, alone or
    *  a run of them in typing order. Hidden pasted text counts only as the last
    *  thing typed, with no other writer at the terminal since. */
-  function ownUnsent(draft: string): boolean {
-    const last = unsubmitted.at(-1)
+  function ownUnsent(draft: string, sends: readonly Unsubmitted[] = unsubmitted): boolean {
+    const last = sends.at(-1)
     if (/\[Pasted text #\d+/.test(draft)) {
       return (
         last !== undefined &&
@@ -630,13 +664,13 @@ export function createTerminalInjection(
         retainedBodies(draft, [last.body])
       )
     }
-    return unsubmitted.some((_, first) =>
-      unsubmitted.some(
+    return sends.some((_, first) =>
+      sends.some(
         (__, end) =>
           end >= first &&
           retainedBodies(
             draft,
-            unsubmitted.slice(first, end + 1).map((entry) => entry.body),
+            sends.slice(first, end + 1).map((entry) => entry.body),
           ),
       ),
     )
@@ -653,6 +687,8 @@ export function createTerminalInjection(
     if (!ports.readInput) return undefined
     const draft = await readInput()
     if (draft === undefined || draft.trim() === '') return undefined
+    if (ownUnsent(draft, returnable))
+      return (await clearReturned(draft)) ? undefined : { draft, ours: true }
     if (!ownUnsent(draft)) return { draft, ours: false }
     ports.write('\r', 'message')
     for (let poll = 0; poll < INPUT_FLUSH_POLLS; poll++) {
@@ -779,6 +815,7 @@ export function createTerminalInjection(
     let retriesLeft = ports.needsSubmitVerification() ? SUBMIT_MAX_RETRIES : 0
     let nudging = !steering
     let recoveredInput = false
+    const stopsBefore = stops
     const windowMs = initialPrompt ? 30_000 : VERIFICATION_WINDOW_MS
     let deadline = ports.now() + windowMs
     const heldUntil = (echoWatch.typingStartedAtMs ?? ports.now()) + LATE_PROOF_WAIT_MS
@@ -800,6 +837,29 @@ export function createTerminalInjection(
       // Phase gates only the blind ladder. Busy Claude can still have this
       // send sitting unsubmitted in its input box (POD-5557).
       if (phase !== undefined && phase !== 'idle') nudging = false
+      const stopped = stops !== stopsBefore
+      if (stopped && inputSubmission) {
+        // STOPPED BEFORE IT WAS RECORDED (POD-9618): no Enter, or the stopped message would run
+        // after all, and no longer wait than the window, whatever the phase still says.
+        const draft = await readInput()
+        if (recorded || held || disproved) return proven()
+        if (signal?.aborted || !ports.running()) return null
+        if (
+          draft &&
+          ownUnsent(draft, returnable) &&
+          retainedInput(draft, inputSubmission.body) &&
+          (await clearReturned(draft))
+        ) {
+          return (
+            proven() ?? {
+              kind: 'disproved',
+              reason: 'stopped before the agent answered it; the agent gave its text back',
+              proof: 'not-recorded',
+            }
+          )
+        }
+        continue
+      }
       if (phase === 'working' || phase === 'compacting') deadline = ports.now() + windowMs
       if (retriesLeft === 0) continue
       if (ports.readInput) {
@@ -932,6 +992,9 @@ export function createTerminalInjection(
       ports.write(payload.bytes, 'message')
       typedEntry = { body: payload.body, foreignWrites: ports.foreignWriteCount?.() }
       unsubmitted.push(typedEntry)
+      typedSends.push(typedEntry)
+      if (typedSends.length > UNSUBMITTED_MEMORY) typedSends.shift()
+      returnable = []
       if (unsubmitted.length > UNSUBMITTED_MEMORY) unsubmitted.shift()
       // A PASTE IS ALWAYS SUBMITTED (POD-4776). Once its bytes are in the
       // composer, stopping short of the Enter would leave the text sitting in
@@ -987,6 +1050,7 @@ export function createTerminalInjection(
       }
       if (proof.kind === 'held' && echoWatch) {
         // Held, it may come back to the box (`popAll`) until recorded.
+        if (typedEntry) typedEntry.queued = true
         followHeld(echoWatch, options, ids, typingStartedAtMs, typedEntry)
         kept = echoWatch
       }
@@ -1091,7 +1155,10 @@ export function createTerminalInjection(
     void echoWatch.accepted.then((seen) => {
       if (!open || disposed) return
       open = false
-      if (typed) forgetUnsubmitted(typed)
+      if (typed) {
+        typed.queued = false
+        forgetUnsubmitted(typed)
+      }
       ports.clearTimer(timer)
       heldWatches.delete(onDispose)
       echoWatch.cancel()
@@ -1236,6 +1303,12 @@ export function createTerminalInjection(
       const phase = ports.phase()
       if (interrupt.quitsWhenIdle && phase !== 'working' && phase !== 'compacting') return
       ports.write(interrupt.bytes, 'control')
+      stops++
+      // The key counts as a write of another; a hidden paste is claimed only with none after it.
+      const foreignWrites = ports.foreignWriteCount?.()
+      returnable = typedSends
+        .filter((entry) => !entry.queued)
+        .map((entry) => ({ body: entry.body, foreignWrites }))
     },
     queueDepth: () => queue.length,
     async holdsUnsentSend() {
