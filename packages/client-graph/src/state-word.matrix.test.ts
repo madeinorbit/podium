@@ -77,6 +77,7 @@ const WORDS = {
   }),
   hibernated: all('idle', { blocked: 'needs-you', error: 'error' }),
   exited: all('done', { error: 'error' }),
+  offlineStart: all('waiting', { blocked: 'needs-you', error: 'error' }),
   starting: all('idle', { blocked: 'needs-you', error: 'error' }),
   startingForMessage: all('working', { blocked: 'needs-you', error: 'error' }),
 }
@@ -106,7 +107,14 @@ const rows = (['live', 'hibernated', 'exited', 'starting'] as const).flatMap((st
   ([true, false, undefined] as MachineOnline[]).flatMap((machineOnline) =>
     NAMES.flatMap((state) =>
       [false, true].map((messageWaiting) => {
-        const column = status === 'starting' && messageWaiting ? 'startingForMessage' : status
+        const column =
+          status !== 'starting'
+            ? status
+            : machineOnline === false
+              ? 'offlineStart'
+              : messageWaiting
+                ? 'startingForMessage'
+                : 'starting'
         // Its start goes on until the agent reports, while its machine can hand it the message.
         const startsForIt =
           status === 'live' && messageWaiting && machineOnline === true && !reports(state)
@@ -115,7 +123,10 @@ const rows = (['live', 'hibernated', 'exited', 'starting'] as const).flatMap((st
           name: `${status}, link ${machineOnline}, ${state}, message ${messageWaiting}`,
           facts: { status, machineOnline, messageWaiting, agentState: STATES[state] },
           word,
-          stale: (word === 'working' || word === 'waiting') && machineOnline !== true,
+          stale:
+            column !== 'offlineStart' &&
+            (word === 'working' || word === 'waiting') &&
+            machineOnline !== true,
           finished:
             status !== 'starting' &&
             (state === 'done' ||

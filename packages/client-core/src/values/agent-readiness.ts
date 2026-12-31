@@ -1,5 +1,9 @@
 import type { GitRepositoryWire, HarnessAgent, MachineFacts } from '@podium/model'
-import { agentCapabilityRejectionForSelection, machinePresence } from '@podium/model'
+import {
+  agentCapabilityRejectionForSelection,
+  agentExecutionRejection,
+  machinePresence,
+} from '@podium/model'
 
 export type ActivationAgentReadiness = {
   state:
@@ -106,6 +110,28 @@ export function agentCanLaunch(
   launch: { headed: boolean },
 ): boolean {
   return activationAgentIsReady(readiness) || (launch.headed && readiness.state === 'logged-out')
+}
+
+/**
+ * Only a prompted task can wait for its machine. The offline verdict already
+ * checked access and daemon assignment, but precedes the service and login checks.
+ */
+export function canQueueOfflineTask(
+  readiness: ActivationAgentReadiness,
+  agent: HarnessAgent,
+): boolean {
+  const { machine } = readiness
+  if (readiness.state !== 'offline' || !machine || machinePresence(machine) !== 'Offline')
+    return false
+  if (agentExecutionRejection(machine) !== undefined) return false
+  const report = machine.inventory?.agents.find((entry) => entry.kind === agent)
+  return report?.installed === true && report.login.state === 'in'
+}
+
+export function offlineTaskNote(machine: string, canQueue: boolean): string {
+  return canQueue
+    ? `${machine} is offline. The agent starts when it is back.`
+    : `${machine} is offline. Choose another machine.`
 }
 
 /** What a launch surface says when it lets a signed-out harness start headed. */

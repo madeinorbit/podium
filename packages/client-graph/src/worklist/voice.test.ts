@@ -62,6 +62,16 @@ describe('Work voice projections', () => {
       expect(row.voice).toMatchObject({ word: 'Working', tone: 'working' })
       link.online('m', false)
       expect(row.voice).toMatchObject({ word: 'was working, 12 min ago', tone: 'idle' })
+      const queued = session({ state: 'unknown' })
+      pool.apply({
+        type: 'update',
+        rows: [
+          { ...queued, value: { ...queued.value, status: 'starting', queuedMessageCount: 1 } },
+        ] as never,
+      })
+      expect(row.voice.word).toBe('Waiting')
+      link.online('m', true)
+      expect(row.voice.word).toBe('Working')
       pool.apply({ type: 'update', rows: [session({ state: 'error' })] as never })
       expect(row.voice).toMatchObject({ word: 'Error', tone: 'error' })
     } finally {

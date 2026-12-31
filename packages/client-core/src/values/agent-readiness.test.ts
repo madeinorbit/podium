@@ -1,5 +1,5 @@
-import { asMachineId } from '@podium/model'
 import type { GitRepositoryWire, HarnessAgent, MachineWire } from '@podium/model'
+import { asMachineId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import {
   activationAgentIsInstalled,
@@ -7,6 +7,7 @@ import {
   activationAgentReadiness,
   agentCanLaunch,
   agentReadinessOnMachines,
+  canQueueOfflineTask,
   launchAgentKind,
 } from './agent-readiness'
 
@@ -75,6 +76,60 @@ describe('activation agent readiness', () => {
     expect(activationAgentReadiness(repo, [machine(null, { use: 'denied' })], 'codex').state).toBe(
       'unauthorized',
     )
+  })
+})
+
+describe('offline task starts', () => {
+  const installed = { installed: true, login: 'in' } as const
+  const canQueue = (host: MachineWire) =>
+    canQueueOfflineTask(activationAgentReadiness(repo, [host], 'codex'), 'codex')
+
+  it('allows only the reported signed-in agent, without marking it ready for live launches', () => {
+    const host = machine(installed, { online: false })
+    expect(canQueue(host)).toBe(true)
+    const readiness = activationAgentReadiness(repo, [host], 'codex')
+    expect(canQueueOfflineTask(readiness, 'claude-code')).toBe(false)
+    expect(agentCanLaunch(readiness, { headed: true })).toBe(false)
+    expect(agentCanLaunch(readiness, { headed: false })).toBe(false)
+    for (const login of ['out', 'unknown'] as const) {
+      expect(canQueue(machine({ installed: true, login }, { online: false }))).toBe(false)
+    }
+    expect(canQueue(machine({ installed: false, login: 'in' }, { online: false }))).toBe(false)
+    expect(canQueue(machine(null, { online: false }))).toBe(false)
+  })
+
+  it('keeps access, assignment and execution checks and requires a known offline machine', () => {
+    const service = {
+      policy: 'enabled',
+      state: 'available',
+      observedAt: new Date(0).toISOString(),
+    } as const
+    const host = machine(installed, { online: false })
+    expect(canQueue({ ...host, use: 'denied' })).toBe(false)
+    expect(canQueue({ ...host, serviceAssignment: { server: true, agentExecution: false } })).toBe(
+      false,
+    )
+    expect(
+      canQueue({
+        ...host,
+        services: { server: service, agentExecution: service, agentExecutionLockout: true },
+      }),
+    ).toBe(false)
+    expect(
+      canQueue({
+        ...host,
+        services: { server: service, agentExecution: { ...service, state: 'refused' } },
+      }),
+    ).toBe(false)
+    expect(
+      canQueue({
+        ...host,
+        online: true,
+        availability: { epoch: 'boot', server: false, daemon: false, supervisor: true },
+      }),
+    ).toBe(false)
+    const reconnecting = activationAgentReadiness(repo, [{ ...host, onlineKnown: false }], 'codex')
+    expect(canQueueOfflineTask(reconnecting, 'codex')).toBe(false)
   })
 })
 

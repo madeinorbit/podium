@@ -167,6 +167,9 @@ export function messageWaiting(
 
 /** The one reading of the raw agent state ({@link SessionDoing}). */
 export function sessionDoing(session: SeatSessionFacts): SessionDoing {
+  // The start is queued, not a last known report from a running agent.
+  if (session.status === 'starting' && session.machineOnline === false)
+    return { doing: 'waiting', stale: false }
   const doing = activityOf(session)
   const moves = doing === 'working' || doing === 'waiting'
   // A start and a shell say what they do without the agent's state.
