@@ -11,14 +11,15 @@ import {
   SyncBootstrapRequired,
   type SyncMeta,
 } from '@podium/protocol'
-import type {
-  AuthorityReadPort,
-  BootstrapChunk,
-  BootstrapRequired,
-  CachePolicy,
-  Cursor,
-  DeltaFrame,
-  InstanceRequest,
+import {
+  type AuthorityReadPort,
+  type BootstrapChunk,
+  type BootstrapRequired,
+  type CachePolicy,
+  type Cursor,
+  type DeltaFrame,
+  type InstanceRequest,
+  UnreadableRangeError,
 } from '@podium/sync/replica'
 import { randomUUID } from '../id'
 import { workspaceRefusalFromResponse } from '../live-connection/workspace-close'
@@ -457,6 +458,7 @@ export class HttpDeltaSource {
     return (async function* () {
       let outcome = 'cancelled'
       let reason: string | undefined
+      let opened = false
       try {
         for await (const record of records(response, deps, attempt, signal)) {
           if (record.type === 'syncMeta') {
@@ -468,6 +470,7 @@ export class HttpDeltaSource {
             ) {
               throw new SyncCorruptContentError('requested-cursor-mismatch')
             }
+            opened = true
             const target = { feedId: record.feedId, epoch: record.epoch, seq: record.seq }
             if (record.policy === undefined) onTarget?.(target, record.kindTokens)
             else onTarget?.(target, record.kindTokens, record.policy)
@@ -486,6 +489,11 @@ export class HttpDeltaSource {
       } catch (error) {
         outcome = error instanceof SyncCancelledError ? 'cancelled' : 'failed'
         reason = reasonOf(error)
+        // POD-9552: after a good header, a line arrived whole and holds a record this build
+        // cannot read. Asking again gets the same line; the replica loads afresh instead.
+        // A header it cannot read opens a fresh load too, so that one stays a failure.
+        if (opened && error instanceof SyncCorruptContentError && error.reason === 'invalid-record')
+          throw new UnreadableRangeError(error.reason, { cause: error })
         throw error
       } finally {
         attempt?.finish(outcome, reason)

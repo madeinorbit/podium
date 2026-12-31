@@ -18,7 +18,12 @@ import { CollectionServer, issue, WORLD_NOW } from '../conformance/collection-se
 import { inMemoryInstantiation } from '../conformance/in-memory'
 import { type InMemoryOutbox, InMemoryReplicaStore } from './memory-store'
 import type { OptimisticOverlayPort, RetirementEvidence, RetirementIntent } from './overlay'
-import type { CacheOperation, KnownKindValidatorPort, SyncSpan } from './ports'
+import {
+  type CacheOperation,
+  type KnownKindValidatorPort,
+  type SyncSpan,
+  UnreadableRangeError,
+} from './ports'
 import { Replica } from './replica'
 import {
   bootstrapChunk,
@@ -418,6 +423,33 @@ describe('D7 rung 1 — gaps, genuine out-of-order delivery, and duplicates', ()
     expect(h.replica.trace).toContain('D7-3-REPLY-MALFORMED')
     expect(h.authority.bootstrapCalls).toBe(2)
     expect(h.replica.cursor?.seq).toBe(20)
+  })
+
+  it.each([
+    'at once',
+    'after a readable frame',
+  ] as const)('an unreadable range loads afresh instead of being asked again (%s) (POD-9552)', async (when) => {
+    const h = harness()
+    await bootstrapped(h, 10, [])
+    h.authority.changesRangeQueue = [
+      (async function* () {
+        if (when !== 'at once') yield deltaFrame(10, 11, [])
+        throw new UnreadableRangeError('invalid-record')
+      })(),
+    ]
+    h.authority.slice = { snapshotSeq: 20, rows: [session(20, 's', 'fresh')] }
+
+    h.replica.disconnect()
+    h.replica.connect()
+    await h.replica.settled()
+
+    expect(h.replica.trace).toContain('D7-3-REPLY-MALFORMED')
+    expect(h.replica.trace).not.toContain('D7-1-HEAL-STREAM-FAILED')
+    expect(h.authority.changesRangeCalls).toEqual([cursorAt(10)])
+    expect(h.authority.bootstrapCalls).toBe(2)
+    expect(h.replica.posture).toBe('live')
+    expect(h.replica.cursor?.seq).toBe(20)
+    expect(h.replica.view('session', 's')).toEqual({ name: 'fresh' })
   })
 
   it('a heal reply from another epoch is rung 4, not rung 1', async () => {
