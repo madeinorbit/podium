@@ -67,7 +67,7 @@ test('done branch delta becomes still yellow ready-to-merge attention', async ({
   request,
 }) => {
   const repos = await rpc<string[]>(request, 'repos.list', undefined, 'get')
-  const repoPath = repos.find((repo) => basename(repo) === `zz-podium-e2e-repo-${PORT}`) ?? repos[0]
+  const repoPath = repos.find((repo) => basename(repo) === `zz-podium-e2e-repo-${PORT}`)
   if (!repoPath) throw new Error('harness registered no repo')
 
   const title = `Awaiting merge ${Date.now()}`
@@ -76,6 +76,7 @@ test('done branch delta becomes still yellow ready-to-merge attention', async ({
     repoPath,
     title,
     startNow: true,
+    parentBranch: 'main',
   })
 
   let issue: WireIssue | undefined
