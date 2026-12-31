@@ -31,15 +31,21 @@ import { useServerCapabilities } from '@podium/client-core/react/server-capabili
  */
 import type { JSX, ReactNode } from 'react'
 import { Suspense } from 'react'
-import { throughRestarts } from '@/lib/chunk-recovery'
+import { lazyScreen } from '@/components/LazyScreen'
 import { isIterationMode } from '@/lib/iteration-mode'
-import { lazy } from '@/lib/lazy-surface'
 
-const ClientWorker = lazy(() => throughRestarts(() => import('./ClientWorker')))
-const UpdatesEngine = lazy(() =>
-  throughRestarts(() => import('./UpdatesEngine')).then((module) => ({
-    default: module.UpdatesEngine,
-  })),
+// This mounts outside the app's error screen, where a file that is refused would
+// otherwise take the whole page with it (POD-9570). It has nothing to show for it.
+const nothing = (): JSX.Element => <></>
+const ClientWorker = lazyScreen(
+  () => import('./ClientWorker'),
+  (module) => module.default,
+  nothing,
+)
+const UpdatesEngine = lazyScreen(
+  () => import('./UpdatesEngine'),
+  (module) => module.UpdatesEngine,
+  nothing,
 )
 
 export interface UpdatesProviderProps {

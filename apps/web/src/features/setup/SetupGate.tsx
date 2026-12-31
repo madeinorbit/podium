@@ -19,8 +19,7 @@ import {
 import { BootScreen } from '@/app/BootScreen'
 import { LoadingScreen } from '@/app/LoadingScreen'
 import { serverConfig } from '@/app/trpc'
-import { throughRestarts } from '@/lib/chunk-recovery'
-import { lazy } from '@/lib/lazy-surface'
+import { lazyScreen } from '@/components/LazyScreen'
 import { hasSyncedReplica } from '@/lib/replica-presence'
 import { useServerAuthStatus } from '@/lib/server-auth-status'
 import { workspaceFetch } from '@/lib/workspace-request'
@@ -30,8 +29,10 @@ import { SetupStaleBuild } from './SetupStaleBuild'
 import { SetupUnreachable } from './SetupUnreachable'
 import { checkServedAssets, checkServerVersion } from './version-guard'
 
-const SetupView = lazy(() =>
-  throughRestarts(() => import('./SetupView')).then((module) => ({ default: module.SetupView })),
+// Outside the app's error screen: a refused file must not empty the page (POD-9570).
+const SetupView = lazyScreen(
+  () => import('./SetupView'),
+  (module) => module.SetupView,
 )
 
 type Phase =

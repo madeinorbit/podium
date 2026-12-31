@@ -10,8 +10,11 @@ import { RELAY } from './_harness'
 
 const TARGET = RELAY.replace(/^ws/, 'http')
 const SCRIPT = /^\/(?:mobile\/_expo|assets)\/.*\.js$/
+/** What a page needs to start; the rest is fetched by the app that runs. */
+const START = /^\/(?:mobile\/_expo\/.*|assets\/(?:index|packages|rolldown-runtime)-[^/]*)\.js$/
 
 test.use({ ignoreHTTPSErrors: true })
+test.setTimeout(90_000)
 test.skip(({ isMobile }) => isMobile, 'The desktop and the phone page are both opened by address.')
 
 let proxy: CrowdedProxy
@@ -51,11 +54,14 @@ for (const path of ['/?desktop=1', '/mobile']) {
     const messageShown = await watchMessage(page)
     await page.goto(`${proxy.origin}${path}`)
     await appStarted(page)
-    // The app fetches the rest of itself after the first paint.
+    // The app fetches the rest of itself after the first paint: over 200 files on the
+    // desktop page. Without them this would only prove a sign-in page.
+    const scripts = () => proxy.asked.filter((asked) => SCRIPT.test(asked)).length
+    if (path.startsWith('/?')) await expect.poll(scripts, { timeout: 30_000 }).toBeGreaterThan(150)
     await page.waitForTimeout(5_000)
     console.log(`${path}: at most ${proxy.peak()} at once, ${proxy.asked.length} requests in all`)
     expect(proxy.refused).toEqual([])
-    expect(proxy.peak()).toBeLessThan(50)
+    expect(proxy.peak()).toBeLessThan(90)
     expect(await messageShown()).toBe(false)
   })
 
@@ -63,15 +69,26 @@ for (const path of ['/?desktop=1', '/mobile']) {
     proxy = await open({
       delayMs: 50,
       refuse: (asked, seen) =>
-        SCRIPT.test(asked) && seen < 2 ? { status: 429, retryAfter: 2 } : undefined,
+        START.test(asked) && seen < 2 ? { status: 429, retryAfter: 2 } : undefined,
     })
     const messageShown = await watchMessage(page)
     await page.goto(`${proxy.origin}${path}`)
     await appStarted(page)
     expect(proxy.refused.length).toBeGreaterThan(0)
+    await page.waitForTimeout(4_000)
+    await appStarted(page)
     expect(await messageShown()).toBe(false)
   })
 }
+
+test('the app stays when a file it fetches in the background is refused', async ({ page }) => {
+  const UPDATER = /^\/assets\/UpdatesEngine-/
+  proxy = await open({ refuse: (asked) => (UPDATER.test(asked) ? { status: 429 } : undefined) })
+  await page.goto(`${proxy.origin}/?desktop=1`)
+  await expect.poll(() => proxy.refused.length, { timeout: 30_000 }).toBeGreaterThan(0)
+  await page.waitForTimeout(4_000)
+  await appStarted(page)
+})
 
 test('a server that never gives the scripts ends in the message, without a reload', async ({
   page,
