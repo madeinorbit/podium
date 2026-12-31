@@ -20,7 +20,7 @@ import type {
   IssueRebaseCommandBody,
 } from '@podium/protocol/daemon'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { withRepoLock } from '../git/repo-lock'
+import { repoLockKey, repoLockWaiting, withRepoLockKey } from '../git/repo-lock'
 import { type GitResult, type GitRunner, runGit } from '../git/run-git'
 import { type IssueGitCommandDeps, issueGitKinds } from './issue-git'
 import type { CommandRunContext, CommandRunOutcome } from './kinds'
@@ -326,7 +326,9 @@ describe('issue.merge', () => {
       release = resolve
     })
     // A worktree being made in the same repository holds the lock first.
-    const making = withRepoLock(repo, async () => {
+    const key = await repoLockKey(repo)
+    if (!key) throw new Error('test repository has no lock key')
+    const making = withRepoLockKey(key, async () => {
       order.push('worktree')
       await held
       git(
@@ -345,13 +347,20 @@ describe('issue.merge', () => {
       order.push('merge-1')
       return o
     })
-    const second = merge.run(mergeBody(), context()).then((o) => {
-      order.push('merge-2')
-      return o
-    })
-    await new Promise((resolve) => setTimeout(resolve, 50))
-    expect(order).toEqual(['worktree'])
-    release()
+    // Each handler resolves its git directory asynchronously. Arrival at
+    // the lock determines FIFO order, so wait for the first actual waiter.
+    let second: Promise<CommandRunOutcome>
+    try {
+      await expect.poll(() => repoLockWaiting(key)).toBe(1)
+      second = merge.run(mergeBody(), context()).then((o) => {
+        order.push('merge-2')
+        return o
+      })
+      await expect.poll(() => repoLockWaiting(key)).toBe(2)
+      expect(order).toEqual(['worktree'])
+    } finally {
+      release()
+    }
     await making
     const [a, b] = await Promise.all([first, second])
     expect(order).toEqual(['worktree', 'merge-1', 'merge-2'])
