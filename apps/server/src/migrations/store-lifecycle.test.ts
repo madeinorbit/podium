@@ -184,7 +184,10 @@ describe('the start while the stopped server still closes the file (POD-9632)', 
   it('waits for the file instead of failing with "database is locked"', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'podium-start-locked-'))
     const path = join(dir, 'podium.db')
-    await (await SessionStore.open(path)).close()
+    const seed = openDatabase(path)
+    seed.exec('PRAGMA journal_mode = WAL')
+    seed.exec('CREATE TABLE seeded (x)')
+    seed.close()
     // The last connection of the old release, as it is while it closes: it holds the whole file.
     const holder = spawn(
       'bun',
@@ -199,9 +202,10 @@ describe('the start while the stopped server still closes the file (POD-9632)', 
     )
     const exited = new Promise((resolve) => holder.once('exit', resolve))
     try {
-      await new Promise((resolve) => holder.stdout.once('data', resolve))
+      const held = new Promise((resolve) => holder.stdout.once('data', () => resolve('held')))
+      expect(await Promise.race([held, exited])).toBe('held')
       const probe = openDatabase(path)
-      expect(() => probe.prepare('SELECT count(*) FROM meta').get()).toThrow(/database is locked/)
+      expect(() => probe.exec('SELECT count(*) FROM seeded')).toThrow(/database is locked/)
       probe.close()
       const store = await SessionStore.open(path)
       await store.close()
