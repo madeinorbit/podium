@@ -224,25 +224,18 @@ test('issues board: renders the stage columns, creates a Backlog issue, and move
   const statusTrigger = page.getByTestId('issue-aside').getByTestId('status-trigger')
   await expect(statusTrigger).toContainText('Backlog')
 
-  // --- Menu behavior (deferred Task 7 runtime verification) ---
-  // (a) opening the menu focuses its type-ahead filter input.
+  // The shared status picker lists the options directly (POD-1074).
   await statusTrigger.click()
   const menu = page.locator('[data-slot="dropdown-menu-content"]')
-  const filterInput = menu.locator('input').first()
-  await expect(filterInput).toBeFocused({ timeout: 10_000 })
-  // (b) typing filters the options — "Planning" survives, "Backlog" is filtered out.
-  // (Option accessible names double up the StageGlyph aria-label, so match by text.)
-  await filterInput.fill('Planning')
-  await expect(menu.getByRole('menuitem').filter({ hasText: 'Planning' })).toBeVisible()
-  await expect(menu.getByRole('menuitem').filter({ hasText: 'Backlog' })).toHaveCount(0)
-  // (c) Escape closes the menu WITHOUT navigating Back — the issue page stays open.
-  await filterInput.press('Escape')
+  await expect(menu.getByRole('menuitem', { name: 'Planning' })).toBeVisible()
+  await expect(menu.getByRole('menuitem', { name: 'Backlog' })).toBeVisible()
+  // Escape must leave the task page open.
+  await page.keyboard.press('Escape')
   await expect(menu).toHaveCount(0, { timeout: 10_000 })
   await expect(issuePage).toBeVisible()
 
-  // Now actually change the stage: reopen, filter, and click "Planning".
+  // Now actually change the stage: reopen and click "Planning".
   await statusTrigger.click()
-  await page.locator('[data-slot="dropdown-menu-content"] input').first().fill('Planning')
   await page
     .locator('[data-slot="dropdown-menu-content"]')
     .getByRole('menuitem')
@@ -367,9 +360,15 @@ test('issues composer: deferred issue keeps the default agent, composer pick is 
   await expect(agentPicker).not.toContainText('default')
   await agentPicker.click({ timeout: 10_000 })
   await expect(menu.getByRole('menuitem', { name: 'Claude Code', exact: true })).toBeVisible()
-  await menu.getByRole('menuitem', { name: 'Cursor', exact: true }).click({ timeout: 10_000 })
-  // The picker keeps its "Agent" accessible name; the pick shows as its text.
-  await expect(dialog.getByRole('button', { name: 'Agent' })).toContainText('Cursor')
+  // The available providers depend on this harness's inventory.
+  const alternative = menu
+    .getByRole('menuitem', { disabled: false })
+    .filter({ hasNotText: 'Claude Code' })
+    .first()
+  const label = (await alternative.innerText()).split('\n')[0]?.trim()
+  if (!label) throw new Error('No alternative agent label')
+  await alternative.click({ timeout: 10_000 })
+  await expect(agentPicker).toContainText(label)
 
   const title = `E2E agent default ${Date.now()}`
   await dialog.getByLabel('Title').fill(title)

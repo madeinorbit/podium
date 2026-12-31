@@ -114,8 +114,8 @@ test('POD-406: real kanban drag, create-more property menu, context menu, and pa
   await reviewTarget.click({ button: 'right' })
   const contextMenu = page.locator('[role="menu"][aria-label="Task actions"]')
   await expect(contextMenu).toBeVisible()
-  await contextMenu.getByRole('menuitem', { name: 'Set stage' }).hover()
-  const stageMenu = page.locator('[role="menu"][aria-label="stage options"]')
+  await contextMenu.getByRole('menuitem', { name: 'Set status' }).hover()
+  const stageMenu = page.locator('[role="menu"][aria-label="status options"]')
   await expect(stageMenu).toBeVisible()
   await stageMenu.getByRole('menuitem').filter({ hasText: 'Review' }).click()
   await expect
@@ -133,17 +133,17 @@ test('POD-406: real kanban drag, create-more property menu, context menu, and pa
     )
     .toBe('review')
 
-  // Open the same issue, then real palette click on the same Set stage branch.
+  // Open the same issue, then real palette click on the same Set status branch.
   await column('Review').locator(`[data-issue-id="${dragged.id}"]`).click()
   await expect(page.locator('[data-testid="issue-page"]')).toBeVisible({ timeout: 15_000 })
   await page.keyboard.press('Control+k')
   const palette = page.locator('[aria-label="Command palette"]')
   await expect(palette).toBeVisible({ timeout: 10_000 })
   const paletteInput = palette.getByRole('combobox')
-  await paletteInput.fill('Set stage Done')
+  await paletteInput.fill('Set status Done')
   const paletteStage = palette
     .getByRole('option')
-    .filter({ hasText: 'Set stage' })
+    .filter({ hasText: 'Set status' })
     .filter({ hasText: 'Done' })
     .first()
   await expect(paletteStage).toBeVisible({ timeout: 10_000 })

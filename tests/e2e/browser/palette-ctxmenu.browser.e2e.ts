@@ -156,16 +156,16 @@ test('issue context menu: right-click, stage flyout updates the card, escape/out
 
   // ---- Right-click opens the menu at the cursor ----
   await card.click({ button: 'right' })
-  const menu = page.locator('[role="menu"][aria-label="Issue actions"]')
+  const menu = page.locator('[role="menu"][aria-label="Task actions"]')
   await expect(menu).toBeVisible({ timeout: 10_000 })
   await expect(menu.getByRole('menuitem', { name: 'Open' })).toBeVisible()
-  await expect(menu.getByRole('menuitem', { name: 'Set stage' })).toBeVisible()
+  await expect(menu.getByRole('menuitem', { name: 'Set status' })).toBeVisible()
   await expect(menu.getByRole('menuitem', { name: 'Set priority' })).toBeVisible()
   await page.screenshot({ path: `${SHOT}/ctxmenu-01-open.png` })
 
-  // ---- Hover "Set stage" → flyout; click a stage → card moves ----
-  await menu.getByRole('menuitem', { name: 'Set stage' }).hover()
-  const flyout = page.locator('[role="menu"][aria-label="stage options"]')
+  // ---- Hover "Set status" → flyout; click a stage → card moves ----
+  await menu.getByRole('menuitem', { name: 'Set status' }).hover()
+  const flyout = page.locator('[role="menu"][aria-label="status options"]')
   await expect(flyout).toBeVisible({ timeout: 10_000 })
   await page.screenshot({ path: `${SHOT}/ctxmenu-02-stage-flyout.png` })
   await flyout.getByRole('menuitem').filter({ hasText: 'In Progress' }).click()
