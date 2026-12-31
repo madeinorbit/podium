@@ -107,7 +107,7 @@ test('measures first and repeated Codex CLI opens', async ({ page, request }, te
     .getByTestId('cold-start-field')
     .getByRole('button', { name: 'Agent', exact: true })
     .click()
-  await page.getByRole('menuitem', { name: 'Codex', exact: true }).click()
+  await page.getByRole('menuitem', { name: /^Codex/ }).click()
   await page.getByTestId('cold-start-launch').click()
 
   const chat = page.getByRole('tab', { name: 'Chat', exact: true }).locator('visible=true')

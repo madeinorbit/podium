@@ -235,9 +235,10 @@ test('chat issue references remain stable across issue updates', async ({
       await releaseDialog.getByRole('button', { name: 'Hide' }).click()
     }
     const firstMission = page.getByRole('textbox', { name: 'What do you want to work on?' })
+    if (!(await firstMission.isVisible())) await page.getByTestId('new-task-button').first().click()
     await firstMission.waitFor({ state: 'visible', timeout: 15_000 })
     await firstMission.fill(seederTitle)
-    await page.getByRole('button', { name: 'Start work' }).click()
+    await page.getByTestId('cold-start-launch').click()
     await page.locator('div[data-session][data-panel-resident]:visible').first().waitFor({
       state: 'visible',
       timeout: 20_000,

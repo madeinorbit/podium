@@ -87,10 +87,11 @@ test('tasks toolbar never slides under the host-indicator well at 1280x900', asy
       }
     }
     const rows = [measure()]
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 32; i++) {
       well.appendChild(donor.cloneNode(true))
       rows.push(measure())
-      if (rows[rows.length - 1].hosts >= 8) break
+      const last = rows[rows.length - 1]
+      if (last.hosts >= 8 && last.wellNeed > last.wellClient + 200) break
     }
     return rows
   })

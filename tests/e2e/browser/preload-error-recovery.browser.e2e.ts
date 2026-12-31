@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 
-test('built app reloads after one deferred chunk request fails', async ({ page }) => {
+test('built app lets the user reload after one deferred chunk request fails', async ({ page }) => {
   let chunkRequests = 0
   let mainFrameNavigations = 0
 
@@ -22,6 +22,8 @@ test('built app reloads after one deferred chunk request fails', async ({ page }
 
   await page.goto('/?desktop=1&e2e=1&motion-demo=1', { waitUntil: 'commit' })
 
+  // POD-2762 requires an explicit reload after a missing chunk.
+  await page.getByRole('button', { name: /reload/i }).click({ timeout: 20_000 })
   await expect(page.getByRole('heading', { name: 'Motion primitives' })).toBeVisible({
     timeout: 20_000,
   })
