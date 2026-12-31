@@ -39,8 +39,8 @@ test('daemon restart reattaches the durable terminal and resumes input', async (
     .toBe(true)
   const reattached = await podium.screen(page)
   expect(reattached, 'Reattached rows ' + [before, reattached].map(screen => [
-    screen.split('\\n').length, screen.length, screen.indexOf(BEFORE),
-    /events=(\\d+)/.exec(screen)?.[1],
+    screen.split('\n').length, screen.length, screen.indexOf(BEFORE),
+    /events=(\d+)/.exec(screen)?.[1],
   ].join('/')).join(' to ')).toBe(before)
 
   await podium.send(page, AFTER)
