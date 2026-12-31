@@ -5,7 +5,7 @@
  * never pass: a created automation SURVIVES A RELOAD.
  */
 import { expect, test } from '@playwright/test'
-import { expectCreated, RELAY } from './_harness'
+import { deferUpdateOffers, expectCreated, RELAY } from './_harness'
 
 test.skip(({ isMobile }) => isMobile, 'desktop automation-library test')
 
@@ -13,6 +13,7 @@ test('desktop header links + a scheduled automation that persists', async ({ pag
   await page.addInitScript(() => {
     localStorage.setItem('podium.view', 'home')
   })
+  await deferUpdateOffers(page)
   await page.goto(`/?server=${RELAY}&e2e=1`)
   const header = page.getByTestId('desktop-topbar')
   await expect(header).toBeVisible({ timeout: 60_000 })
@@ -44,7 +45,7 @@ test('desktop header links + a scheduled automation that persists', async ({ pag
 
   // ── Compose a real scheduled automation ────────────────────────────────────
   await view.getByRole('button', { name: 'New automation' }).click()
-  const dialog = page.getByRole('dialog')
+  const dialog = page.getByRole('dialog').filter({ hasText: 'New automation' })
   await expect(dialog.getByText('New automation')).toBeVisible()
   await dialog.getByLabel('Name').fill('Nightly test sweep')
   await dialog.getByLabel('Task prompt').fill('Run the test suite and report what broke.')
@@ -136,6 +137,7 @@ test('a one-off automation persists its exact future run', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('podium.view', 'home')
   })
+  await deferUpdateOffers(page)
   await page.goto(`/?server=${RELAY}&e2e=1`)
 
   const header = page.getByTestId('desktop-topbar')
@@ -144,7 +146,7 @@ test('a one-off automation persists its exact future run', async ({ page }) => {
 
   const view = page.getByRole('region', { name: 'Automations' })
   await view.getByRole('button', { name: 'New automation' }).click()
-  const dialog = page.getByRole('dialog')
+  const dialog = page.getByRole('dialog').filter({ hasText: 'New automation' })
   await dialog.getByLabel('Name').fill('Quota wakeup')
   await dialog.getByLabel('Task prompt').fill('Continue the queued overnight work.')
   await dialog.getByRole('combobox').first().click()

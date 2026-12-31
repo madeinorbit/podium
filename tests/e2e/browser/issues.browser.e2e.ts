@@ -1,6 +1,6 @@
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test'
 import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
-import { expectCreated, RELAY } from './_harness'
+import { deferUpdateOffers, expectCreated, RELAY } from './_harness'
 
 /**
  * Runtime verification of the Issues board against the REAL Live UI on the harness
@@ -26,6 +26,7 @@ test.skip(
 /** Open the Live UI app shell pointed at the harness relay, with the e2e test API
  *  enabled, and wait for the cold-start load to finish. */
 async function openShell(page: Page): Promise<void> {
+  await deferUpdateOffers(page)
   await page.goto(`/?server=${RELAY}&e2e=1`)
   await page.waitForFunction(() => !document.querySelector('.app-loading'), undefined, {
     timeout: 60_000,
@@ -167,7 +168,7 @@ test('issues board: renders the stage columns, creates a Backlog issue, and move
 
   // ---- Open the New Issue dialog ----
   await page.getByRole('button', { name: 'New Task', exact: true }).click()
-  const dialog = page.getByRole('dialog')
+  const dialog = page.getByRole('dialog', { name: 'New Task', exact: true })
   await expect(dialog.getByRole('heading', { name: 'New Task' })).toBeVisible({ timeout: 10_000 })
 
   // Fill the title with a unique marker so it can't collide with a sibling spec or a
@@ -281,7 +282,7 @@ test('issues composer: set a property pill, Create more keeps the dialog open fo
 
   // ---- Open the Linear-style composer ----
   await page.getByRole('button', { name: 'New Task', exact: true }).click()
-  const dialog = page.getByRole('dialog')
+  const dialog = page.getByRole('dialog', { name: 'New Task', exact: true })
   await expect(dialog.getByRole('heading', { name: 'New Task' })).toBeVisible({ timeout: 10_000 })
 
   // Keep the issues worktree-less so no git op runs (harness parity).
@@ -346,7 +347,7 @@ test('issues composer: deferred issue keeps the default agent, composer pick is 
   await expect(board).toBeVisible({ timeout: 10_000 })
 
   await page.getByRole('button', { name: 'New Task', exact: true }).click()
-  const dialog = page.getByRole('dialog')
+  const dialog = page.getByRole('dialog', { name: 'New Task', exact: true })
   await expect(dialog.getByRole('heading', { name: 'New Task' })).toBeVisible({ timeout: 10_000 })
 
   const repoPill = dialog.getByRole('button', { name: 'podium' })
@@ -417,7 +418,7 @@ test('issues board: flag an issue for human, badge appears live, then resolve', 
 
   // ---- Create a Backlog issue (startNow=false → no worktree op) ----
   await page.getByRole('button', { name: 'New Task', exact: true }).click()
-  const dialog = page.getByRole('dialog')
+  const dialog = page.getByRole('dialog', { name: 'New Task', exact: true })
   await expect(dialog.getByRole('heading', { name: 'New Task' })).toBeVisible({ timeout: 10_000 })
   const title = `E2E needs-human ${Date.now()}`
   await dialog.getByLabel('Title').fill(title)
@@ -491,7 +492,7 @@ test('issue page: add a comment and it appears in the activity feed', async ({ p
 
   // ---- Create a Backlog issue (startNow=false → no worktree op) ----
   await page.getByRole('button', { name: 'New Task', exact: true }).click()
-  const dialog = page.getByRole('dialog')
+  const dialog = page.getByRole('dialog', { name: 'New Task', exact: true })
   await expect(dialog.getByRole('heading', { name: 'New Task' })).toBeVisible({ timeout: 10_000 })
   const title = `E2E comment ${Date.now()}`
   await dialog.getByLabel('Title').fill(title)
@@ -541,7 +542,7 @@ test('issue page: add a sub-issue inline and the child row appears with a 0/1 co
 
   // ---- Create a parent Backlog issue (startNow=false → no worktree op) ----
   await page.getByRole('button', { name: 'New Task', exact: true }).click()
-  const dialog = page.getByRole('dialog')
+  const dialog = page.getByRole('dialog', { name: 'New Task', exact: true })
   await expect(dialog.getByRole('heading', { name: 'New Task' })).toBeVisible({ timeout: 10_000 })
   const parentTitle = `E2E parent ${Date.now()}`
   await dialog.getByLabel('Title').fill(parentTitle)
@@ -590,7 +591,7 @@ test('issue page: add a sub-issue inline and the child row appears with a 0/1 co
 /** Create a worktree-less Backlog issue via the composer and wait for its card. */
 async function createBacklogIssue(page: Page, title: string): Promise<void> {
   await page.getByRole('button', { name: 'New Task', exact: true }).click()
-  const dialog = page.getByRole('dialog')
+  const dialog = page.getByRole('dialog', { name: 'New Task', exact: true })
   await expect(dialog.getByRole('heading', { name: 'New Task' })).toBeVisible({ timeout: 10_000 })
   await dialog.getByLabel('Title').fill(title)
   const startNow = dialog.getByRole('checkbox', { name: 'Start work now' })

@@ -1,6 +1,6 @@
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test'
 import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
-import { expectCreated, RELAY } from './_harness'
+import { deferUpdateOffers, expectCreated, RELAY } from './_harness'
 
 /**
  * Runtime verification of the hierarchical issue tracker view (#85) against the
@@ -16,6 +16,7 @@ test.skip(({ isMobile }) => isMobile, 'desktop hierarchy board/list test')
 
 /** Open the Live UI app shell pointed at the harness relay with the e2e API. */
 async function openShell(page: Page): Promise<void> {
+  await deferUpdateOffers(page)
   await page.goto(`/?server=${RELAY}&e2e=1`)
   await page.waitForFunction(() => !document.querySelector('.app-loading'), undefined, {
     timeout: 60_000,
@@ -46,7 +47,7 @@ async function rpc<T>(
 /** Create a worktree-less Backlog issue via the composer and wait for its card. */
 async function createBacklogIssue(page: Page, title: string): Promise<void> {
   await page.getByRole('button', { name: 'New Task', exact: true }).click()
-  const dialog = page.getByRole('dialog')
+  const dialog = page.getByRole('dialog', { name: 'New Task', exact: true })
   await expect(dialog.getByRole('heading', { name: 'New Task' })).toBeVisible({ timeout: 10_000 })
   await dialog.getByLabel('Title').fill(title)
   const startNow = dialog.getByRole('checkbox', { name: 'Start work now' })

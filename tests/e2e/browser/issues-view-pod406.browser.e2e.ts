@@ -1,6 +1,6 @@
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test'
 import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
-import { expectCreated, RELAY } from './_harness'
+import { deferUpdateOffers, expectCreated, RELAY } from './_harness'
 
 const HTTP = RELAY.replace(/^ws/, 'http')
 const ARTIFACT = 'artifacts/pod406-issues-runtime.png'
@@ -24,6 +24,7 @@ async function rpc<T>(
 }
 
 async function openShell(page: Page): Promise<void> {
+  await deferUpdateOffers(page)
   await page.goto(`/?server=${RELAY}&e2e=1`)
   await page.waitForFunction(() => !document.querySelector('.app-loading'), undefined, {
     timeout: 60_000,
@@ -87,7 +88,7 @@ test('POD-406: real kanban drag, create-more property menu, context menu, and pa
 
   // Real create-more flow and a real property-menu click (P2 → P1).
   await page.getByTestId('issues-new-task').click()
-  const dialog = page.getByRole('dialog')
+  const dialog = page.getByRole('dialog', { name: 'New Task', exact: true })
   await expect(dialog.getByRole('heading', { name: 'New Task' })).toBeVisible()
   await dialog.getByRole('button', { name: /P2/ }).click()
   const propertyMenu = page.locator('[data-slot="dropdown-menu-content"]:visible')
