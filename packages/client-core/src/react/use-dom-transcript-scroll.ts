@@ -82,6 +82,14 @@ const KEYBOARD_TRANSITION_MS = 500
 const isRow = (element: Element): boolean =>
   element.hasAttribute('data-transcript-row') || element.hasAttribute('data-block')
 
+/** A row the reader can be reading. The web feed keeps the prompt of the turn its
+ *  window starts in at the head of the list for the shelf only: no height, out of
+ *  sight. Above a last turn shorter than the pane it lies below the reading line,
+ *  and held as the anchor it took the reader to the start of the history when that
+ *  entered (POD-9605). */
+const isReadingRow = (element: Element): boolean =>
+  isRow(element) && !element.hasAttribute('data-transcript-detached')
+
 /**
  * Whether this engine holds a scroller's position across layout changes above
  * the viewport (CSS scroll anchoring). Parsing `overflow-anchor` is not enough:
@@ -234,10 +242,10 @@ function rowAtLine(
 ): HTMLElement | undefined {
   const rows: HTMLElement[] = []
   if (content?.isConnected && scroller.contains(content)) {
-    for (const child of content.children) if (isRow(child)) rows.push(child as HTMLElement)
+    for (const child of content.children) if (isReadingRow(child)) rows.push(child as HTMLElement)
   } else {
     for (const row of scroller.querySelectorAll<HTMLElement>('[data-transcript-row], [data-block]'))
-      if (outerRow(row) === row) rows.push(row)
+      if (outerRow(row) === row && isReadingRow(row)) rows.push(row)
   }
   let low = 0
   let high = rows.length
@@ -623,7 +631,7 @@ export function useDomTranscriptScroll(
         retained = rowAtLine(scroller, contentRef.current, line)
         rect = visible(retained)
         // The line can fall below the last row of a short or trailing view.
-        if (!rect && retained?.previousElementSibling && isRow(retained.previousElementSibling)) {
+        if (!rect && retained?.previousElementSibling && isReadingRow(retained.previousElementSibling)) {
           retained = retained.previousElementSibling as HTMLElement
           rect = visible(retained)
         }

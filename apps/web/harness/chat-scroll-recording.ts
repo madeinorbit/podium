@@ -312,14 +312,20 @@ function shortLastTurnUp(streaming: boolean): Scenario {
         from.promptTop === null || to.promptTop === null
           ? null
           : Math.round(to.promptTop - from.promptTop)
-      /** Until the prepared history has entered and the feed is still again. */
+      /** Until the prepared history has entered and the feed is still again. The
+       *  shift is the last turn's move over the entry, within about 50 ms. */
       const historyEntered = async (before: Place) => {
         const started = Date.now()
-        while (Date.now() - started < 30_000 && (await place()).rows < before.rows + 100)
-          await sleep(100)
+        let last = before
+        let now = before
+        while (Date.now() - started < 30_000 && now.rows < before.rows + 100) {
+          await sleep(50)
+          last = now
+          now = await place()
+        }
         const enteredMs = Date.now() - started
         await sleep(3000)
-        return enteredMs
+        return { enteredMs, entryShift: moved(last, now), movedAfterEntry: moved(now, await place()) }
       }
       if (streaming) {
         await ctx.phase('follow')
@@ -334,13 +340,14 @@ function shortLastTurnUp(streaming: boolean): Scenario {
       await ctx.scroll(-100, 50)
       await sleep(250)
       await ctx.phase('rest')
-      const released = await place()
-      const enteredMs = await historyEntered(opened)
+      const entry = await historyEntered(opened)
       const one = await place()
       const oneScroll = {
         items,
-        enteredMs,
-        movedByOneScroll: moved(streaming ? released : opened, one),
+        ...entry,
+        // While the turn is written, a feed without scroll range grows upward
+        // from its end: the two shifts above say whether the reader is held.
+        ...(streaming ? {} : { movedByOneScroll: moved(opened, one) }),
         gapAfterOneScroll: one.gapToTail,
         servedAfterOneScroll: items - one.minServed,
         rowsAfterOneScroll: one.rows,
