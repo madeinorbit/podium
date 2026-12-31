@@ -210,7 +210,8 @@ export async function newSession(
   // it left the menu open with nothing spawned, and a dispatched `New Shell`
   // spawned without activating. The item may detach mid-click, so a click error
   // is not the verdict; the attach below is.
-  await item.click({ timeout: 10_000 }).catch(() => {})
+  const disabled = await item.isDisabled()
+  const clicked = await item.click({ timeout: 10_000 }).then(() => true, () => false)
   const deadline = Date.now() + 20_000
   for (;;) {
     const active = await page.evaluate(
@@ -218,7 +219,11 @@ export async function newSession(
     )
     if (active !== undefined && !before.has(active)) break
     if (Date.now() > deadline) {
-      throw new Error(`newSession(${kind}): the new session's terminal test API never attached`)
+      const response = await page.request.get(`${HTTP}/trpc/sessions.list`, { headers: TRPC_REQUEST_HEADERS })
+      const sessions = (await response.json()).result.data as {sessionId: string; status: string}[]
+      const created = sessions.filter(row => !before.has(row.sessionId))
+      const states = created.map(row => row.status).join(',') || 'no new sessions'
+      throw new Error(`newSession(${kind}): terminal did not attach (disabled ${disabled}, clicked ${clicked}, ${states})`)
     }
     // The test API lives on the terminal view. A panel opens in Chat when the
     // account's view default says so, and that default is synced ui-state: the
