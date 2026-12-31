@@ -2,7 +2,7 @@ import { useUi } from '@podium/client-core/react'
 import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import { observer } from '@podium/client-graph/react'
 import { Plus } from 'lucide-react'
-import { useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { useMemberRoster } from '@/lib/member-roster'
 import { nativeDesktopBridge } from '@/lib/nativeDesktop'
@@ -45,24 +45,39 @@ export const MachinesPanel = observer(function MachinesPanel() {
   // A self-hosted server's administrator may move it: to a machine or to Podium Cloud (POD-9041).
   // A hosted server is never moved from here (POD-8552).
   const canMove = admin && serverTransfer && !hosted
+  const linked = new URLSearchParams(window.location.search).get('move') === 'cloud'
+  const offerCloud = linked || viewer.capabilities?.hasImportGrant === true
+  const openMove = useCallback(() => {
+    openTakeover({
+      title: 'Move this server',
+      description: offerCloud
+        ? 'Move the workspace to one of its machines or to Podium Cloud. Sessions keep running.'
+        : 'Move the workspace to another machine. Sessions keep running.',
+      content: (
+        <ServerMoveFlow offerCloud={offerCloud} startInCloud={linked} onStarted={closeTakeover} />
+      ),
+    })
+  }, [openTakeover, closeTakeover, offerCloud, linked])
+
+  // The account page can point here without putting the grant or API address in a URL.
+  const openedLink = useRef(false)
+  useEffect(() => {
+    if (!canMove || !linked || openedLink.current) return
+    openedLink.current = true
+    openMove()
+    // The router preserves unknown search parameters across tabs. Consume this one
+    // so a later visit to Machines does not open the move again.
+    const url = new URL(window.location.href)
+    url.searchParams.delete('move')
+    window.history.replaceState(window.history.state, '', url)
+  }, [canMove, linked, openMove])
 
   return (
     <>
       {(canAdd || canMove) && (
         <SettingsPageActions>
           {canMove && (
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() =>
-                openTakeover({
-                  title: 'Move this server',
-                  description:
-                    'Move the workspace to one of its machines or to Podium Cloud. Sessions keep running.',
-                  content: <ServerMoveFlow onStarted={() => closeTakeover()} />,
-                })
-              }
-            >
+            <Button type="button" variant="outline" onClick={openMove}>
               Move server
             </Button>
           )}

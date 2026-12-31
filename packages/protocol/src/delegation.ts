@@ -45,8 +45,6 @@ export const DELEGATION_RULE =
   '(2) NAMING — `agent spawn --title "Reviewer: auth flow"` names the SESSION (`--new "title"` names an ISSUE). The isolated path has no title flag; tell that delegate to `podium session title` in the `--brief`. You cannot retitle a delegate later. ' +
   '(3) CONCURRENCY — if it may edit files another live session edits, say who owns which files or take a lease. The system does not serialize. ' +
   '(4) TEAM — who else is on the issue, which machine, and that `podium issue mail send <id>` reaches them. ' +
-  SANDBOX_RULE +
-  ' ' +
   'Guide: docs/agents/delegating.md'
 
 /** How to coordinate work on the issue tree (POD-2062). An agent told "you are the

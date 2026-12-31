@@ -120,6 +120,18 @@ const memoryLoads = (device: Device) =>
   )
 
 describe('the Memory screen (POD-7748, design §10)', () => {
+  it('requests the Concertmaster preview only while its section is open', async () => {
+    const { screen } = await opened()
+    disposers.push(screen.open())
+    await Promise.resolve()
+    expect(screen.preview.answer).toBeUndefined()
+    const close = screen.openPreview()
+    await Promise.resolve()
+    expect(screen.preview.answer?.text).toBe('section')
+    close()
+    expect(screen.preview.answer).toBeUndefined()
+  })
+
   it('loads the person’s facts only while it reads them (acceptance 2)', async () => {
     const { device, screen } = await opened()
     // Not in the always-loaded set: the first download asked for none.

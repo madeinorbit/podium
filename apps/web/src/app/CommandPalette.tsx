@@ -69,7 +69,7 @@ import { paletteIssueMenuData } from '@/features/issues/issue-menu-palette'
 import { issueMenuPaletteCommands } from '@/features/issues/issue-menu-palette-commands'
 import { NewIssueDialog } from '@/features/issues/NewIssueDialog'
 import { CloudChoices } from '@/features/machines/CloudChoices'
-import { useCloudPicker } from '@/features/machines/cloud-place'
+import { useCloudPicker, useCloudSettings } from '@/features/machines/cloud-place'
 import { useAdminSections } from '@/features/settings/admin-viewer'
 import { SETTINGS_TABS } from '@/features/settings/page-definitions'
 import { adminSectionOf, pageServed } from '@/features/settings/surfaces'
@@ -291,6 +291,7 @@ const PaletteDialogBody = observer(function PaletteDialogBody({
     startIssueSession,
   } = useCommandLaunchActions()
   const cloud = useCloudPicker()
+  const cloudSettings = useCloudSettings()
   const [pickedCloud, setPickedCloud] = useState<boolean>()
   const handOff = useSessionHandoff()
   const repoViews = data.repoViews
@@ -744,7 +745,7 @@ const PaletteDialogBody = observer(function PaletteDialogBody({
     for (const tab of SETTINGS_TABS) {
       const section = adminSectionOf(tab.key)
       if (section && !adminSections.includes(section)) continue
-      if (!pageServed(tab.key, server)) continue
+      if (!pageServed(tab.key, server, cloudSettings)) continue
       add({
         id: `action:settings-${tab.key}`,
         group: 'action',

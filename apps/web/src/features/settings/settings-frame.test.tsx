@@ -37,11 +37,21 @@ function PageActions() {
   )
 }
 
-function Harness({ onClose = vi.fn() }: { onClose?: () => void }) {
+function Harness({
+  onClose = vi.fn(),
+  cloud = false,
+  concertmaster = false,
+}: {
+  onClose?: () => void
+  cloud?: boolean
+  concertmaster?: boolean
+}) {
   const [page, setPage] = useState<SettingsPage>('agents')
   return (
     <SettingsFrame
       page={page}
+      cloud={cloud}
+      concertmaster={concertmaster}
       viewer={admin}
       onPageChange={(next) => setPage(next ?? 'agents')}
       onClose={onClose}
@@ -85,6 +95,42 @@ function OpensDetail() {
 }
 
 describe('settings frame', () => {
+  it('omits unavailable pages and rows from the rail and settings search', () => {
+    render(<Harness />)
+    expect.soft(screen.queryByText('Cloud') === null).toBe(true)
+    for (const label of [
+      'Use the git logins of my machines in my sandboxes',
+      'Plan and limits',
+      'What a Concertmaster gets',
+    ]) {
+      fireEvent.change(screen.getByRole('searchbox'), { target: { value: label } })
+      expect.soft(screen.queryByText(label) === null, label).toBe(true)
+    }
+  })
+
+  it('keeps enabled sandbox and Concertmaster controls searchable', () => {
+    render(<Harness cloud concertmaster />)
+    expect(screen.getByText('Cloud')).toBeTruthy()
+    for (const label of [
+      'Use the git logins of my machines in my sandboxes',
+      'Plan and limits',
+      'What a Concertmaster gets',
+    ]) {
+      fireEvent.change(screen.getByRole('searchbox'), { target: { value: label } })
+      expect(screen.getByText(label)).toBeTruthy()
+    }
+  })
+
+  it('keeps hosted plan usage searchable', () => {
+    render(
+      <ServerCapabilitiesContext.Provider value={cloudServer}>
+        <Harness />
+      </ServerCapabilitiesContext.Provider>,
+    )
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Plan and limits' } })
+    expect(screen.getByText('Plan and limits')).toBeTruthy()
+  })
+
   it.each([true, false])('matches search to the visible server controls (hosted %s)', (hosted) => {
     render(
       hosted ? (

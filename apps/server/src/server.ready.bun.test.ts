@@ -376,6 +376,11 @@ test('Sync SQLite: ready after its store opens and stopping from the first momen
     sync = await startSyncProcess({ location: join(f.root, 'podium.db'), port: 0 })
     listening.mockRestore()
     const origin = `http://127.0.0.1:${sync.port}`
+    const version = await (await fetch(`${origin}/version`)).json()
+    expect(version).toHaveProperty('wireVersion')
+    for (const field of ['process', 'runtime', 'sockets', 'compositions']) {
+      expect(version).not.toHaveProperty(field)
+    }
     expect((await fetch(`${origin}/ready`)).status).toBe(200)
     expect(await (await fetch(`${origin}/ready`)).json()).toEqual({ ready: true })
     expect((await fetch(`${origin}/metrics`)).status).toBe(404)

@@ -1,3 +1,4 @@
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import type { MemberDirectoryAnswer } from '@podium/client-graph/member-directory'
 import type { MemberRosterAnswer } from '@podium/client-graph/member-roster'
 import { useOpeningView } from '@podium/client-graph/react'
@@ -11,6 +12,7 @@ import { useWorklistPool } from '@/app/store-worklist-pool'
 import { serverConfig } from '@/app/trpc'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { useCloudSettings } from '@/features/machines/cloud-place'
 import { authRequest, memberRequest } from '@/features/setup/member-api'
 import { webAuth } from '@/lib/accounts'
 import { AdminViewerError } from '../AdminViewerError'
@@ -28,6 +30,8 @@ import { ConfirmInline, EntityRow, Section } from './shared'
 const createPage = (pool: import('@podium/client-graph/pool').MobxPool) => new MembersPage(pool)
 
 export const MembersSection = observer(function MembersSection() {
+  const { hosted } = useServerCapabilities()
+  const cloud = useCloudSettings()
   const origin = serverConfig(window.location).httpOrigin
   const data = useOpeningView(useWorklistPool(), createPage)
   const viewer = useAdminSections()
@@ -79,7 +83,7 @@ export const MembersSection = observer(function MembersSection() {
 
   return (
     <>
-      <PlanAndLimits />
+      {(hosted || cloud) && <PlanAndLimits />}
       {admin && (
         <SettingsPageActions>
           <Button

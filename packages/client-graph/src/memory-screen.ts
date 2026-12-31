@@ -189,7 +189,6 @@ export class MemoryScreen {
   readonly search = new RequestAnswer<ReadonlySet<string>>()
 
   private searchTimer: ReturnType<typeof setTimeout> | undefined
-  private previewTimer: ReturnType<typeof setTimeout> | undefined
   private stops: (() => void)[] = []
 
   constructor(
@@ -200,21 +199,30 @@ export class MemoryScreen {
     if (focus?.factId !== undefined) this.selectedId = focus.factId
   }
 
-  /**
-   * Open: the first preview, and the triggers that ask again (the person's facts
-   * or memory preference changed). Answers the close.
-   */
+  /** The preview follows its section. A Labs change must leave fact edits and search intact. */
+  openPreview(): () => void {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const load = () => void this.preview.load(() => this.deps.reads.preview())
+    load()
+    const stop = reaction(
+      () => this.changeMark,
+      () => {
+        clearTimeout(timer)
+        timer = setTimeout(load, PREVIEW_DEBOUNCE_MS)
+      },
+    )
+    return () => {
+      stop()
+      clearTimeout(timer)
+      this.preview.close()
+    }
+  }
+
   open(): () => void {
-    void this.preview.load(() => this.deps.reads.preview())
     this.stops.push(
       reaction(
         () => this.changeMark,
         () => {
-          clearTimeout(this.previewTimer)
-          this.previewTimer = setTimeout(
-            () => void this.preview.load(() => this.deps.reads.preview()),
-            PREVIEW_DEBOUNCE_MS,
-          )
           if (this.query.trim() !== '') this.runSearch()
         },
       ),
@@ -243,8 +251,6 @@ export class MemoryScreen {
   @action close(): void {
     for (const stop of this.stops.splice(0)) stop()
     clearTimeout(this.searchTimer)
-    clearTimeout(this.previewTimer)
-    this.preview.close()
     this.search.close()
     this.editing = null
   }

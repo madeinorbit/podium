@@ -15,7 +15,7 @@
  *
  * WHAT IT SERVES. `/feed`, admitted by the same checks as `/client` in the same order with the
  * same refusal bodies (`gateway/client-upgrade.ts`); `/health`; `/ready`; `/version` (build and wire
- * metadata on hosted, process totals on self-hosted); and token-protected `/operator/version`
+ * metadata on public listeners, diagnostics on the private child socket); and token-protected `/operator/version`
  * on hosted for process totals. Every other path is 404. On the socket: `hello` (the wire version and
  * window, the caps, the feed cursor; the rest is ignored), `ping`; any other frame ends the
  * socket with a protocol error. Out: `welcome` with `kindTokens` and a client id of the socket's
@@ -195,7 +195,7 @@ export interface SyncProcessOptions {
 export type SyncPrivateListener = { readonly unix: string } | { readonly secret: string }
 
 /**
- * What the operator diagnostics (or self-hosted `/version`) of a Sync process report: never a
+ * What the operator diagnostics (or private child `/version`) of a Sync process report: never a
  * workspace id (POD-8084 point 19). It is built field by field, so a new status field stays off
  * the route until it is added here.
  */
@@ -970,7 +970,10 @@ async function bootSyncProcess(
           : Response.json({ ok: true, role: 'sync' })
       if (request.method === 'GET' && path === '/ready')
         return processReadinessResponse(processReadiness.status())
-      if (path === '/version') return Response.json(mode === 'hosted' ? build : await diagnostics())
+      if (path === '/version')
+        return Response.json(
+          privateListener && mode === 'self-hosted' ? await diagnostics() : build,
+        )
       if (
         mode === 'hosted' &&
         path === '/operator/version' &&

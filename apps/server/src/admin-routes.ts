@@ -58,6 +58,7 @@ export type AdminSection = (typeof ADMIN_SECTIONS)[number]
 export interface ViewerCapabilities {
   addMachine: boolean
   setUpServer: boolean
+  hasImportGrant?: boolean
 }
 
 /** How many sign-ins and events one answer carries at most. */
@@ -228,6 +229,7 @@ export function registerAdminRoutes(
     resolveUserId: (request: Request) => Promise<UserId | undefined>
     loginRequired: () => Promise<boolean>
     allowedOrigins?: ReadonlySet<string>
+    hasImportGrant?: () => boolean
     mode?: ServerMode
     now?: () => number
   },
@@ -279,6 +281,9 @@ export function registerAdminRoutes(
         // Every enabled member may bring a machine of their own (POD-6883).
         addMachine: true,
         setUpServer: firstAdmin?.id === who.id,
+        ...(who.role === 'admin' && options.mode === 'self-hosted' && options.hasImportGrant?.()
+          ? { hasImportGrant: true }
+          : {}),
       } satisfies ViewerCapabilities,
       setupFinished:
         (await options.settings.setupFinished()) || (await options.sessions.hasAnySession()),

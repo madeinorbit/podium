@@ -97,7 +97,7 @@ function ServerMoveProgress({
             <li key={id}>
               {machineName(id)}: offline.{' '}
               {facts.hostedOrigin
-                ? 'After the move, reconnect it manually using a Podium Cloud join code.'
+                ? 'It will follow automatically when it reconnects if updated before the move. Keep the old server online until then.'
                 : 'Check its connection after the move.'}
             </li>
           ))}
@@ -199,30 +199,30 @@ export const ActiveServerMove = observer(function ActiveServerMove({
         </p>
       )}
       {canCheck && (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="mt-3"
-            disabled={busy}
-            onClick={() => {
-              setBusy(true)
-              setError(null)
-              setChecked(undefined)
-              void settleServerMoveRecovery(trpc, operation.id)
-                .then(async (outcome) => {
-                  await status.refresh()
-                  setChecked({ outcome })
-                })
-                .catch((cause: unknown) =>
-                  setError(cause instanceof Error ? cause.message : String(cause)),
-                )
-                .finally(() => setBusy(false))
-            }}
-          >
-            {busy ? 'Checking…' : 'Check the new server'}
-          </Button>
-        )}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="mt-3"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true)
+            setError(null)
+            setChecked(undefined)
+            void settleServerMoveRecovery(trpc, operation.id)
+              .then(async (outcome) => {
+                await status.refresh()
+                setChecked({ outcome })
+              })
+              .catch((cause: unknown) =>
+                setError(cause instanceof Error ? cause.message : String(cause)),
+              )
+              .finally(() => setBusy(false))
+          }}
+        >
+          {busy ? 'Checking…' : 'Check the new server'}
+        </Button>
+      )}
       {checked && operation.state !== 'done' && (
         <p className="settings-prose mt-2" role="status">
           {/* A check that went on and has stopped since: the button is back. */}
@@ -249,15 +249,21 @@ type Destination = { kind: 'machine'; machineId: MachineId } | { kind: 'hosted' 
  * The progress, per machine and in bytes and rows, is the move's operation (`ActiveServerMove`).
  */
 export const ServerMoveFlow = observer(function ServerMoveFlow({
+  offerCloud,
+  startInCloud,
   onStarted,
 }: {
+  offerCloud: boolean
+  startInCloud: boolean
   onStarted: () => void
 }) {
   const id = useId()
   const machines = useSettingsMachines()
   const trpc = useSettingsTrpc()
   const candidates = machines.filter((machine) => !machine.hostsServer && !machine.revokedAt)
-  const [destination, setDestination] = useState<Destination | null>(null)
+  const [destination, setDestination] = useState<Destination | null>(
+    startInCloud ? { kind: 'hosted' } : null,
+  )
   const [publicUrl, setPublicUrl] = useState('')
   const [bindHost, setBindHost] = useState<'127.0.0.1' | '0.0.0.0'>('0.0.0.0')
   const [origin, setOrigin] = useState('')
@@ -324,19 +330,26 @@ export const ServerMoveFlow = observer(function ServerMoveFlow({
             {!machine.online && <span className="settings-micro">(offline)</span>}
           </label>
         ))}
-        <label className="flex items-center gap-2 settings-prose">
-          <input
-            type="radio"
-            name={`${id}-destination`}
-            checked={hosted}
-            disabled={busy}
-            onChange={() => {
-              setDestination({ kind: 'hosted' })
-              setConfirmation('')
-            }}
-          />
-          Podium Cloud
-        </label>
+        {!offerCloud && candidates.length === 0 && (
+          <p className="settings-prose">
+            Add another machine to this workspace before moving the server.
+          </p>
+        )}
+        {offerCloud && (
+          <label className="flex items-center gap-2 settings-prose">
+            <input
+              type="radio"
+              name={`${id}-destination`}
+              checked={hosted}
+              disabled={busy}
+              onChange={() => {
+                setDestination({ kind: 'hosted' })
+                setConfirmation('')
+              }}
+            />
+            Podium Cloud
+          </label>
+        )}
       </fieldset>
 
       {destination?.kind === 'machine' && (
@@ -395,9 +408,9 @@ export const ServerMoveFlow = observer(function ServerMoveFlow({
             onChange={(event) => setGrant(event.target.value)}
           />
           <p className="settings-prose">
-            Online machines switch to Podium Cloud and keep their sessions running. Reconnect any
-            offline machines manually after the move using Settings → Machines → Add machine on
-            Podium Cloud.
+            Online machines keep their sessions running. Offline machines updated before the move
+            follow automatically when they reconnect. Keep the old server online until they do.
+            Machines on older versions need to be reconnected by hand.
           </p>
           <p className="settings-prose">
             You become the workspace’s owner there, and the other members get an invitation. Until

@@ -4873,6 +4873,16 @@ describe('IssueService orphans (P2b)', () => {
 })
 
 describe('IssueService.prime (P1a)', () => {
+  it('prime offers sandbox placement only where cloud starts are available', async () => {
+    const { svc, deps } = await harness()
+    const prime = () => svc.reports.prime({ repoPath: '/r', boundIssueId: null })
+    expect.soft(await prime()).not.toContain('--machine cloud')
+    deps.sandboxes = { available: async () => false, isSandbox: vi.fn(), place: vi.fn() }
+    expect.soft(await prime()).not.toContain('--sandbox own')
+    deps.sandboxes.available = async () => true
+    expect(await prime()).toContain('--sandbox own')
+  })
+
   it('prime renders a bound issue with its children and blockers', async () => {
     const { svc } = await harness()
     const epic = await svc.crud.create(svc.reports.store.serverWriter, {

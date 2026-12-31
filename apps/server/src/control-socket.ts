@@ -44,6 +44,8 @@
  *       Issue a one-minute recovery code for the sole active admin.
  *   POST /v1/host-sign-in/redeem   {"code": "..."}
  *       Exchange that code once for a signed device sign-in of kind host.
+ *   GET  /v1/version
+ *       Read this process's load and runtime diagnostics.
  *   GET  /v1/sign-ins
  *       List live device sign-ins without tokens.
  *   POST /v1/sign-ins/revoke   {"kind": "host"?}
@@ -63,6 +65,7 @@ export interface ControlSocketDeps {
   /** Write the public URL; the caller prods the Connect publisher when it changed. */
   tunnelHealth?: (report: TunnelHealthReport) => void
   diagnostics?: () => unknown
+  versionDiagnostics?: () => Promise<unknown>
   publishConnect?: () => void
   setPublicUrl(url: string, opts: { confirmUrlChange: boolean }): ApplyPublicUrlResult
   /** The first admin's login password: whether one is set, and setting it. */
@@ -228,6 +231,10 @@ export function controlSocketHandler(deps: ControlSocketDeps): RequestListener {
           reply(res, 200, await deps.hostSignIns.revoke(kind.data))
           return
         }
+      }
+      if (req.method === 'GET' && req.url === '/v1/version' && deps.versionDiagnostics) {
+        reply(res, 200, await deps.versionDiagnostics())
+        return
       }
       if (req.method === 'GET' && req.url === '/v1/diagnostics' && deps.diagnostics) {
         reply(res, 200, await deps.diagnostics())

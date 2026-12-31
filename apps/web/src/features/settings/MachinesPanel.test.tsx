@@ -50,12 +50,14 @@ const admin = {
   capabilities: { addMachine: true },
   retry: vi.fn(),
 }
-type Viewer = 'admin' | 'member' | 'no-add'
+type Viewer = 'grant' | 'admin' | 'member' | 'no-add'
 function frame(ui: ReactElement, who: Viewer = 'admin') {
   const viewer =
-    who === 'admin'
-      ? admin
-      : { ...admin, sections: [], capabilities: { addMachine: who === 'member' } }
+    who === 'grant'
+      ? { ...admin, capabilities: { ...admin.capabilities, hasImportGrant: true } }
+      : who === 'admin'
+        ? admin
+        : { ...admin, sections: [], capabilities: { addMachine: who === 'member' } }
   return (
     <SettingsOpening>
       <AdminViewerContext.Provider value={viewer}>
@@ -137,6 +139,7 @@ function stubBridge(over: Partial<NativeDesktopBridge> = {}) {
   return bridge
 }
 afterEach(() => {
+  history.replaceState(null, '', '/')
   cleanup()
   resetUpdateStatus()
   vi.restoreAllMocks()
@@ -202,11 +205,29 @@ describe('machine list and detail routing', () => {
   })
 })
 
-it('directs a cloud move to the API address shown with the grant', () => {
+it('offers only own machines without an import grant or a cloud move link', () => {
   client()
+  state.machines = [machine()]
   render()
   open('Move server')
-  fireEvent.click(screen.getByRole('radio', { name: 'Podium Cloud' }))
+  expect(screen.queryAllByText(/Podium Cloud/)).toHaveLength(0)
+  fireEvent.click(screen.getByRole('radio', { name: 'Build box' }))
+  expect(screen.getByLabelText('The new server’s web address')).toBeTruthy()
+})
+
+it('offers a cloud move when the server holds a grant', () => {
+  client()
+  render('grant')
+  open('Move server')
+  expect(screen.getByRole('radio', { name: 'Podium Cloud' })).toBeTruthy()
+})
+
+it('directs a cloud move to the API address shown with the grant', () => {
+  history.replaceState(null, '', '/settings/machines?move=cloud')
+  client()
+  render()
+  expect(screen.getByRole('radio', { name: 'Podium Cloud' })).toHaveProperty('checked', true)
+  expect(window.location.search).not.toContain('move=cloud')
   expect(
     screen.getByRole('textbox', {
       name: 'Podium Cloud API address',
@@ -270,16 +291,17 @@ describe('add machine choices', () => {
     expect(Boolean(screen.queryByText('Add a network'))).toBe(!hosted)
   })
 
-  it('explains manual recovery for offline machines before and during a cloud move', () => {
+  it('explains automatic recovery for offline machines before and during a cloud move', () => {
+    history.replaceState(null, '', '/settings/machines?move=cloud')
     client()
     const status = updateStatus()
     vi.spyOn(status, 'watch').mockReturnValue(() => {})
     state.machines = [machine({ online: false })]
     render()
-    fireEvent.click(screen.getByRole('button', { name: 'Move server' }))
-    fireEvent.click(screen.getByRole('radio', { name: 'Podium Cloud' }))
-    expect(screen.getByText(/offline machines manually after the move/)).toBeTruthy()
+
+    expect(screen.getByText(/offline machines.*follow automatically/i)).toBeTruthy()
     cleanup()
+    history.replaceState(null, '', '/')
     status.noteOperation({
       id: 'offline-move',
       kind: 'server-move',
@@ -287,7 +309,7 @@ describe('add machine choices', () => {
       details: { hosted: { origin: 'https://cloud.example' }, offlineMachineIds: ['m-1'] },
     })
     render()
-    expect(screen.getByText(/Build box: offline.*reconnect it manually/)).toBeTruthy()
+    expect(screen.getByText(/Build box: offline.*follow automatically/)).toBeTruthy()
   })
 
   const cutover: OperationStep = { id: 'cutover', state: 'running', title: 'Switching servers' }

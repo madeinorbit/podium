@@ -9,6 +9,7 @@ import { useCommands, useRequestClient } from '@podium/client-core/react'
 import type { MobxPool } from '@podium/client-graph'
 import { instancePreferences } from '@podium/client-graph/instance-preferences'
 import { here } from '@podium/client-graph/lookup'
+import { sandboxes } from '@podium/client-graph/sandbox-view'
 import { type AgentKind, asIssueId, CLOUD_PLACE, type CloudPlace } from '@podium/model/browser'
 import { Cloud } from 'lucide-react'
 import { observer } from 'mobx-react-lite'
@@ -86,6 +87,15 @@ export const CloudPlaces = observer(function CloudPlaces({ children }: { childre
   )
   return <CloudContext.Provider value={value}>{children}</CloudContext.Provider>
 })
+
+/** A member can still manage an existing sandbox after new starts are disabled. */
+export function useCloudSettings(): boolean {
+  const { capabilities, pool } = useContext(CloudContext)
+  return (
+    capabilities?.enabled === true ||
+    (!!pool && sandboxes(pool).machines.some((machine) => machine.owned))
+  )
+}
 
 /** Cloud is a place, never a placeholder MachineId. Size, provider and place
  * travel between tasks. Sharing is always scoped to this particular start. */
