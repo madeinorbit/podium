@@ -1,7 +1,7 @@
 name: Focused 0.5.0 release checks
 on:
   push:
-    branches: [checks/0.5.0-phone-focus]
+    branches: [checks/0.5.0-browser-focus]
 
 permissions:
   contents: read
@@ -16,14 +16,19 @@ jobs:
       fail-fast: false
       matrix:
         lane:
-          - chromium-pixel-1
-          - chromium-pixel-2
-          - chromium-pixel-3
-          - chromium-pixel-4
+          - chromium-desktop-1
+          - chromium-desktop-2
+          - chromium-desktop-3
+          - chromium-desktop-4
+          - chromium-desktop-5
+          - chromium-desktop-6
+          - chromium-desktop-7
+          - chromium-desktop-8
+          - chromium-desktop-9
+          - chromium-desktop-10
+          - chromium-desktop-11
           - webkit-iphone-1
-          - webkit-iphone-2
-          - webkit-iphone-3
-          - webkit-iphone-4
+          - chromium-pixel-1
           - typecheck
     env:
       PODIUM_DEVELOPMENT: "1"
@@ -73,39 +78,70 @@ jobs:
             return "$rc"
           }
           case "$LANE" in
-            chromium-pixel-1)
-              check env CI=false bun run test:browser -- --project=chromium-pixel --suite attachment-driver-contract \
+            chromium-desktop-1)
+              check env CI=false bun run test:browser -- --project=chromium-desktop --suite automations \
+                --suite harness-scoped-session-defaults \
                 --suite motion-primitives \
-                --suite setup-reachability-port ;;
-            chromium-pixel-2)
-              check env CI=false bun run test:browser -- --project=chromium-pixel --suite capability-screens \
-                --suite native-view-latency \
-                --suite snooze ;;
-            chromium-pixel-3)
-              check env CI=false bun run test:browser -- --project=chromium-pixel --suite desktop-session-shortcuts \
-                --suite preload-error-recovery \
-                --suite transport-compression ;;
-            chromium-pixel-4)
-              check env CI=false bun run test:browser -- --project=chromium-pixel --suite harness-scoped-session-defaults \
-                --suite quarter-size \
-                --suite short-session-id-links ;;
-            webkit-iphone-1)
-              check env CI=false bun run test:browser -- --project=webkit-iphone --suite attachment-driver-contract \
-                --suite motion-primitives \
+                --suite session-rename-skeleton \
+                --suite desktop-session-shortcuts ;;
+            chromium-desktop-2)
+              check env CI=false bun run test:browser -- --project=chromium-desktop --suite awaiting-merge-sidebar \
+                --suite interaction-feedback \
+                --suite native-pane \
                 --suite setup-reachability-port \
-                --suite warm-panel-residency ;;
-            webkit-iphone-2)
-              check env CI=false bun run test:browser -- --project=webkit-iphone --suite capability-screens \
+                --suite grok-transcript ;;
+            chromium-desktop-3)
+              check env CI=false bun run test:browser -- --project=chromium-desktop --suite blocked-session-bar \
+                --suite issue-reference \
                 --suite native-view-latency \
-                --suite snooze ;;
-            webkit-iphone-3)
-              check env CI=false bun run test:browser -- --project=webkit-iphone --suite desktop-session-shortcuts \
+                --suite sidebar-error-state ;;
+            chromium-desktop-4)
+              check env CI=false bun run test:browser -- --project=chromium-desktop --suite capability-screens \
+                --suite issue-session-delete \
+                --suite optimistic-spawn-attach \
+                --suite sidebar-order-geometry ;;
+            chromium-desktop-5)
+              check env CI=false bun run test:browser -- --project=chromium-desktop --suite clickable-files \
+                --suite issues-hierarchy \
+                --suite optimistic-spawn \
+                --suite static-html-file-viewer ;;
+            chromium-desktop-6)
+              check env CI=false bun run test:browser -- --project=chromium-desktop --suite clipboard \
+                --suite issues-view-pod406 \
+                --suite palette-ctxmenu \
+                --suite status-strip-history ;;
+            chromium-desktop-7)
+              check env CI=false bun run test:browser -- --project=chromium-desktop --suite closed-issue-fold \
+                --suite issues \
                 --suite preload-error-recovery \
+                --suite topbar-newtask-overlap ;;
+            chromium-desktop-8)
+              check env CI=false bun run test:browser -- --project=chromium-desktop --suite closed-issue-task-panel \
+                --suite kanban-drag-boundary \
+                --suite pwa-update-handoff \
+                --suite transcript-loading ;;
+            chromium-desktop-9)
+              check env CI=false bun run test:browser -- --project=chromium-desktop --suite daemon-restart \
+                --suite kernel-replica \
+                --suite quarter-size \
                 --suite transport-compression ;;
-            webkit-iphone-4)
+            chromium-desktop-10)
+              check env CI=false bun run test:browser -- --project=chromium-desktop --suite design-foundation \
+                --suite login-password-ux \
+                --suite queued-chat \
+                --suite worklist-slice-consumers ;;
+            chromium-desktop-11)
+              check env CI=false bun run test:browser -- --project=chromium-desktop --suite group-by-repo \
+                --suite message-ledger \
+                --suite richer-file-browser \
+                --suite attachment-driver-contract ;;
+            webkit-iphone-1)
               check env CI=false bun run test:browser -- --project=webkit-iphone --suite harness-scoped-session-defaults \
                 --suite quarter-size \
-                --suite phone-dead-message-replay ;;
+                --suite preload-error-recovery ;;
+            chromium-pixel-1)
+              check env CI=false bun run test:browser -- --project=chromium-pixel --suite harness-scoped-session-defaults \
+                --suite preload-error-recovery ;;
             typecheck)
               check bun run typecheck ;;
             *) exit 2 ;;
