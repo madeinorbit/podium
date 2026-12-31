@@ -15,7 +15,15 @@ test.use({ ignoreHTTPSErrors: true })
 test.skip(({ isMobile }) => isMobile, 'The desktop and the phone page are both opened by address.')
 
 let proxy: CrowdedProxy
-test.afterEach(async () => proxy.close())
+let opened: CrowdedProxy | undefined
+async function open(options: Omit<Parameters<typeof startCrowdedProxy>[0], 'target'>) {
+  opened = await startCrowdedProxy({ target: TARGET, ...options })
+  return opened
+}
+test.afterEach(async () => {
+  await opened?.close()
+  opened = undefined
+})
 
 const fallback = (page: Page) => page.locator('#app-start-fallback')
 
@@ -39,7 +47,7 @@ async function watchMessage(page: Page): Promise<() => Promise<boolean>> {
 
 for (const path of ['/?desktop=1', '/mobile']) {
   test(`${path}: the first load stays far below the limit`, async ({ page }) => {
-    proxy = await startCrowdedProxy({ target: TARGET, limit: 100, delayMs: 100 })
+    proxy = await open({ limit: 100, delayMs: 100 })
     const messageShown = await watchMessage(page)
     await page.goto(`${proxy.origin}${path}`)
     await appStarted(page)
@@ -51,8 +59,7 @@ for (const path of ['/?desktop=1', '/mobile']) {
   })
 
   test(`${path}: refused scripts are asked for again and the app starts`, async ({ page }) => {
-    proxy = await startCrowdedProxy({
-      target: TARGET,
+    proxy = await open({
       delayMs: 50,
       refuse: (asked, seen) =>
         SCRIPT.test(asked) && seen < 2 ? { status: 429, retryAfter: 2 } : undefined,
@@ -68,8 +75,7 @@ for (const path of ['/?desktop=1', '/mobile']) {
 test('a server that never gives the scripts ends in the message, without a reload', async ({
   page,
 }) => {
-  proxy = await startCrowdedProxy({
-    target: TARGET,
+  proxy = await open({
     refuse: (asked) => (SCRIPT.test(asked) ? { status: 503 } : undefined),
   })
   await page.goto(`${proxy.origin}/?desktop=1`)
@@ -84,8 +90,7 @@ test('a server that never gives the scripts ends in the message, without a reloa
 test('scripts that arrive but never load end in the message after two reloads', async ({
   page,
 }) => {
-  proxy = await startCrowdedProxy({
-    target: TARGET,
+  proxy = await open({
     cacheControl: 'no-store',
     refuse: (asked, _seen, destination) =>
       SCRIPT.test(asked) && destination === 'script' ? { status: 429 } : undefined,
@@ -94,4 +99,27 @@ test('scripts that arrive but never load end in the message after two reloads', 
   await expect(fallback(page)).toBeVisible({ timeout: 30_000 })
   await page.waitForTimeout(3_000)
   expect(proxy.asked.filter((one) => one === '/')).toHaveLength(3)
+})
+
+test('a page that starts from the saved files while offline is not repaired', async ({
+  page,
+  context,
+}) => {
+  const messageShown = await watchMessage(page)
+  await page.goto(TARGET)
+  await appStarted(page)
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.register('/sw.js')
+    await navigator.serviceWorker.ready
+    while (!navigator.serviceWorker.controller) {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+  })
+  await context.setOffline(true)
+  await page.reload()
+  await appStarted(page)
+  await page.waitForTimeout(5_000)
+  expect(await messageShown()).toBe(false)
+  expect(await page.evaluate(() => sessionStorage.getItem('podium.first-load-repair'))).toBeNull()
+  expect(await page.evaluate(() => document.documentElement.dataset.firstLoad)).toBeUndefined()
 })
