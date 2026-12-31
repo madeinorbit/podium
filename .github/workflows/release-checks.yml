@@ -1,7 +1,7 @@
 name: Focused 0.5.0 release checks
 on:
   push:
-    branches: [checks/0.5.0-desktop]
+    branches: [checks/0.5.0-phone-focus]
 
 permissions:
   contents: read
@@ -16,18 +16,14 @@ jobs:
       fail-fast: false
       matrix:
         lane:
-          - chromium-desktop-1
-          - chromium-desktop-2
-          - chromium-desktop-3
-          - chromium-desktop-4
-          - chromium-desktop-5
-          - chromium-desktop-6
-          - chromium-desktop-7
-          - chromium-desktop-8
-          - chromium-desktop-9
-          - chromium-desktop-10
-          - chromium-desktop-11
-          - integration-runtime
+          - chromium-pixel-1
+          - chromium-pixel-2
+          - chromium-pixel-3
+          - chromium-pixel-4
+          - webkit-iphone-1
+          - webkit-iphone-2
+          - webkit-iphone-3
+          - webkit-iphone-4
           - typecheck
     env:
       PODIUM_DEVELOPMENT: "1"
@@ -69,7 +65,7 @@ jobs:
             "$@" > "$RUNNER_TEMP/check.log" 2>&1 || rc=$?
             sed -E 's/\x1b\[[0-9;]*m//g;s/[[:alnum:]._%+-]+@[[:alnum:].-]+\.[[:alpha:]]+/<redacted>/g;s/([0-9]+\.){3}[0-9]+/<ip>/g' "$RUNNER_TEMP/check.log" |
               grep -E 'Transfer [0-9]+ handoff|build stamp: sw.js has|^ *[0-9]+\) |^ *[[:digit:]]+ failed|^ *[[:digit:]]+ skipped|^ *[[:digit:]]+ passed| Locator:|waiting for (getBy|locator)|^Locator:|^ *[0-9]+ +[|]| (FAIL|Tests|Test Files|Tasks|Duration|Suites) |\.(test|spec)\.tsx? \(|\.(browser\.e2e|integration\.bun\.test)\.ts|^\(fail\)|^ *(Error|TypeError|AssertionError|TimeoutError):|[[:digit:]]+ (passed|failed|skipped|pass|fail)|^browser lane|^preflight:|suites found:|quarantined:|handed to playwright:|errored on import:|Expected:|Received:|^error:|^\[release-rollout|error TS|LEAN GATE|test:file:|^ *at [a-zA-Z/]|build: .*([Ee]rror|failed|not found|Cannot|ERR_)|[[:digit:]]+ tests|^Checked |^Found |^.*\.(ts|tsx):[0-9]+:[0-9]+|^ *[-+] ' |
-              grep -Eiv 'credential.*=|@ip-|[[:alnum:]]{42,}|cookie|session[_ -]?id|secret|password|token|key[":=]|authorization|bearer|@[[:alnum:].-]+\.[[:alpha:]]|https?://' |
+              grep -Eiv 'runnervm|credential.*=|@ip-|[[:alnum:]]{42,}|cookie|session[_ -]?id|secret|password|token|key[":=]|authorization|bearer|@[[:alnum:].-]+\.[[:alpha:]]|https?://' |
               cut -c1-320 || true
             grep -E 'FAIL |\(fail\)|[0-9]+ failed|\[.*\] › ' "$RUNNER_TEMP/check.log" |
               grep -Eo '[a-zA-Z0-9_./-]+\.(test|spec|browser\.e2e)\.tsx?' | sort -u || true
@@ -77,102 +73,39 @@ jobs:
             return "$rc"
           }
           case "$LANE" in
-            chromium-desktop-1)
-              check env CI=false bun run test:browser -- --project=chromium-desktop --suite attachment-driver-contract \
-                --suite closed-issue-fold \
-                --suite flight-deck-polish \
-                --suite issues \
-                --suite optimistic-spawn-attach \
-                --suite reveal-refit \
-                --suite sidebar-order-geometry \
-                --suite ui-state-persistence ;;
-            chromium-desktop-2)
-              check env CI=false bun run test:browser -- --project=chromium-desktop --suite automations \
-                --suite closed-issue-task-panel \
-                --suite grok-transcript \
-                --suite kanban-drag-boundary \
-                --suite optimistic-spawn \
-                --suite richer-file-browser \
-                --suite sidebar-redesign \
-                --suite unified-sidebar ;;
-            chromium-desktop-3)
-              check env CI=false bun run test:browser -- --project=chromium-desktop --suite awaiting-merge-sidebar \
-                --suite daemon-restart \
-                --suite group-by-repo \
-                --suite kernel-replica \
-                --suite outbox-dead-letter \
-                --suite server-restart \
-                --suite sidebar-rename-spawn \
-                --suite ux-batch ;;
-            chromium-desktop-4)
-              check env CI=false bun run test:browser -- --project=chromium-desktop --suite blocked-session-bar \
-                --suite design-foundation \
-                --suite harness-scoped-session-defaults \
-                --suite login-password-ux \
-                --suite palette-ctxmenu \
-                --suite session-pane-links \
-                --suite snooze \
-                --suite warm-panel-residency ;;
-            chromium-desktop-5)
-              check env CI=false bun run test:browser -- --project=chromium-desktop --suite browser-open-forwarding \
-                --suite desktop-session-shortcuts \
-                --suite input \
-                --suite markdown-preview \
-                --suite preload-error-recovery \
-                --suite session-rename-skeleton \
-                --suite static-html-file-viewer \
-                --suite workflows ;;
-            chromium-desktop-6)
-              check env CI=false bun run test:browser -- --project=chromium-desktop --suite capability-screens \
-                --suite discovered-work-placement \
-                --suite interaction-feedback \
-                --suite message-ledger \
-                --suite pwa-update-handoff \
-                --suite settings-surfaces \
-                --suite status-strip-history \
-                --suite worklist-slice-consumers ;;
-            chromium-desktop-7)
-              check env CI=false bun run test:browser -- --project=chromium-desktop --suite chat-ime \
-                --suite dock-shell-machine \
-                --suite issue-peek \
-                --suite mission-gauge-shedding \
-                --suite quarter-size \
-                --suite settings \
-                --suite tabs ;;
-            chromium-desktop-8)
-              check env CI=false bun run test:browser -- --project=chromium-desktop --suite chat-interrupt \
-                --suite experimental-boundaries \
-                --suite issue-reference \
+            chromium-pixel-1)
+              check env CI=false bun run test:browser -- --project=chromium-pixel --suite attachment-driver-contract \
                 --suite motion-primitives \
-                --suite queued-chat \
-                --suite setup-reachability-port \
-                --suite topbar-newtask-overlap ;;
-            chromium-desktop-9)
-              check env CI=false bun run test:browser -- --project=chromium-desktop --suite chat-slice-consumers \
-                --suite experimental-update-controls \
-                --suite issue-session-delete \
-                --suite native-pane \
-                --suite reattach \
-                --suite short-session-id-links \
-                --suite transcript-loading ;;
-            chromium-desktop-10)
-              check env CI=false bun run test:browser -- --project=chromium-desktop --suite clickable-files \
-                --suite file-browser \
-                --suite issues-hierarchy \
+                --suite setup-reachability-port ;;
+            chromium-pixel-2)
+              check env CI=false bun run test:browser -- --project=chromium-pixel --suite capability-screens \
                 --suite native-view-latency \
-                --suite reflow \
-                --suite sidebar-drag-reorder \
+                --suite snooze ;;
+            chromium-pixel-3)
+              check env CI=false bun run test:browser -- --project=chromium-pixel --suite desktop-session-shortcuts \
+                --suite preload-error-recovery \
                 --suite transport-compression ;;
-            chromium-desktop-11)
-              check env CI=false bun run test:browser -- --project=chromium-desktop --suite clipboard \
-                --suite finished-delegate-sidebar \
-                --suite issues-view-pod406 \
-                --suite offer-layout \
-                --suite reopen-snapshot \
-                --suite sidebar-error-state \
-                --suite two-connections ;;
-            integration-runtime)
-              check bun run test:lane -- integration tests/e2e/runtime-contract.e2e.test.ts -t 'carries a durable turn' ;;
+            chromium-pixel-4)
+              check env CI=false bun run test:browser -- --project=chromium-pixel --suite harness-scoped-session-defaults \
+                --suite quarter-size \
+                --suite short-session-id-links ;;
+            webkit-iphone-1)
+              check env CI=false bun run test:browser -- --project=webkit-iphone --suite attachment-driver-contract \
+                --suite motion-primitives \
+                --suite setup-reachability-port \
+                --suite warm-panel-residency ;;
+            webkit-iphone-2)
+              check env CI=false bun run test:browser -- --project=webkit-iphone --suite capability-screens \
+                --suite native-view-latency \
+                --suite snooze ;;
+            webkit-iphone-3)
+              check env CI=false bun run test:browser -- --project=webkit-iphone --suite desktop-session-shortcuts \
+                --suite preload-error-recovery \
+                --suite transport-compression ;;
+            webkit-iphone-4)
+              check env CI=false bun run test:browser -- --project=webkit-iphone --suite harness-scoped-session-defaults \
+                --suite quarter-size \
+                --suite phone-dead-message-replay ;;
             typecheck)
               check bun run typecheck ;;
             *) exit 2 ;;
