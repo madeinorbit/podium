@@ -39,7 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Desktop app:** downloads no longer replace Podium with the file.
 
 ### Upgrading from 0.4.0
-- **The first start takes longer** (about 45 seconds for a 2 GB database on a small server with an SSD) and needs free disk of about 2.5× `podium.db`; with less, the update stops and 0.4.0 keeps running.
+- **The first start takes longer** (about a minute for a 2 GB database on a small server with an SSD) and needs free disk of about 2.5× `podium.db`; with less, the update stops and 0.4.0 keeps running.
 - **Back up `~/.config/podium/vault-default.key` with the database.** From now on the server does not start without it.
 - **Update every app.** The website updates with the server. Desktop and phone apps from 0.4.0 stop with "Update Podium" until they are updated. Machines on 0.3.1 or 0.4.0 stay connected and can be updated from the update panel.
 - **Let working agents finish first.** This update still interrupts headless Claude chats; later ones no longer do.
