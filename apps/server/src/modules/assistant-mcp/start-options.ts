@@ -1192,7 +1192,9 @@ export function agentStateOf(status: string, machineOnline: boolean | null): str
 export const stateLabel = (wordLabel: string, agentState: string | null | undefined): string =>
   // Queued follows from the start that waits for its machine, not from the word it has meanwhile.
   agentState === 'queued' &&
-  (wordLabel === TASK_WORD_LABEL.idle || wordLabel === TASK_WORD_LABEL.working)
+  (wordLabel === TASK_WORD_LABEL.idle ||
+    wordLabel === TASK_WORD_LABEL.working ||
+    wordLabel === TASK_WORD_LABEL.waiting)
     ? 'Queued'
     : wordLabel !== TASK_WORD_LABEL.working
       ? wordLabel

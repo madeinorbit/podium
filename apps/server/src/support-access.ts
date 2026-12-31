@@ -101,7 +101,7 @@ export const SUPPORT_PROCEDURE_RULES: ReadonlyMap<string, SupportRule> = new Map
   ]),
   ...reads('layout', ['get']),
   ...reads('lock', ['status']),
-  ...reads('machines', ['descriptors', 'list']),
+  ...reads('machines', ['descriptors', 'list', 'listWithRepos']),
   ...reads('memory', ['export', 'preview', 'search']),
   ...reads('messages', ['ledger', 'records', 'show', 'status']),
   ...reads('models', ['catalog']),
