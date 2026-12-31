@@ -14,6 +14,7 @@ import { describe, expect, it } from 'vitest'
 import { openDatabase } from './sqlite'
 import {
   fileKeyProvider,
+  fileKeyProviderSync,
   readWrappedDataKey,
   resolveVaultKeyPath,
   VaultKeyError,
@@ -120,6 +121,18 @@ describe('fileKeyProvider', () => {
     expect(failure).toBeInstanceOf(VaultKeyError)
     expect((failure as VaultKeyError).reason).toBe('permissions')
     expect((failure as VaultKeyError).message).toContain(path)
+  })
+
+  it('takes the file on Windows, where every file reads as mode 666 (POD-9575)', () => {
+    const path = join(scratch(), 'vault.key')
+    plantKeyFile(path, 0o666)
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
+    try {
+      expect(() => fileKeyProviderSync(path)).not.toThrow()
+    } finally {
+      Object.defineProperty(process, 'platform', platform)
+    }
   })
 
   it.each([

@@ -162,7 +162,9 @@ function readKeyFile(path: string): KeyRing {
       `The vault key file ${path} is not a regular file. Restore the key file there, or point PODIUM_VAULT_KEY_FILE at it.`,
     )
   }
-  if ((stat.mode & 0o077) !== 0) {
+  // Windows has no such bits: every file there reads as 666. Its key lies in the user's own
+  // profile, whose access list keeps other users out.
+  if (process.platform !== 'win32' && (stat.mode & 0o077) !== 0) {
     throw new VaultKeyError(
       path,
       'permissions',
