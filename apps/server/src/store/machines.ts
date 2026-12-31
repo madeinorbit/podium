@@ -275,6 +275,7 @@ export const RETIRED_MACHINE_SENTINELS = ['local', '__local__'] as const
 
 export const MACHINE_ID_SITES: readonly string[] = [
   'account_machine_sends.machine_id',
+  'agent_branches.machine_id',
   'agent_profiles.machine_id',
   'approval_requests.machine_id',
   'checkout_lost.machine_id',
@@ -307,6 +308,7 @@ export const MACHINE_ID_SITES: readonly string[] = [
   'native_login_attempts.machine_id',
   'native_login_transfers.machine_id',
   'repos.machine_id',
+  'sandbox_saves.machine_id',
   'session_activity.machine_id',
   'session_agent_state.machine_id',
   'session_context_use.machine_id',

@@ -219,6 +219,10 @@ async function connect(): Promise<void> {
   await flush()
 }
 
+/** What waits for the wake-up: on Postgres it returns over another connection, after `flush`. */
+const untilHanded = async (ids: readonly string[]): Promise<void> =>
+  await vi.waitFor(() => expect(handed().map((m) => m.id)).toEqual(ids), { timeout: 10_000 })
+
 const handed = (kind: string = SESSION_REMOVE_KIND) =>
   h.frames.filter((m): m is MachineCommandMessage => m.type === 'machineCommand' && m.kind === kind)
 
@@ -404,8 +408,7 @@ describe("an issue's delete and its restore (6)", () => {
     await issueDelete()
     const second = removalId(h.clock)
     expect(second).not.toBe(removalId(first))
-    await flush()
-    expect(handed().map((m) => m.id)).toEqual([second])
+    await untilHanded([second])
   })
 
   it('a removal already handed over is left to run by the restore', async () => {
@@ -413,8 +416,7 @@ describe("an issue's delete and its restore (6)", () => {
     h.linked = true
     await connect()
     await issueDelete()
-    await flush()
-    expect(handed()).toHaveLength(1)
+    await untilHanded([removalId(h.clock)])
     await issueRestore()
     expect((await getMachineCommand(h.store, removalId(h.clock)))?.state).not.toBe('cancelled')
   })

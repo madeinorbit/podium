@@ -1193,6 +1193,15 @@ const PLANNER_CHOICES: ReadonlyMap<string, PlannerChoice> = new Map<string, Plan
     },
   ],
   [
+    'apps/server/src/store/messages.ts:delegationInStatusPage',
+    {
+      off: NESTED_LOOP_ONLY,
+      reads: 'idx_messages_delivery_order',
+      reason:
+        "An assistant connection's messages on their way to an agent (POD-9278): those of one delivery status, a page in delivery order, read by a job after the connection's reach may have shrunk. The planner expects a row or two of the delegation and sorts them instead of walking idx_messages_delivery_order in its order. Either way it reads only the workspace's rows in that one status, which few messages are in at a time, and sorts only the delegation's own. Measured on 300,000 messages (POD-9617): 16 to 38 pages and under 0.1 ms with 35 rows in the status, at most 544 pages and 1.1 ms with 6,000.",
+    },
+  ],
+  [
     'apps/server/src/store/messages.ts:settleNotifiable',
     {
       off: NESTED_LOOP_ONLY,

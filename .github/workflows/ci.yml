@@ -345,6 +345,9 @@ jobs:
         image: postgres:17-bookworm
         env:
           POSTGRES_PASSWORD: podium-test
+          # The lane needs PG_TEST_MAX_CONNECTIONS (pg-test-host.ts), not the default 100.
+          # A service takes no server arguments; initdb writes the setting instead.
+          POSTGRES_INITDB_ARGS: -c max_connections=500
         ports:
           - 5432:5432
         options: >-
