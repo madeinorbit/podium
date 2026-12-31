@@ -223,13 +223,12 @@ for (const engine of ['sqlite', 'pg'] as const) {
       expect(server.syncChild?.status().pid).not.toBe(status?.pid)
       const ready = await fetch(`${origin()}/ready`)
       expect(ready.status).toBe(200)
-      // The parent's own counters on `/version` (acceptance 1): no live host, no registry built.
+      // Check the registry locally. The public readiness probe carries no process counters.
       const version = (await (await fetch(`${origin()}/version`)).json()) as {
-        process: { liveHost: unknown; registriesConstructed: number }
         components?: { machine?: { ready?: boolean } }
       }
-      expect(version.process.liveHost).toBeNull()
-      expect(version.process.registriesConstructed - constructedBefore).toBe(0)
+      expect(version).not.toHaveProperty('process')
+      expect(SessionRegistry.constructed - constructedBefore).toBe(0)
       expect(version.components?.machine?.ready).toBe(true)
     }, 60_000)
 

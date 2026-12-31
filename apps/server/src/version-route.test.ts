@@ -51,6 +51,47 @@ describe('GET /version', () => {
     expect(body.instanceId).toBe('default')
   })
 
+  it('keeps self-hosted update and pairing fields without sampling private load', async () => {
+    const app = new Hono()
+    const runtimeHealth = vi.fn(async () => {
+      throw new Error('anonymous probe sampled load')
+    })
+    const processTotals = vi.fn(() => {
+      throw new Error('anonymous probe sampled totals')
+    })
+    registerVersionRoute(app, {
+      instanceId: 'default',
+      installationId: 'installation',
+      daemonConnected: () => true,
+      runtimeHealth,
+      processTotals,
+    })
+    const response = await app.request('/version')
+    expect.soft(runtimeHealth).not.toHaveBeenCalled()
+    expect.soft(processTotals).not.toHaveBeenCalled()
+    expect(response.status).toBe(200)
+    const body = await response.json()
+    expect(body).toMatchObject({ installationId: 'installation', daemonConnected: true })
+    expect(body).not.toHaveProperty('process')
+    expect(body).not.toHaveProperty('runtime')
+  })
+
+  it('retains child readiness but confines socket counts to diagnostics', async () => {
+    const app = new Hono()
+    const child = { name: 'child', state: 'running' as const, ready: true, restarts: 0, sockets: 4 }
+    const diagnostics = registerVersionRoute(app, {
+      instanceId: 'default',
+      sync: () => child,
+      machine: () => child,
+    })
+    const body = await (await app.request('/version')).json()
+    for (const name of ['machine', 'sync']) {
+      expect(body).toHaveProperty(['components', name, 'ready'], true)
+      expect(body).not.toHaveProperty(['components', name, 'sockets'])
+      expect(await diagnostics()).toHaveProperty(['components', name, 'sockets'], 4)
+    }
+  })
+
   it('keeps hosted anonymous version build-only without statements', async () => {
     const store = await openTestStore(':memory:')
     const health = new ProcessRuntimeHealth({

@@ -264,7 +264,7 @@ function Scene(): JSX.Element {
         <strong style={{ fontSize: 13, color: 'var(--text-strong)' }}>Settings · Memory</strong>
       </header>
       <div style={{ padding: width < 500 ? '14px' : '18px 20px' }}>
-        <MemoryScreenBody screen={screen} onShowWhereLearned={() => {}} />
+        <MemoryScreenBody concertmaster screen={screen} onShowWhereLearned={() => {}} />
       </div>
     </main>
   )

@@ -21,9 +21,11 @@ import { usePoolIdleCapUnmetCount } from '@/app/header-data'
 import { useWorklistPool } from '@/app/store-worklist-pool'
 import type { Trpc } from '@/app/trpc'
 import { WaitingForServer } from '@/components/WaitingForServer'
+import { useCloudSettings } from '@/features/machines/cloud-place'
 import { throughRestarts } from '@/lib/chunk-recovery'
 import { useDeadlineNow } from '@/lib/clock-hooks'
 import { lazy } from '@/lib/lazy-surface'
+import { useFeature } from '@/lib/use-feature'
 import { AdminViewerContext, useAdminSections } from './admin-viewer'
 import { composedSettings } from './composed-settings'
 import { SETTINGS_GROUPS } from './page-definitions'
@@ -288,7 +290,9 @@ const SettingsViewBody = observer(function SettingsViewBody({
   // The admin area is drawn only from the server's answer (POD-6299).
   const adminViewer = useAdminSections()
   const adminSections = adminViewer.sections
-  const offeredGroups = visibleSettingsGroups(SETTINGS_GROUPS, adminSections, server)
+  const cloud = useCloudSettings()
+  const concertmaster = useFeature('concertmaster')
+  const offeredGroups = visibleSettingsGroups(SETTINGS_GROUPS, adminSections, server, cloud)
   const settingsTabs = offeredGroups.flatMap((g) => g.tabs)
   const pool = useWorklistPool()
   // Both preference tiers are synced records: my `userPreferences` (POD-6673)
@@ -456,6 +460,8 @@ const SettingsViewBody = observer(function SettingsViewBody({
   return (
     <SettingsFrame
       page={tab}
+      cloud={cloud}
+      concertmaster={concertmaster}
       selectedPage={settingsTab !== null}
       onPageChange={setSettingsTab}
       onClose={onClose}

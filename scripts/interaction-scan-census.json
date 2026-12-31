@@ -5938,19 +5938,19 @@
       "file": "apps/web/src/features/settings/SettingsView.tsx",
       "holder": "SettingsViewBody/SettingsViewBody/offeredGroups",
       "rule": "reader-summary",
-      "tokens": "42307a03f9daf28a62a6be8b1e336ae25755d81f6fc0cb86c3e66599de3f2fa6",
+      "tokens": "bb0e4f20f2c99e7704bfdc5ceaa57fff01f931d778a0057a0b2703ff237b402c",
       "gate": [],
       "origin": [
         "d49f274c5b2705c6ab314db7db852ee2c21f193774334621c352ee9e5979f60d"
       ],
-      "fingerprint": "f4199668c2d9f622c406955c3ac37d4890d783530b2c9ee5be33e4195e540fa6",
+      "fingerprint": "a6a685890cd13b4c519ae72e710e3a16e3d730f60f83ecbf5bb71b4e768eca13",
       "count": 1,
       "classification": "bounded local work",
-      "owner": "POD-6652",
-      "trigger": "Settings opens, its page changes, or the admin viewer settles or retries.",
-      "bound": "Two static groups and 15 source-defined settings pages, with 110 source-defined search rows (including the fixed FEATURES registry). Search renders at most 14 results. No issue, session, machine or member records are traversed.",
-      "reason": "Filters or renders the fixed settings page catalogue against at most five section names from /auth/admin/viewer and whether the server names an assistant address. This is navigation metadata, not an entity collection.",
-      "guard": "apps/web/src/features/settings/surfaces.test.ts pins the 15 pages and viewer visibility. settings-frame.test.ts covers catalog row coverage, cross-page row search and lazy target navigation; searchSettings caps results with slice(0, 14)."
+      "owner": "POD-9523",
+      "trigger": "Settings opens or the selected page, viewer permissions, server capabilities or Labs change.",
+      "bound": "The two static SETTINGS_GROUPS and their source-defined pages and search rows. Search returns at most 14 results.",
+      "reason": "Filters the fixed catalogue by viewer section and capability flags. Cloud availability and the Concertmaster switch are boolean inputs.",
+      "guard": "SettingsView.admin-area.test.tsx covers deep links. settings-frame.test.tsx covers search with and without Cloud and Concertmaster."
     },
     {
       "file": "apps/web/src/features/settings/SettingsView.tsx",
@@ -6195,37 +6195,37 @@
       "file": "apps/web/src/features/settings/surfaces.ts",
       "holder": "visibleSettingsGroups",
       "rule": "consume:filter",
-      "tokens": "9038c1e34b55c1fff35e66cefa20376bfeaef71beb9b72149ca8d5d0b12a2599",
+      "tokens": "6470331939388566384fe55bc0f92ba6be9e0e8f3adbc3172ffa2ad71770db3b",
       "gate": [],
       "origin": [
         "d49f274c5b2705c6ab314db7db852ee2c21f193774334621c352ee9e5979f60d"
       ],
-      "fingerprint": "e31230c0f9b126ec7d117fe507f3351e59f7135271b5d00258db8caa4751b771",
+      "fingerprint": "7a64e1f2d50a8670a67cc78aaceb5a7e499777c00fb5e26c8dc29252112f50d1",
       "count": 1,
       "classification": "bounded local work",
-      "owner": "POD-6652",
-      "trigger": "Settings opens, its page changes, or the admin viewer settles or retries.",
-      "bound": "Two static groups and 15 source-defined settings pages, with 110 source-defined search rows (including the fixed FEATURES registry). Search renders at most 14 results. No issue, session, machine or member records are traversed.",
-      "reason": "Filters or renders the fixed settings page catalogue against at most five section names from /auth/admin/viewer and whether the server names an assistant address. This is navigation metadata, not an entity collection.",
-      "guard": "apps/web/src/features/settings/surfaces.test.ts pins the 15 pages and viewer visibility. settings-frame.test.ts covers catalog row coverage, cross-page row search and lazy target navigation; searchSettings caps results with slice(0, 14)."
+      "owner": "POD-9523",
+      "trigger": "Settings opens or the selected page, viewer permissions, server capabilities or Labs change.",
+      "bound": "The two static SETTINGS_GROUPS and their source-defined pages and search rows. Search returns at most 14 results.",
+      "reason": "Filters the fixed catalogue by viewer section and capability flags. Cloud availability and the Concertmaster switch are boolean inputs.",
+      "guard": "SettingsView.admin-area.test.tsx covers deep links. settings-frame.test.tsx covers search with and without Cloud and Concertmaster."
     },
     {
       "file": "apps/web/src/features/settings/surfaces.ts",
       "holder": "visibleSettingsGroups/map:callback/tabs",
       "rule": "consume:filter",
-      "tokens": "0eb798236a6870ed5b5a10c46c2aac1cfb254befe3773cef4b3a7a744a387698",
+      "tokens": "076d7c09da1db7cbcc86772e04b6515c2439e3f9c77f9f908238ad0c9e2b90b3",
       "gate": [],
       "origin": [
         "d49f274c5b2705c6ab314db7db852ee2c21f193774334621c352ee9e5979f60d"
       ],
-      "fingerprint": "ecb3d8c0cad9c1643e68fb7b0518bae445e22a8b983906620d470cecd47a6c49",
+      "fingerprint": "46265823114346e7e3d9ef8a90363da5369465c7cca841db493b69390c9139e8",
       "count": 1,
       "classification": "bounded local work",
-      "owner": "POD-6652",
-      "trigger": "Settings opens, its page changes, or the admin viewer settles or retries.",
-      "bound": "Two static groups and 15 source-defined settings pages, with 110 source-defined search rows (including the fixed FEATURES registry). Search renders at most 14 results. No issue, session, machine or member records are traversed.",
-      "reason": "Filters or renders the fixed settings page catalogue against at most five section names from /auth/admin/viewer and whether the server names an assistant address. This is navigation metadata, not an entity collection.",
-      "guard": "apps/web/src/features/settings/surfaces.test.ts pins the 15 pages and viewer visibility. settings-frame.test.ts covers catalog row coverage, cross-page row search and lazy target navigation; searchSettings caps results with slice(0, 14)."
+      "owner": "POD-9523",
+      "trigger": "Settings opens or the selected page, viewer permissions, server capabilities or Labs change.",
+      "bound": "The two static SETTINGS_GROUPS and their source-defined pages and search rows. Search returns at most 14 results.",
+      "reason": "Filters the fixed catalogue by viewer section and capability flags. Cloud availability and the Concertmaster switch are boolean inputs.",
+      "guard": "SettingsView.admin-area.test.tsx covers deep links. settings-frame.test.tsx covers search with and without Cloud and Concertmaster."
     },
     {
       "file": "apps/web/src/features/settings/MachinesPanel.tsx",
@@ -21031,19 +21031,19 @@
       "file": "apps/web/src/features/settings/settings-frame.tsx",
       "holder": "SettingsFrame/groups",
       "rule": "reader-summary",
-      "tokens": "e0ee94b8bbeea4556dde0ea35d4ecb2b8d275122e6c830cc633200a0474bb52f",
+      "tokens": "5a425ed7cfdf651dde6cd9c79c986ac747729129094dbeb1b0cfceac1f5fb0ef",
       "gate": [],
       "origin": [
         "d49f274c5b2705c6ab314db7db852ee2c21f193774334621c352ee9e5979f60d"
       ],
-      "fingerprint": "e3a6226b3912917027c5fdcedbcfa5db70afbaf88c634a14b902e6a6602f5ba8",
+      "fingerprint": "b8bba26c0f2ad97a52eafafb2a5ebff7e4e6eacba69101417d78d4c407df877d",
       "count": 1,
       "classification": "bounded local work",
-      "owner": "POD-6652",
-      "trigger": "Settings opens, its page changes, or the admin viewer settles or retries.",
-      "bound": "Two static groups and 15 source-defined settings pages, with 110 source-defined search rows (including the fixed FEATURES registry). Search renders at most 14 results. No issue, session, machine or member records are traversed.",
-      "reason": "Filters or renders the fixed settings page catalogue against at most five section names from /auth/admin/viewer and whether the server names an assistant address. This is navigation metadata, not an entity collection.",
-      "guard": "apps/web/src/features/settings/surfaces.test.ts pins the 15 pages and viewer visibility. settings-frame.test.ts covers catalog row coverage, cross-page row search and lazy target navigation; searchSettings caps results with slice(0, 14)."
+      "owner": "POD-9523",
+      "trigger": "Settings opens or the selected page, viewer permissions, server capabilities or Labs change.",
+      "bound": "The two static SETTINGS_GROUPS and their source-defined pages and search rows. Search returns at most 14 results.",
+      "reason": "Filters the fixed catalogue by viewer section and capability flags. Cloud availability and the Concertmaster switch are boolean inputs.",
+      "guard": "SettingsView.admin-area.test.tsx covers deep links. settings-frame.test.tsx covers search with and without Cloud and Concertmaster."
     },
     {
       "file": "apps/web/src/features/settings/settings-frame.tsx",
@@ -42226,20 +42226,20 @@
       "file": "apps/web/src/features/settings/settings-frame.tsx",
       "holder": "SettingsFrame/pages",
       "rule": "consume:map",
-      "tokens": "72853b6f59fb758738f0d55777911e088b7413c6c31f1ca2b0ac7321672e1225",
+      "tokens": "ea417f07ab7d6473d7e58584890fa26f601a6ab6d4f3c4733c55cf1e0823ee5c",
       "gate": [],
       "origin": [
         "a1a90d7f51b31b3f813e5e842de1e3b84aa95b0c0e1cbce530bae1f8b0c8fb6d",
         "d49f274c5b2705c6ab314db7db852ee2c21f193774334621c352ee9e5979f60d"
       ],
-      "fingerprint": "77cb89e2dfa4d868bdcca7c5c4c1a9d8a4081c09d1da9ff23843813fd87e1c50",
+      "fingerprint": "99e1fe66b6230070835c8be9a1169cb47df71d5e1fc85bbecfc09c98b046920e",
       "count": 1,
       "classification": "bounded local work",
-      "owner": "POD-8824",
-      "trigger": "Opening settings or changing the server capability projection.",
-      "bound": "The compile-time SETTINGS_PAGES declarations offered by the two SETTINGS_GROUPS; no issue, agent session or replica records.",
-      "reason": "Projecting each static page definition for this server keeps search and headings aligned. Introduced by 42efb2a43b2fc99c5c703c8969568a18d0feac57.",
-      "guard": "Settings frame tests cover offered pages and hosted/self-hosted copy; exact source fingerprint and multiplicity remain enforced."
+      "owner": "POD-9523",
+      "trigger": "Settings opens or the selected page, viewer permissions, server capabilities or Labs change.",
+      "bound": "The two static SETTINGS_GROUPS and their source-defined pages and search rows. Search returns at most 14 results.",
+      "reason": "Filters the fixed catalogue by viewer section and capability flags. Cloud availability and the Concertmaster switch are boolean inputs.",
+      "guard": "SettingsView.admin-area.test.tsx covers deep links. settings-frame.test.tsx covers search with and without Cloud and Concertmaster."
     },
     {
       "file": "apps/web/src/features/worklist/pool-sidebar.tsx",

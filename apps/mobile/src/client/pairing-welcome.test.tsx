@@ -68,8 +68,11 @@ it('welcomes a new phone and routes each way in to its own step', () => {
 
   expect(screen.getByText(WELCOME_TITLE)).toBeTruthy()
   const cloud = screen.getByRole('button', { name: 'Continue with Podium Cloud' })
-  expect(screen.getAllByRole('button')[0]).toBe(cloud)
-  expect(cloud.getAttribute('data-variant')).toBe('primary')
+  expect(screen.getAllByRole('button')[0]).toBe(
+    screen.getByRole('button', { name: 'Scan pairing code' }),
+  )
+  expect(cloud.getAttribute('data-variant')).toBe('link')
+  expect(screen.getByText(/already have an account/i)).toBeTruthy()
 
   fireEvent.click(cloud)
   fireEvent.click(screen.getByRole('button', { name: 'Scan pairing code' }))

@@ -46,6 +46,7 @@ describe('hosted move credentials', () => {
   it('holds the grant sealed, opens it by its digest, and drops it', async () => {
     const vault = sealer()
     const credentials = new HostedMoveCredentials(dir, vault)
+    expect(credentials.hasGrant()).toBe(false)
     const sha = await credentials.holdGrant(` ${GRANT} `)
     expect(sha).toBe(grantSha256(GRANT))
     const file = join(dir, 'hosted-credentials.json')
@@ -53,10 +54,12 @@ describe('hosted move credentials', () => {
 
     // A new process (recovery) opens it from the file.
     const again = new HostedMoveCredentials(dir, vault)
+    expect(again.hasGrant()).toBe(true)
     expect(again.holdsGrant(sha)).toBe(true)
     expect(again.grant(sha)).toBe(GRANT)
 
     again.dropGrant(sha)
+    expect(again.hasGrant()).toBe(false)
     expect(again.holdsGrant(sha)).toBe(false)
     expect(existsSync(file)).toBe(false)
     expect(() => again.grant(sha)).toThrow(/paste it again/)

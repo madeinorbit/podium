@@ -145,9 +145,11 @@ test.each(
     expect(child.version?.role).toBe('sync')
     expect(child.version?.started.sort()).toEqual(['sync.feed', 'sync.store'])
     const version = (await (await fetch(`${cluster.route(0).httpUrl}/version`)).json()) as {
-      components: { sync?: { state: string; ready: boolean; restarts: number; sockets: number } }
+      components: { sync?: { state: string; ready: boolean; restarts: number } }
     }
-    expect(version.components.sync).toMatchObject({ state: 'running', ready: true, sockets: 0 })
+    expect(version.components.sync).toMatchObject({ state: 'running', ready: true })
+    expect(version.components.sync).not.toHaveProperty('sockets')
+    expect(child.component.sockets).toBe(0)
 
     // ACCEPTANCE 5: the socket folder is 0700 and the socket 0600.
     const socket = child.address?.unix as string

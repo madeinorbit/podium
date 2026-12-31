@@ -132,6 +132,16 @@ export class HostedMoveCredentials {
     return sha256
   }
 
+  /** Admin navigation needs only the presence of a sealed grant, never its digest or value. */
+  hasGrant(): boolean {
+    try {
+      return !!this.read().grant?.sealed
+    } catch {
+      // An unreadable move journal must not prevent opening other admin settings.
+      return false
+    }
+  }
+
   /** Whether the grant named by `sha256` is held. */
   holdsGrant(sha256: string): boolean {
     return this.read().grant?.sha256 === sha256

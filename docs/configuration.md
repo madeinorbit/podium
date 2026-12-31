@@ -499,7 +499,8 @@ role loads a workspace's data on the first request that names it; its `machine` 
 workspace's live state only once a daemon link or a client socket of that workspace is admitted,
 and drops it 60 seconds after the last one closed (a workspace that admitted nobody is dropped at
 once). A self-hosted server holds its one workspace for its whole life, through the same code.
-`/version` reports how many workspaces a process holds, never which. With the local file
+Public `/version` probes omit load figures. Hosted operators can use the authenticated
+`/operator/version` route to see how many workspaces a process holds. With the local file
 storage backend, the self-hosted workspace keeps its files in the state folder itself and any other
 workspace has its own folder, `workspaces/<id>/`, so one folder never holds two workspaces' files.
 
@@ -566,7 +567,7 @@ workspace's 64 MiB, a machine process keeps one budget for all its workspaces to
 most 4 GiB; at least 64 MiB if set). Past it, the workspace updated least recently gives up its
 oldest rows first; older history stays available by paging.
 
-`/version` reports the rates and what each refused since start, as process totals. The operator
+`/operator/version` reports the rates and what each refused since start, as process totals. The operator
 route `GET /operator/workspaces` reports each workspace's event-loop time in the last minute and
 the ten workspaces that took the most (`process.topLoopTime`).
 
@@ -604,8 +605,8 @@ invitations or tokens. Three more limits have no setting:
   256 MB of queued client bytes; a reliable frame that cannot fit ends its own socket, never a
   socket of another workspace. A self-hosted server's one workspace keeps the whole.
 
-`/version` reports a process's totals only: loads running and queued, the limits, and the loads,
-drops and refusals by code since start. Never a workspace id.
+The hosted `/operator/version` route reports running and queued loads, limits, and totals for
+loads, drops and refusals by code since start. It omits workspace IDs.
 
 **A hosted deployment must run at least one worker-only process** (`--roles worker`). With
 a role list, only a worker-only process runs the background jobs (POD-7291, below); a process
@@ -834,8 +835,7 @@ Sync process. A process with an explicit role list starts none (a hosted deploym
   `server_not_ready` and every other path answers normally; when it dies every relayed socket
   is closed with 1012 ("service restart") and client apps reconnect with their cursor. The
   child exits by itself as soon as the main process is gone. `/version` shows it under
-  `components.sync`: `state`, `ready`, `restarts` and `sockets` (the `/feed` sockets relayed
-  now).
+  `components.sync` with its state, readiness and restart count.
 - **Stop and update.** A stop closes the relayed sockets, then stops the child (bounded, then
   killed). `podium update` restarts the service: the new main process starts the new child and
   removes the old socket file. Nothing else changes in an update or a rollback.

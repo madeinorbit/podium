@@ -316,7 +316,7 @@ describe('one workspace floods every channel of a shared machine process (Postgr
     ]) {
       expect({ kind, refused: (counts[kind] ?? 0) > 0 }).toEqual({ kind, refused: true })
     }
-    // `/version` carries totals only: no workspace id.
+    // Operator diagnostics carry totals only: no workspace id.
     expect(JSON.stringify(version)).not.toContain(workspaceA.id)
   }, 240_000)
 })

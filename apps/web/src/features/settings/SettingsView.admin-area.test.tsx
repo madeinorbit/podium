@@ -3,6 +3,7 @@ import '@/test-support/mock-request-pool.test.fixture'
 import { normalizeSettings } from '@podium/runtime'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { CloudContext } from '@/features/machines/cloud-place'
 
 /**
  * THE ADMIN AREA IN THE SETTINGS RAIL (POD-6299; design §2.6).
@@ -107,6 +108,27 @@ function delayedViewer() {
 }
 
 describe('Settings rail — the admin area', () => {
+  it('hides a cloud deep link until the server offers sandbox starts', async () => {
+    viewer([])
+    storeState.settingsTab = 'cloud'
+    const view = (enabled: boolean) => (
+      <CloudContext.Provider
+        value={{
+          last: {},
+          remember: vi.fn(),
+          capabilities: { enabled, sizes: enabled ? ['medium'] : [] },
+        }}
+      >
+        <SettingsView onClose={vi.fn()} />
+      </CloudContext.Provider>
+    )
+    const { rerender } = render(view(false))
+    await screen.findByRole('button', { name: 'Agents' })
+    expect(railTabs()).not.toContain('Cloud')
+    rerender(view(true))
+    expect(screen.getByRole('button', { name: 'Cloud' }).getAttribute('aria-current')).toBe('page')
+  })
+
   it('keeps an admin deep link pending until the viewer answers, then opens that tab', async () => {
     const { read, fetchMock } = delayedViewer()
     storeState.settingsTab = 'audit'

@@ -28,6 +28,7 @@ import {
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { serverControlSocketPath } from '@podium/runtime/user-socket'
 import { CONNECT_KEY_ENV } from '../../live-directory/connect-token'
 import { OPERATOR_TOKENS_ENV } from '../../operator-routes'
 import { QUERY_TAGS_ENV } from '../../store/executor/query-tags'
@@ -390,13 +391,17 @@ export class Cluster {
         events.push(message as Record<string, unknown>)
     })
     const entry: HarnessProcess = {
-      diagnostics: () =>
-        operatorFetch(
-          `http://127.0.0.1:${ready.port}${kind === 'self-hosted' ? '/version' : '/operator/version'}`,
-          {
-            headers: { authorization: `Bearer ${this.options.operatorToken}` },
-          },
-        ),
+      diagnostics: () => {
+        if (kind === 'self-hosted') {
+          const init: RequestInit & { unix: string } = {
+            unix: serverControlSocketPath({ root: stateDir }),
+          }
+          return fetch('http://localhost/v1/version', init)
+        }
+        return operatorFetch(`http://127.0.0.1:${ready.port}/operator/version`, {
+          headers: { authorization: `Bearer ${this.options.operatorToken}` },
+        })
+      },
       exited,
       events,
       ask: <T>(message: { readonly type: string }, answer: string, timeoutMs = 10_000) =>
