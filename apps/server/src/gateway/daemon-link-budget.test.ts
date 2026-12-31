@@ -399,8 +399,11 @@ describe('a daemon link on a real Bun server (POD-8714)', () => {
     expect(p99(during)).toBeLessThan(Math.max(250, 5 * p99(idle)))
     expect(steady.socket.destroyed).toBe(false)
     // And everything A held is gone from the ledger once its frames in flight settle.
-    await until(() => limiter.links.workspaceTotals('ws_flood').inFlight === 0, 'A settled')
-    await until(() => limiter.links.workspaceTotals('ws_flood').held === 0, 'A gone')
+    // Both at once: until the server sees the last link end, a held frame still goes in flight.
+    await until(() => {
+      const { held, inFlight } = limiter.links.workspaceTotals('ws_flood')
+      return held === 0 && inFlight === 0
+    }, 'A settled and gone')
     expect(limiter.links.workspaceTotals('ws_flood')).toEqual({ held: 0, inFlight: 0 })
     steady.socket.destroy()
   })
