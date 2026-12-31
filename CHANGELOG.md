@@ -7,26 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-**The reliability release. We spent 0.5.0 on the things that have to work every time: your chats, your messages, Stop, and knowing what an agent is doing.**
+**The reliability release. We spent 0.5.0 on the things that have to work every time.**
 
-### What you can rely on
-- **Your chats stay with you.** They now live on your server, with their images and full command output, and open even when the agent's machine is off.
-- **Messages arrive.** Messages that reached Claude are no longer marked as unconfirmed, and none is typed into one of its open questions. Large screenshots no longer cut off a chat.
-- **Stop stops.** Pressing it right after sending could leave the agent working. Continue works again after an error.
-- **Status you can trust.** Working, Waiting, Idle, Needs you and Error mean the same on every screen.
+- **Your chats stay with you.** They now live on your server, with images and full command output, and open even when the agent's machine is off.
+- **Agents do what the screen says.** Working, Waiting, Idle, Needs you and Error mean the same everywhere, and messages, Stop and Continue work as they should.
 - **Sessions come back.** They start again after their folder was deleted, and can always return from another machine.
-- **Steadier scrolling** in long chats.
-- **Private stays private.** On a shared server, members can no longer read questions from someone else's private session.
-- **Desktop apps.** Downloads work on the Mac, the Linux app starts on Ubuntu 24.04, and Ctrl+C works on Windows.
-
-### Also new
-- "Start work" in the web app waits for a machine that is off.
-- The phone web app is reworked and can open a shell.
-- HTML artifacts run with their scripts and charts.
+- **Many smaller fixes**, from steadier scrolling in long chats to the Mac, Windows and Linux apps.
 
 ### Before you update
 - You need free disk of 2.5× `podium.db` and a backup of `~/.config/podium/vault-default.key`. The server can't start without that key.
-- Let agents finish, then update the server, machines and apps together. Leave machines on for a while so older chats can be copied.
+- Let agents finish, then update the server, machines and apps together.
 - Superagent, Telegram and Shipping are gone.
 - Coming from 0.3.1, signing in from another computer needs HTTPS.
 
