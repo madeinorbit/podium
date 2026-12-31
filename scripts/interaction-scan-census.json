@@ -27680,6 +27680,44 @@
     },
     {
       "file": "packages/client-graph/src/reader-queries.ts",
+      "holder": "ReaderQueries/bindActivity",
+      "rule": "loop:for-of",
+      "tokens": "f6ee173aa0f21ab2285e9670c88604d134d9cc1a93ec0df47850de512151c9d4",
+      "gate": [],
+      "origin": [
+        "864db8eb5d99edb47d1081b50e32d95d9478c47e008baa31fc395099fa15bf0e",
+        "d2e46998eeb1d124bb66db7c047a11aca8933396d3c34b9e9d258e64d45967fa"
+      ],
+      "fingerprint": "2e016f04db0504d6f8e86069471d008dced70894087a50484d159844caadb28d",
+      "count": 1,
+      "classification": "ingest",
+      "owner": "POD-5530",
+      "trigger": "Binding the pool to its LiveStore, once per runtime; no interaction reaches it.",
+      "bound": "One pass over the resident sessions per pool lifetime.",
+      "reason": "Startup only: files the sessions the feed already dates when the pool is bound to it (POD-9497). Later feed entries refile one session each through the observer.",
+      "guard": "Construction/attachment call sites or publish replace/fresh branch, captured in source tokens and control-gate fingerprints."
+    },
+    {
+      "file": "packages/client-graph/src/reader-queries.ts",
+      "holder": "ReaderQueries/bindActivity",
+      "rule": "reader-summary",
+      "tokens": "0a5ceecc801d3451d3b6db64491d33770f1d0440853a05b3322f280121b35e33",
+      "gate": [],
+      "origin": [
+        "864db8eb5d99edb47d1081b50e32d95d9478c47e008baa31fc395099fa15bf0e",
+        "d2e46998eeb1d124bb66db7c047a11aca8933396d3c34b9e9d258e64d45967fa"
+      ],
+      "fingerprint": "8f7b945b88f93fdf1c77a6436e4e3dec74db59694b765c9f59cbc559d5757c1a",
+      "count": 1,
+      "classification": "ingest",
+      "owner": "POD-5530",
+      "trigger": "Binding the pool to its LiveStore, once per runtime; no interaction reaches it.",
+      "bound": "One pass over the resident sessions per pool lifetime.",
+      "reason": "Startup only: files the sessions the feed already dates when the pool is bound to it (POD-9497). Later feed entries refile one session each through the observer.",
+      "guard": "Construction/attachment call sites or publish replace/fresh branch, captured in source tokens and control-gate fingerprints."
+    },
+    {
+      "file": "packages/client-graph/src/reader-queries.ts",
       "holder": "ReaderQueries/indexed/ids",
       "rule": "dynamic-question",
       "tokens": "06e91a0f6e80aabdc6939fd551d60ce05006dbb038aa7bf7f218126503a79a84",
@@ -27962,7 +28000,7 @@
       "file": "packages/client-graph/src/reader-queries.ts",
       "holder": "ReaderQueries/publish",
       "rule": "loop:for-of",
-      "tokens": "7e2ee0c73bc82627600ca437cd51ecfb57aec2df2405059717784ebbc35d7132",
+      "tokens": "6a35edad256de93501d7c3d7867fb8e16152eb85439e8a6e08bfa39ca7f9175a",
       "gate": [
         "then:52c47668d15ab2273ac75c5866e01589317b0bcb4d960eedc22d30467f0de05b"
       ],
@@ -27970,7 +28008,7 @@
         "864db8eb5d99edb47d1081b50e32d95d9478c47e008baa31fc395099fa15bf0e",
         "d2e46998eeb1d124bb66db7c047a11aca8933396d3c34b9e9d258e64d45967fa"
       ],
-      "fingerprint": "d9df493d578a891f144ef6dbbb0b7562414ebcd0878b3eedfe4e88bf88e4a4e4",
+      "fingerprint": "babb958cd31d119c79e2b1f5e0cd8d610d4cbae8e39f5296b8a3ebb5ebac10b0",
       "count": 1,
       "classification": "ingest",
       "owner": "POD-5530",
