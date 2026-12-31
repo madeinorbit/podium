@@ -1,6 +1,7 @@
 import { createLogger } from '@podium/logger'
 import { createAgentStateOwner } from './agent-state'
 import type { captureDaemonBootBuild } from './build-report'
+import { ChatHold } from './chat-hold'
 import type { DaemonConnection } from './connection-state'
 import {
   type DaemonDatabase,
@@ -78,6 +79,12 @@ export function openDaemonServices(input: {
     journalId: databaseId,
     itemPositions,
   })
+  // A chat's new messages wait behind the ones the server turns out to be missing (POD-9567).
+  const chatHold = new ChatHold({
+    checked: (sessionId) => itemPositions.checked(sessionId),
+    released: () => connection()?.sendReleasedEvents(),
+    replaced: (deliveryId) => void runtimeEventOutbox.acknowledge(deliveryId),
+  })
   // MACHINE REPORTS (POD-7725): everything this machine reports to the server waits in the
   // daemon database and goes through this one sender, after a handshake on every connect. Sends
   // only on a link whose server accepted machine.reports.v1; without it the reports wait.
@@ -144,6 +151,7 @@ export function openDaemonServices(input: {
     databaseId,
     runtimeEventOutbox,
     itemPositions,
+    chatHold,
     machineReports,
     commandKinds,
     machineCommands,

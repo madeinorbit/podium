@@ -474,6 +474,12 @@ releases is gone).
   takes those files in, in one transaction, and then deletes them; a file that cannot be read is
   counted in the log and deleted too. If the transaction fails (a full disk), the files stay for
   the next start.
+- **`item_positions`: the last chat message of each session the daemon handed over.** After a
+  restart it reads the agent's own conversation file on from there, so what an agent wrote while
+  no daemon ran still reaches its chat. Once per session it did not start, it also asks the
+  server for the newest message it has and sends what comes after that one (`server_checked`): a
+  daemon before 0.5.0 left no position, and what the server had refused counts as handed over
+  too. Newer messages of that chat wait for the answer, at most 10 seconds.
 - **`daemon_meta`**: the file's identity, and the marker `legacy_reports_imported` described
   next.
 

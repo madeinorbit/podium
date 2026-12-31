@@ -153,6 +153,7 @@ import { ChatHistoryBackfill } from './chat-history/backfill'
 import { ChatHistoryCalls } from './chat-history/calls'
 import { TranscriptCopies } from './chat-history/copies'
 import { OlderPages } from './chat-history/older-pages'
+import type { ChatHold } from './chat-hold'
 import { createCloudSleep } from './cloud-sleep'
 import { type AccessMarker, SessionAccessStore } from './control/access'
 import type { DaemonContext, DurableBackend } from './control/context'
@@ -531,6 +532,8 @@ export async function createDaemonHostRuntime(args: {
   observationCheckpoints?: ObservationCheckpointStore
   /** Each session's last finished item in the outbox (POD-9055). */
   itemPositions?: import('./db').ItemPositionStore
+  /** A chat's new messages wait behind the ones the server is missing (POD-9567). */
+  chatHold?: ChatHold
   /**
    * The `machineInventory` and `machineHarnessDescriptors` report kinds (POD-8005). Absent
    * (tests): a probe reports nothing.
@@ -2431,6 +2434,25 @@ export async function createDaemonHostRuntime(args: {
     },
     driverSlotsOver(ctx.sessions, args.deliveryJournal),
   )
+  // The history backfill (POD-9060): after every connect, the sessions whose history from
+  // before the item store is not on the server yet, uploaded in the background.
+  const chatHistoryCalls = new ChatHistoryCalls({
+    send,
+    problemsAccepted: () => args.historyProblemsAccepted?.() === true,
+  })
+  ctx.chatHistoryCalls = chatHistoryCalls
+  // Where each chat stands on the server, asked once a session (POD-9567).
+  const { chatHold } = args
+  const itemFlow = args.itemPositions
+    ? createSessionItemFlow(
+        args.itemPositions,
+        chatHold && {
+          linked: () => args.isConnected(),
+          hold: chatHold,
+          newestOf: (sessionId, signal) => chatHistoryCalls.newestOf(sessionId, signal),
+        },
+      )
+    : undefined
   agentRuntime = createDaemonMachineRuntime({
     terminal: terminalRuntime,
     // One uniform shape per server family (1.5): the machine runtime never
@@ -2438,7 +2460,7 @@ export async function createDaemonHostRuntime(args: {
     // is one of them (POD-4612) — same journal-adopt, reap and bind arms.
     servers: [opencodeRuntime, opencode2Runtime, codexRuntime, grokRuntime, claudeRuntime],
     headless: headlessRuntime,
-    ...(args.itemPositions ? { itemFlow: createSessionItemFlow(args.itemPositions) } : {}),
+    ...(itemFlow ? { itemFlow } : {}),
     inventory: async () =>
       harnessRuntime
         ? (await harnessRuntime.current()).inventory
@@ -2452,13 +2474,6 @@ export async function createDaemonHostRuntime(args: {
   // Closes the cycle the `let context` declaration above describes. Nothing that
   // binds a session may move above this line — see that comment.
   context = ctx
-  // The history backfill (POD-9060): after every connect, the sessions whose history from
-  // before the item store is not on the server yet, uploaded in the background.
-  const chatHistoryCalls = new ChatHistoryCalls({
-    send,
-    problemsAccepted: () => args.historyProblemsAccepted?.() === true,
-  })
-  ctx.chatHistoryCalls = chatHistoryCalls
   // Git in a cloud sandbox (POD-9341): idle until the server says this machine is one.
   const sandboxGitCalls = new SandboxGitCalls({
     send,
@@ -3006,6 +3021,8 @@ export async function createDaemonHostRuntime(args: {
     ctx.chatgptCallbacks?.linkUp()
     // The history backfill's open calls go again, and a pass starts if none runs (POD-9060).
     ctx.chatHistoryCalls?.linkUp()
+    // Where the server is behind the machine in a chat, it is asked and told (POD-9567).
+    itemFlow?.linkUp()
     // A git that waits for its login asks again, and the commit identity is read anew (POD-9341).
     sandboxGitCalls.linkUp()
     sandboxGit?.linkUp()

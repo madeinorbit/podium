@@ -25,4 +25,5 @@ export const DAEMON_MIGRATIONS: DaemonMigration[] = [
   { name: "20261218073016_item-fingerprint", sql: "ALTER TABLE `item_positions` ADD `item_fingerprint` text;" },
   { name: "20261229203943_agent-state-form", sql: "ALTER TABLE `session_agent_state` ADD `agent_state` text;\n--> statement-breakpoint\n-- POD-9448, THE UPDATE PATH: a session's agent state is reported as `AgentState` now, and what was\n-- last reported lies in `report_values`. A report in the old form that still waited cannot be sent\n-- any more (the server refuses it), so it goes. At its start the daemon reports the state of each\n-- session it holds once, as replayed.\nUPDATE `session_agent_state` SET `reported_state` = NULL;\n--> statement-breakpoint\nDELETE FROM `reports` WHERE `type` = 'sessionAgentState';\n" },
   { name: "20261229222505_agent-state-self-reported", sql: "ALTER TABLE `session_agent_state` ADD `self_reported` integer;" },
+  { name: "20261231064224_item-position-server-checked", sql: "ALTER TABLE `item_positions` ADD `server_checked` integer DEFAULT 0 NOT NULL;" },
 ]

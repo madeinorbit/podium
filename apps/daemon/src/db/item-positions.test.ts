@@ -107,6 +107,27 @@ describe('item positions (POD-9055)', () => {
     expect(reopened.startFor(session)).toMatchObject({ kind: 'after', key: 'a-40' })
   })
 
+  it('counts as checked with the server only once told, or for a session it started (POD-9567)', () => {
+    const dir = freshDir()
+    const store = testReportStore(dir)
+    const positions = openItemPositionStore(store.db)
+    expect(positions.checked(session)).toBe(false)
+    // Without a position there is nothing to vouch for.
+    positions.markChecked(session)
+    expect(positions.startFor(session)).toEqual({ kind: 'end' })
+    positions.advance(session, item('a', 10))
+    expect(positions.checked(session)).toBe(false)
+    positions.markChecked(session)
+    positions.advance(session, item('a', 20))
+    const begun = 'session-2' as SessionId
+    positions.markStarted(begun)
+    closeTestReportStore(store)
+    const reopened = openItemPositionStore(testReportStore(dir).db)
+    expect(reopened.checked(session)).toBe(true)
+    expect(reopened.startFor(session)).toMatchObject({ key: 'a-20' })
+    expect(reopened.checked(begun)).toBe(true)
+  })
+
   it('keeps the fingerprint and time of an item its source may name differently (codex)', () => {
     const store = testReportStore(freshDir())
     const positions = openItemPositionStore(store.db)

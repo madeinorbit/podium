@@ -131,6 +131,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     queueDrainOutbox,
     runtimeEventOutbox,
     itemPositions,
+    chatHold,
     machineReports,
     commandKinds,
     machineCommands,
@@ -161,6 +162,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
       installDir,
       runtimeEventOutbox,
       itemPositions,
+      chatHold,
       queueDrainOutbox,
       machineSettings,
       machineCommands,
@@ -210,6 +212,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
       host.frameGuard.send(socket as never, message as DaemonMessage),
     queueDrainOutbox,
     runtimeEventOutbox,
+    chatHold,
     onConnected: (owners, confirmations) => {
       const booted = host.connected(owners, confirmations)
       // After every connect, the whole list (POD-7689): the server sends what is newer or

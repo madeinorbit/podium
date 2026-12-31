@@ -16,8 +16,18 @@ import { connectionOf, type DaemonDatabase } from './connection'
 export interface ItemPositionStore {
   /** Where a read-on of the session starts (see `ReadOnStart`). */
   startFor(sessionId: string): ReadOnStart
-  /** A session this daemon starts: every item of its source is new. Keeps a stored position. */
+  /**
+   * A session this daemon starts: every item of its source is new, so there is nothing to check
+   * with the server. Keeps a stored position.
+   */
   markStarted(sessionId: string): void
+  /**
+   * Whether the session's position says what the SERVER has (POD-9567): it was read on from the
+   * server's own newest item, or the session began under this daemon.
+   */
+  checked(sessionId: string): boolean
+  /** The session was read on from the server's newest item. Does nothing without a position. */
+  markChecked(sessionId: string): void
   /**
    * The item was put in the outbox, or a read-on placed the session at it: move the session's
    * position to it unless that would move it back. Joins the caller's transaction.
@@ -33,6 +43,7 @@ interface Row {
   item_cursor: string | null
   item_ts: string | null
   item_fingerprint: string | null
+  server_checked: number
 }
 
 /** The key the server's item store keys an item by (POD-9053): its id, else its cursor. */
@@ -69,11 +80,16 @@ export function openItemPositionStore(
   const now = opts.now ?? Date.now
   const statement = (text: string): SqlStatement => sql.prepare(text)
   const select = statement(
-    'SELECT item_key, item_cursor, item_ts, item_fingerprint FROM item_positions WHERE session_id = ?',
+    'SELECT item_key, item_cursor, item_ts, item_fingerprint, server_checked ' +
+      'FROM item_positions WHERE session_id = ?',
   )
   const insertStart = statement(
-    'INSERT INTO item_positions (session_id, item_key, item_cursor, item_ts, updated_at) ' +
-      'VALUES (?, NULL, NULL, NULL, ?) ON CONFLICT (session_id) DO NOTHING',
+    'INSERT INTO item_positions ' +
+      '(session_id, item_key, item_cursor, item_ts, server_checked, updated_at) ' +
+      'VALUES (?, NULL, NULL, NULL, 1, ?) ON CONFLICT (session_id) DO NOTHING',
+  )
+  const setChecked = statement(
+    'UPDATE item_positions SET server_checked = 1, updated_at = ? WHERE session_id = ?',
   )
   const upsert = statement(
     'INSERT INTO item_positions ' +
@@ -98,6 +114,12 @@ export function openItemPositionStore(
     },
     markStarted(sessionId) {
       insertStart.run(sessionId, now())
+    },
+    checked(sessionId) {
+      return (select.get(sessionId) as Row | undefined)?.server_checked === 1
+    },
+    markChecked(sessionId) {
+      setChecked.run(now(), sessionId)
     },
     advance(sessionId, item) {
       const key = keyOf(item)
