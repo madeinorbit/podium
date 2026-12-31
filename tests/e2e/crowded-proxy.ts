@@ -1,8 +1,14 @@
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http'
+import {
+  createServer,
+  request as httpRequest,
+  type IncomingMessage,
+  type ServerResponse,
+} from 'node:http'
 import {
   createSecureServer,
+  type Http2SecureServer,
   type Http2ServerRequest,
   type Http2ServerResponse,
   type ServerHttp2Session,
@@ -40,6 +46,8 @@ export async function startCrowdedProxy(options: {
   refuse?: (path: string, seen: number, destination: string | undefined) => Refusal | undefined
   /** Send this Cache-Control for every answer, for a browser that keeps nothing. */
   cacheControl?: string
+  /** HTTP/1.1 without TLS: a browser saves files for later only from an origin it trusts. */
+  plain?: boolean
 }): Promise<CrowdedProxy> {
   const target = new URL(options.target)
   const dir = mkdtempSync(join(tmpdir(), 'podium-crowded-proxy-'))
@@ -57,6 +65,7 @@ export async function startCrowdedProxy(options: {
   const cert = readFileSync(file('cert.pem'))
   rmSync(dir, { recursive: true, force: true })
 
+  const scheme = options.plain ? 'http' : 'https'
   const asked: string[] = []
   const refused: string[] = []
   const seen = new Map<string, number>()
@@ -103,7 +112,7 @@ export async function startCrowdedProxy(options: {
         port: target.port,
         path: url,
         method: req.method,
-        headers: { ...headers, host: `localhost:${port}`, 'x-forwarded-proto': 'https' },
+        headers: { ...headers, host: `localhost:${port}`, 'x-forwarded-proto': scheme },
       },
       (from) => {
         const kept = Object.fromEntries(
@@ -121,7 +130,9 @@ export async function startCrowdedProxy(options: {
     setTimeout(() => req.pipe(pass), options.delayMs ?? 0)
   }
 
-  const server = createSecureServer({ key, cert, allowHTTP1: true }, answer)
+  const server = options.plain
+    ? (createServer(answer) as unknown as Http2SecureServer)
+    : createSecureServer({ key, cert, allowHTTP1: true }, answer)
   const sessions = new Set<ServerHttp2Session>()
   const sockets = new Set<Socket>()
   server.on('session', (session) => {
@@ -149,7 +160,7 @@ export async function startCrowdedProxy(options: {
   const { port } = server.address() as AddressInfo
 
   return {
-    origin: `https://localhost:${port}`,
+    origin: `${scheme}://localhost:${port}`,
     asked,
     refused,
     peak: () => peak,

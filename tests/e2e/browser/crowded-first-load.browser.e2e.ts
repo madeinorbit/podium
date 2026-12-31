@@ -53,6 +53,7 @@ for (const path of ['/?desktop=1', '/mobile']) {
     await appStarted(page)
     // The app fetches the rest of itself after the first paint.
     await page.waitForTimeout(5_000)
+    console.log(`${path}: at most ${proxy.peak()} at once, ${proxy.asked.length} requests in all`)
     expect(proxy.refused).toEqual([])
     expect(proxy.peak()).toBeLessThan(50)
     expect(await messageShown()).toBe(false)
@@ -101,12 +102,12 @@ test('scripts that arrive but never load end in the message after two reloads', 
   expect(proxy.asked.filter((one) => one === '/')).toHaveLength(3)
 })
 
-test('a page that starts from the saved files while offline is not repaired', async ({
+test('a page that starts from the saved files without its server is not repaired', async ({
   page,
-  context,
 }) => {
+  proxy = await open({ plain: true })
   const messageShown = await watchMessage(page)
-  await page.goto(TARGET)
+  await page.goto(proxy.origin)
   await appStarted(page)
   await page.evaluate(async () => {
     await navigator.serviceWorker.register('/sw.js')
@@ -115,7 +116,8 @@ test('a page that starts from the saved files while offline is not repaired', as
       await new Promise((resolve) => setTimeout(resolve, 50))
     }
   })
-  await context.setOffline(true)
+  await proxy.close()
+  opened = undefined
   await page.reload()
   await appStarted(page)
   await page.waitForTimeout(5_000)
