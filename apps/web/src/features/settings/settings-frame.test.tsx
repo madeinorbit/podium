@@ -100,6 +100,7 @@ describe('settings frame', () => {
     expect.soft(screen.queryByText('Cloud') === null).toBe(true)
     for (const label of [
       'Use the git logins of my machines in my sandboxes',
+      'Provider order',
       'Plan and limits',
       'What a Concertmaster gets',
     ]) {
@@ -113,6 +114,7 @@ describe('settings frame', () => {
     expect(screen.getByText('Cloud')).toBeTruthy()
     for (const label of [
       'Use the git logins of my machines in my sandboxes',
+      'Provider order',
       'Plan and limits',
       'What a Concertmaster gets',
     ]) {

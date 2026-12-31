@@ -1,7 +1,7 @@
 /** Page ownership is navigation; write authority still comes from the server.
  * Every settings leaf keeps a declared page or an explicit absence reason. */
 import type { SettingsPage } from '@podium/client-core/ui-state'
-import type { ClientServerCapabilities } from '@podium/model'
+import type { ClientServerCapabilities, SettingsTier } from '@podium/model'
 
 export const PERSONAL_SURFACE = 'personal' as const
 export const SETTINGS_SURFACES = [PERSONAL_SURFACE, 'workspace'] as const
@@ -14,7 +14,7 @@ export const TAB_PATHS = {
     'concertmaster.activityLabels',
   ],
   credentials: ['credentialDefaults'],
-  cloud: ['sandboxes'],
+  cloud: ['sandboxes', 'sandboxProviderOrder'],
   // Connected assistants (POD-9279) are rows of their own, one per member and assistant.
   connections: [],
   // The memory switch and the section's budget (POD-7748), beside the facts and the preview.
@@ -75,7 +75,11 @@ export const TAB_SURFACE = {
 export const PAGE_SETTINGS_TIER = {
   agents: 'personal-preference',
   credentials: 'personal-preference',
-  cloud: 'personal-preference',
+  // Cloud groups personal sandbox choices with the provider order an admin sets for everyone.
+  cloud: {
+    sandboxes: 'personal-preference',
+    sandboxProviderOrder: 'instance-preference',
+  } satisfies Record<(typeof TAB_PATHS.cloud)[number], SettingsTier>,
   connections: 'personal-preference',
   memory: 'personal-preference',
   notifications: 'personal-preference',
