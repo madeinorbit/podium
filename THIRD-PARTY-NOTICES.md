@@ -3157,7 +3157,7 @@ package and are omitted.
 - copyright notice and this permission notice appear in all copies.
 - https://github.com/npm/wrappy
 
-### ws@8.23.2
+### ws@8.23.4
 
 - License: MIT
 - Copyright (c) 2011 Einar Otto Stangvik <einaros@gmail.com>
