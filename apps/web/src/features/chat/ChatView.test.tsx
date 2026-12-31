@@ -180,6 +180,13 @@ vi.mock('@/app/store', () => {
   }
 })
 
+// How a Stop's record ends; the fixture pool holds no effect records.
+const stopEnds = vi.hoisted(() => vi.fn())
+vi.mock('@podium/client-graph/write/await-effect', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@podium/client-graph/write/await-effect')>()),
+  awaitEffect: stopEnds,
+}))
+
 // Voice + markdown touch browser APIs that are flaky under happy-dom — stub them.
 vi.mock('@/lib/voice', () => ({
   useVoiceInput: () => ({ supported: false, listening: false, toggle: vi.fn() }),
@@ -313,7 +320,14 @@ async function flush(): Promise<void> {
 }
 
 describe('ChatView read-then-subscribe', () => {
-  it('double Escape interrupts a working native turn and recalls its prompt', async () => {
+  it('double Escape interrupts a working native turn and recalls its prompt once it stopped', async () => {
+    let end = (_stop: unknown): void => {}
+    stopEnds.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          end = resolve
+        }),
+    )
     storeSessions = [
       meta({
         agentState: {
@@ -348,6 +362,11 @@ describe('ChatView read-then-subscribe', () => {
     expect(storeActions.interruptTurn).toHaveBeenCalledWith('s1', {
       turn: '2026-06-03T00:00:01.000Z',
     })
+    await flush()
+    // Not before the agent has stopped: a prompt back in the box says it has (POD-9602).
+    expect(storeActions.setSessionDraft).not.toHaveBeenCalled()
+    await act(async () => end({ status: 'succeeded', result: { ended: 'stopped' } }))
+    await flush()
     expect(storeActions.setSessionDraft).toHaveBeenCalledWith('s1', 'tighten the copy')
   })
 

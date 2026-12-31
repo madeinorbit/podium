@@ -146,7 +146,11 @@ export interface ConversationSendOptions {
   dismissOffer?: (offerCreatedAt: string) => Promise<void>
   /** False when the adapter's durable outbox already projects the dismissal. */
   optimisticDismissOffer?: boolean
-  interrupt?: (messageId?: string) => Promise<void>
+  /**
+   * Stop the running turn and the work of this message. Settles once it is known how that ended:
+   * `false` when nothing was stopped, and the chat then must not look stopped (POD-9602).
+   */
+  interrupt?: (messageId?: string) => Promise<boolean | void>
   /** How new turns learn the agent has them; see
    *  {@link ConversationPendingTurn.reconcile}. Defaults to `record`. */
   reconcile?: 'record' | 'next-user-item'

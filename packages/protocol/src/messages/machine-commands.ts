@@ -177,10 +177,17 @@ export type MachineCommandKind = (typeof MACHINE_COMMAND_KINDS)[number]
  * the session and wait up to `waitMs` for it to end. `turn` is the `turnStartedAt` of the agent
  * state the person saw; absent, the stop is for whatever turn runs. `waitMs` is sent by the
  * server so both sides use one number. The partition is the session.
+ *
+ * `rowId` names a message of the person who pressed Stop, by its delivery row (POD-9602): the stop
+ * is for that message's work too, whatever the person's screen knew of its turn. `queued`: the
+ * server still holds its row, so a machine that has not typed it withdraws it. A daemon that does
+ * not know them judges by `turn` alone.
  */
 export const SessionInterruptCommandBody = z.object({
   sessionId: z.string().min(1).max(512),
   turn: z.string().min(1).max(64).optional(),
+  rowId: z.string().min(1).max(512).optional(),
+  queued: z.boolean().optional(),
   waitMs: z
     .number()
     .int()
@@ -192,8 +199,8 @@ export type SessionInterruptCommandBody = z.infer<typeof SessionInterruptCommand
 /**
  * How a `session.interrupt` command ended, as the daemon judged it with its own agent state:
  * - `already`: the named turn was over; nothing was sent to the agent (`succeeded`);
- * - `stopped`: the stop was asked for and the turn ended, or the session's process is gone
- *   (`succeeded`);
+ * - `stopped`: the stop was asked for and the turn ended, the session's process is gone, or the
+ *   named message was withdrawn before it was typed (`succeeded`);
  * - `refused`: the driver refused, or nothing runs; `reason` is the driver's (`failed`);
  * - `deadline`: the turn still ran when the wait ran out (`failed`).
  */

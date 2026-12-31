@@ -32,7 +32,11 @@ import { SessionInterruptCommandBody } from '@podium/protocol/daemon'
 import { TRPCError } from '@trpc/server'
 import type { z } from 'zod'
 import type { SessionStore } from '../../store'
-import { createMachineCommand, defineCommandKind, type MachineCommandView } from '../machine-commands'
+import {
+  createMachineCommand,
+  defineCommandKind,
+  type MachineCommandView,
+} from '../machine-commands'
 import {
   buildSessionInterrupt,
   maySessionInterrupt,
@@ -63,8 +67,8 @@ defineCommandKind<SessionInterruptCommandBody>({
       input: SessionInterruptInput as unknown as z.ZodType<SessionInterruptInput>,
       allowed: async (target, principal, { store }) =>
         await maySessionInterrupt(store, target, principal),
-      build: async (input: SessionInterruptInput, target, _principal, context) =>
-        await buildSessionInterrupt(context, input, target),
+      build: async (input: SessionInterruptInput, target, principal, context) =>
+        await buildSessionInterrupt(context, input, target, principal),
     },
   },
 })

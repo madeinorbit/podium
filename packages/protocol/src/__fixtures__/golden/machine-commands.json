@@ -3563,12 +3563,14 @@
       "wire": {
         "sessionId": "sessionId",
         "turn": "turn",
+        "rowId": "rowId",
+        "queued": true,
         "waitMs": 1
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"sessionId\":\"sessionId\",\"turn\":\"turn\",\"waitMs\":1}"
+      "encoded": "{\"sessionId\":\"sessionId\",\"turn\":\"turn\",\"rowId\":\"rowId\",\"queued\":true,\"waitMs\":1}"
     },
     {
       "schema": "SessionInterruptCommandResult",
