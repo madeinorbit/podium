@@ -829,6 +829,8 @@ A phone app cannot go back; use Podium in the phone's browser until the server i
 - Your tasks, chats, credentials and members as they were at the update, with the Superagent
   chats, the Telegram bot and the Shipping records that 0.5.0 had removed. Stored keys open with
   the same vault key file: do not delete or replace `~/.config/podium/vault-default.key`.
+- If you came from 0.3.1, use the same steps; you land on 0.4.0. That backup no longer holds your
+  provider keys, Linear key and Telegram token: add them again.
 - An agent that stayed open while you went back may stand still with an empty terminal. Stop it and
   resume it. It may then run with default permissions, and a message typed into it around the update
   may be typed again. A session started on 0.5.0 is

@@ -42,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Windows desktop app** (experimental): terminals open on a fresh Windows without installing anything else. Ctrl+C stops the running command.
 
 ### Upgrading from 0.4.0
+- **Coming from 0.3.1?** Signing in from another computer needs HTTPS now. Plain-HTTP addresses other than `localhost` stop working, so run `podium setup` on the server to choose Tailscale, Cloudflare Tunnel or your own proxy. Machines connected over plain `ws://` get no credentials, and are refused after February 2027. If your admin account has no email address, leave that field empty when signing in. If you go back, add your API keys again.
 - **The first start takes longer** (about a minute for a 2 GB database on a small server with an SSD) and needs free disk of about 2.5× `podium.db`; with less, the update stops and 0.4.0 keeps running.
 - **Back up `~/.config/podium/vault-default.key` with the database.** From now on the server does not start without it.
 - **Update every app.** The website updates with the server. If the phone web app then says "Sync unreadable", reload the page once. Desktop and phone apps from 0.4.0 stop with "Update Podium" until they are updated. Machines on 0.3.1 or 0.4.0 stay connected and can be updated from the update panel.
