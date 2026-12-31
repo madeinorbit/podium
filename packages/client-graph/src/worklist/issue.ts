@@ -1634,6 +1634,18 @@ export class WorklistIssue implements HeldIssue, RowView {
     return this.visibleActivityAt
   }
 
+  /** When the viewer last sent a message to this task or to one nested in it
+   *  (POD-9612); undefined when the row is excluded or they never did. */
+  @lazy get sortSentAt(): number | undefined {
+    if (this.issue.excluded) return undefined
+    let latest = this.issue.lastSentMs
+    for (const id of sidebarNestedOf(this)) {
+      const at = this.worklist.knownRow(id)?.sortSentAt
+      if (at !== undefined && (latest === undefined || at > latest)) latest = at
+    }
+    return latest
+  }
+
   @lazy get loadedIssue() {
     const row = this.host.rollupInputs.loadedIssue(this.id)
     return row === undefined || row === LOADING ? row : this.issue

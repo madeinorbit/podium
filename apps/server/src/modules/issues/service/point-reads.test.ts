@@ -63,7 +63,7 @@ describe('issue point reads over the database', () => {
 
     // The viewer's markers, and the personal records the same row carries
     // (POD-6290, design §4.4), empty here.
-    const noRecords = { joinedAt: null, joinedVia: null, assignedAt: null, assignedBy: null }
+    const noRecords = { joinedAt: null, joinedVia: null, assignedAt: null, assignedBy: null, lastSentAt: null }
     expect(await issues.issueUserState(asIssueId('iss_1'))).toEqual({ readAt: '2026-10-01T00:00:00.000Z', tuckedAt: null, ...noRecords })
     expect(await issues.issueUserState(asIssueId('iss_4'))).toEqual({ readAt: null, tuckedAt: '2026-10-01T00:00:00.000Z', ...noRecords })
     expect(await issues.issueUserState(asIssueId('iss_2'))).toBeUndefined()

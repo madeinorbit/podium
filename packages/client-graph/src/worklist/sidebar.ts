@@ -20,9 +20,15 @@ import { type Worklist, worklistView } from './view-model'
 /** The sidebar's collection: open issues that are not proposed (`@podium/model` declarations). */
 const SIDEBAR_COLLECTION = { collection: 'issueProjection.sidebar', part: 'main' } as const
 
+/** How the tasks inside a project are ordered. `manual`: the dragged order, new tasks first. */
+export const SIDEBAR_TASK_SORTS = ['manual', 'lastSent', 'lastActive'] as const
+export type SidebarTaskSort = (typeof SIDEBAR_TASK_SORTS)[number]
+
 export interface SidebarState {
   readonly projectOrder?: readonly string[]
   readonly projectSort?: UserPreferencesModel['sidebar']['repoSort']
+  /** Absent means `manual`. */
+  readonly taskSort?: SidebarTaskSort
   readonly pinnedRepos?: readonly string[]
   readonly pinnedWorktrees?: readonly string[]
   readonly collapsed?: Readonly<Record<string, boolean>>
@@ -129,6 +135,7 @@ export class SidebarIndex {
   private readonly specViews = keyedViews<BandSpecs>('pool.sidebar', 'bandSpecs', compareStructural)
   private readonly bandViews = keyedViews<SidebarBand>('pool.sidebar', 'band', sameBand)
   private readonly activityViews = keyedViews<number>('pool.sidebar', 'projectActivity', Object.is)
+  private readonly laneViews = keyedViews<readonly string[]>('pool.sidebar', 'lane', compareShallow)
   private readonly groupViews = keyedViews<GroupFacts>('pool.sidebar', 'group', compareStructural)
   private get pool() {
     return this.view.pool
@@ -263,6 +270,39 @@ export class SidebarIndex {
     })
   }
 
+  /**
+   * A lane in the chosen task order. Pinned tasks and the closed fold keep
+   * their own orders. Only the lane's own rows are read, and an equal order
+   * keeps its array, so a moved time redraws a band only when a row moves.
+   */
+  private sorted(
+    band: string,
+    lane: 'open' | 'snoozed',
+    ids: readonly string[],
+    sort: SidebarTaskSort = 'manual',
+  ): readonly string[] {
+    if (sort === 'manual' || ids.length < 2) return ids
+    return this.laneViews(`${sort}\u0000${lane}\u0000${band}`, () => {
+      const group = worklistGroups(this.pool).group(band)
+      const current = lane === 'open' ? group.sidebarRowIds : group.sidebarSnoozedIds
+      const at = new Map(current.map((id) => [id, this.taskTime(id, sort)]))
+      // Stable: equal times, and tasks without one, keep the manual order.
+      return [...current].sort((a, b) => (at.get(b) ?? 0) - (at.get(a) ?? 0))
+    })
+  }
+
+  private taskTime(id: string, sort: SidebarTaskSort): number {
+    const model = here(this.pool.issue(id))
+    if (model === undefined) return 0
+    const row = companionOf(model, this.pool)
+    try {
+      return (sort === 'lastSent' ? row.sortSentAt : row.sortActivityAt) ?? 0
+    } catch (error) {
+      if (error !== LOADING) throw error
+      return 0
+    }
+  }
+
   private specValues(state: SidebarState): BandSpecs {
     const repos = projectIndex(this.pool).registered(state)
     const specs = new Map<string, BandSpec>()
@@ -365,8 +405,8 @@ export class SidebarIndex {
       aliases: spec.aliases,
       repoPath: spec.repoPath,
       repoId: spec.repoId,
-      rowIds: rows?.sidebarRowIds ?? NO_IDS,
-      snoozedIds: rows?.sidebarSnoozedIds ?? NO_IDS,
+      rowIds: this.sorted(band, 'open', rows?.sidebarRowIds ?? NO_IDS, state.taskSort),
+      snoozedIds: this.sorted(band, 'snoozed', rows?.sidebarSnoozedIds ?? NO_IDS, state.taskSort),
       closedIds: rows?.sidebarClosedIds ?? NO_IDS,
       foldKey,
       snoozedFoldKey,
@@ -405,6 +445,7 @@ function layoutKey(state: SidebarState): string {
   return JSON.stringify([
     state.projectOrder ?? null,
     state.projectSort ?? null,
+    state.taskSort ?? null,
     state.pinnedRepos ?? null,
     state.pinnedWorktrees ?? null,
     state.collapsed ?? null,

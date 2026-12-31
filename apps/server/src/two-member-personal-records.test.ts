@@ -297,3 +297,26 @@ describe('collaborators are the start and join records, and grant no access', ()
     ).rejects.toThrow(`no session found for ${f.sessions.alice}`)
   })
 })
+
+describe('the last message a member sent to a task (POD-9612)', () => {
+  it('reaches the sender’s own feed, moves with each send, and nobody else’s', async () => {
+    const task = await aliceTask('alice writes to this')
+    const send = async (body: string) =>
+      await (await trpc('alice')).messages.send.mutate({ to: task.id, body } as never)
+    const lastSent = async (name: MemberName) =>
+      (await feedStates(name)).find((row) => row.entityId === task.id)?.lastSentAt
+
+    expect(await lastSent('alice')).toBeUndefined()
+    await send('first')
+    const first = await lastSent('alice')
+    expect(first).toEqual(expect.any(String))
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    await send('second')
+    expect(Date.parse((await lastSent('alice')) as string)).toBeGreaterThan(
+      Date.parse(first as string),
+    )
+    expect(await lastSent('bob')).toBeUndefined()
+    // Writing to a task is not joining it: its records are what they were.
+    expect(await stored('alice', task.id)).toMatchObject({ joinedVia: 'start' })
+  })
+})

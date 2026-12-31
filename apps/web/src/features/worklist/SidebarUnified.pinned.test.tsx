@@ -167,7 +167,7 @@ vi.mock('@/app/store', () => {
     fileTabs: [],
     view: 'workspace',
     setView: vi.fn(),
-    sidebarSettings: { },
+    sidebarSettings: {},
     setSidebarSettings: vi.fn(),
     uiState: ui,
     spawnDraftAgent: vi.fn(),
@@ -222,6 +222,21 @@ describe('SidebarUnified PINNED section (POD-166, R3)', () => {
     const label = screen.getByTestId('pinned-section-label')
     expect(label.textContent).toContain('Pinned')
     expect(section.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('takes a task sort from the menu, keeps it on this device and drops only the project rows’ grips (POD-9612)', async () => {
+    render(<SidebarUnified />)
+    const grip = (label: string) =>
+      rowButton(label).closest('[data-window-row]')?.querySelector('[data-testid="row-grip"]')
+    expect(grip('Plain issue')).toBeTruthy()
+
+    fireEvent.click(screen.getByTestId('task-sort'))
+    fireEvent.click(await screen.findByTestId('task-sort-lastActive'))
+
+    await waitFor(() => expect(screen.getByTestId('task-sort').dataset.sort).toBe('lastActive'))
+    expect(ui.get('podium.sidebar.taskSort')).toBe('lastActive')
+    expect(grip('Plain issue')).toBeFalsy()
+    expect(grip('Pinned issue')).toBeTruthy()
   })
 
   it('keeps folded live rows as direct drag-scope children and starts the gesture', async () => {

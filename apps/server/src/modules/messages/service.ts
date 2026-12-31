@@ -1265,6 +1265,12 @@ export class MessageDeliveryService {
       if (stampsAck && message.inReplyTo) {
         await this.deps.messages.markAcked(scope, message.inReplyTo, id)
       }
+      // The person's own words only: an agent's and an assistant's sends do not count (POD-9612).
+      const { actor } = message.attribution ?? {}
+      const sentTo = input.to.kind === 'issue' ? toId : targetSession?.issueId
+      if (from.kind === 'operator' && actor?.kind === 'user' && !message.delegationRef && sentTo) {
+        await issues.attention.recordSent(scope, asIssueId(sentTo), actor.id, message.createdAt)
+      }
       return true
     })
     if (!stored) {

@@ -280,7 +280,7 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     text: 'issue_id field body source actor on_behalf_of workspace_id',
   },
   issue_user_state: {
-    timestamp: 'read_at tucked_at joined_at assigned_at',
+    timestamp: 'read_at tucked_at joined_at assigned_at last_sent_at',
     text: 'user_id issue_id joined_via assigned_by workspace_id',
   },
   issues: {
