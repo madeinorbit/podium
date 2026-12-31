@@ -309,6 +309,40 @@ describe('cold-start bundled payload source', () => {
     expect(existsSync(request.installDir)).toBe(false)
   })
 
+  it('begins again after a cold start of its own that was cut off (POD-9572)', async () => {
+    const cut = async (platform: NodeJS.Platform, name: string | undefined) => {
+      const { request, lease } = fixture()
+      const staged = `${request.installDir}.prepared`
+      write(join(staged, 'headless/VERSION'), 'half a copy')
+      if (name) write(join(staged, name), '')
+      const result = await prepareDesktopPayloadStartup(request, lease, {
+        inUse: async () => false,
+        validate: async () => {},
+        fence: () => () => {},
+        platform,
+      })
+      return { result, version: readFileSync(join(request.installDir, 'VERSION'), 'utf8'), staged }
+    }
+    for (const [platform, name] of [
+      ['linux', 'desktop-startup'],
+      ['darwin', 'desktop-startup'],
+      // What 0.4.0 left on Windows has no name in it.
+      ['win32', undefined],
+    ] as const) {
+      const { result, version, staged } = await cut(platform, name)
+      expect(result, platform).toMatchObject({ outcome: 'replaced' })
+      expect(version, platform).toBe('0.4.0-edge.1\n')
+      expect(existsSync(staged), platform).toBe(false)
+    }
+    // Another source's preparation still has priority where one can exist.
+    const other = await cut('linux', undefined)
+    expect(other.result).toMatchObject({
+      outcome: 'deferred',
+      reason: 'existing payload preparation has priority',
+    })
+    expect(readFileSync(join(other.staged, 'headless/VERSION'), 'utf8')).toBe('half a copy')
+  })
+
   it('defers an unfinished native self-update until another eligible cold start', async () => {
     const { request, run } = fixture()
     const path = await journal(request.stateDir, 'restarting', '0.1.0', '0.2.0', { native: true })
