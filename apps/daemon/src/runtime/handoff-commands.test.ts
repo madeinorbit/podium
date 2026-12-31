@@ -148,7 +148,7 @@ function kindsOf(
     readBinding: (sessionId) => binding().read(sessionId),
     adoptTransfer: (record, input) => binding().adoptTransfer(record, input),
     adoptObservations: (input) => binding().adoptObservations(input),
-    admitsTargetClaim: (input) => self.store.admitsTargetClaim(input),
+    targetClaimRefusal: (input) => self.store.targetClaimRefusal(input),
     supportsHarness: () => true,
     ...(maxBytes !== undefined ? { maxBytes } : {}),
     lock: { waitMs: 2000 },

@@ -58,6 +58,7 @@ import {
 import { needsBundle, readBaseWork } from '../base-checkout-move'
 import type {
   BindingAdoptObservation,
+  ReturnAdoptionRefusal,
   SessionBindingRecord,
   SessionBindingTransition,
   SessionBindingTransitionOutcome,
@@ -112,7 +113,8 @@ export interface HandoffCommandDeps {
     cwd: string
     worktreePin: string
   }): BindingAdoptObservation[]
-  admitsTargetClaim(input: SessionBindingTransition): Promise<boolean>
+  /** Why this machine would refuse the target claim now; undefined when it admits it. */
+  targetClaimRefusal(input: SessionBindingTransition): Promise<ReturnAdoptionRefusal | undefined>
   /** The live conversation through the driver, when a handle still exists. */
   exportConversation?(
     sessionId: SessionId,
@@ -515,14 +517,11 @@ export function handoffCommandKinds(deps: HandoffCommandDeps): {
       serverDelegation: transfer.serverDelegation,
     }
     // A fenced id (handoff history) is refused before any file lands (POD-7534).
-    if (
-      !(await deps.admitsTargetClaim({
-        ...claimInput,
-        adoption: { ...adoption, observations: [] },
-      }))
-    ) {
-      return failed('refused', { refusal: 'claim-not-admitted' })
-    }
+    const because = await deps.targetClaimRefusal({
+      ...claimInput,
+      adoption: { ...adoption, observations: [] },
+    })
+    if (because) return failed('refused', { refusal: 'claim-not-admitted', because })
     try {
       // The target may never have exported a package: its download needs its own stage folder.
       await mkdir(stageDirFor(home()), { recursive: true, mode: 0o700 })

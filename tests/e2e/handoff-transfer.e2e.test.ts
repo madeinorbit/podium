@@ -604,12 +604,13 @@ it('hands a live worktree session back and forth between independent daemons', a
       // Include only command metadata. The binding and the process output
       // can contain private installation data.
       const failed = legs.find((command) => command?.state === 'failed')
+      const because = failed?.resultJson?.match(/"because":"([a-z-]+)"/)?.[1]
       const why = failed?.resultJson?.match(
         /claim-not-admitted|package-mismatch|transfer-mismatch|dirty|occupied|already exists|not empty|permission denied|worktree|conflict|branch|binding|stale|not found|ENOENT|EACCES/gi,
       )
       expect(
         legs.map((command) => [command?.kind, command?.machineId, command?.state]),
-        `Transfer ${index + 2} ${failed?.kind} ${failed?.reason} ${why?.join(' ')}`,
+        `Transfer ${index + 2} ${failed?.kind} ${failed?.reason} ${why?.join(' ')} ${because ?? ''}`,
       ).toEqual([
         ['handoff.prepare', destination.machineId, 'succeeded'],
         ['handoff.export', previousMachineId, 'succeeded'],

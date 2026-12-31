@@ -76,6 +76,22 @@ interface InventoriedFile {
   committed: InventoriedExport | undefined
 }
 
+/** Why a return adoption over handoff history was refused: a fixed word, never a session fact. */
+export type ReturnAdoptionRefusal =
+  | 'not-a-return-claim'
+  | 'not-handoff-history'
+  | 'machine-not-confirmed'
+  | 'other-machine'
+  | 'other-placement'
+  | 'same-transfer'
+  | 'reconnected'
+  | 'record-changed'
+  | 'receipt-unacknowledged'
+  | 'proof-watch-open'
+  | 'receipt-spooled'
+  | 'process-alive'
+  | 'check-failed'
+
 /** What a return adoption over handoff history was admitted with (POD-7534). */
 interface ReturnAdoptionGate {
   generation: number
@@ -1182,16 +1198,27 @@ export class BindingStore {
    * the write chain runs every check again when the claim itself arrives.
    */
   async admitsTargetClaim(input: SessionBindingTransition): Promise<boolean> {
-    if (!this.isQuarantined(input.sessionId)) return true
+    return (await this.targetClaimRefusal(input)) === undefined
+  }
+
+  /** {@link admitsTargetClaim}, saying which check refuses; undefined when none does. */
+  async targetClaimRefusal(
+    input: SessionBindingTransition,
+  ): Promise<ReturnAdoptionRefusal | undefined> {
+    if (!this.isQuarantined(input.sessionId)) return undefined
     const gate = this.returnAdoptionGate(input)
-    if (!gate) return false
-    return this.serialized(input.sessionId, async () => {
-      try {
-        return await this.returnAdoptionAdmitted(input, gate, await this.read(input.sessionId))
-      } catch {
-        return false
-      }
-    })
+    const refusal =
+      typeof gate === 'string'
+        ? gate
+        : await this.serialized(input.sessionId, async () => {
+            try {
+              return await this.returnAdoptionRefusal(input, gate, await this.read(input.sessionId))
+            } catch {
+              return 'check-failed' as const
+            }
+          })
+    if (refusal) log.warn('a returning session was refused', { reason: refusal })
+    return refusal
   }
 
   private malformedBindings = new Set<SessionId>()
@@ -1392,51 +1419,59 @@ export class BindingStore {
    * other than the one that took the session away. Anything else keeps the
    * history refusal.
    */
-  private returnAdoptionGate(input: SessionBindingTransition): ReturnAdoptionGate | undefined {
-    if (input.event !== 'adopt' || input.role !== 'target' || input.phase !== 'claim') return
-    if (input.machineAccess !== 'allowed' || !input.adoption?.serverDelegation) return
-    if (this.recovery.get(input.sessionId) !== 'retained-handoff-history') return
+  private returnAdoptionGate(
+    input: SessionBindingTransition,
+  ): ReturnAdoptionGate | ReturnAdoptionRefusal {
+    if (input.event !== 'adopt' || input.role !== 'target' || input.phase !== 'claim')
+      return 'not-a-return-claim'
+    if (input.machineAccess !== 'allowed' || !input.adoption?.serverDelegation)
+      return 'not-a-return-claim'
+    if (this.recovery.get(input.sessionId) !== 'retained-handoff-history')
+      return 'not-handoff-history'
     const machineId = this.confirmedMachineId
     const seen = this.inventoriedExports.get(input.sessionId)
     const placement = this.historyPlacements.get(input.sessionId)
     const receiptDir = this.receiptDir
     const probe = this.sourceProcessProbe
-    if (!machineId || !seen || !placement || receiptDir === undefined || !probe) return
-    if (input.toMachineId !== machineId || seen.machineId !== machineId) return
-    if (input.fromMachineId === machineId || input.fromMachineId !== placement) return
-    if (input.transferId.length === 0 || input.transferId === seen.transferId) return
+    if (!machineId || !seen || !placement || receiptDir === undefined || !probe)
+      return 'machine-not-confirmed'
+    if (input.toMachineId !== machineId || seen.machineId !== machineId) return 'other-machine'
+    if (input.fromMachineId === machineId || input.fromMachineId !== placement)
+      return 'other-placement'
+    if (input.transferId.length === 0 || input.transferId === seen.transferId)
+      return 'same-transfer'
     return { generation: this.recoveryGeneration, seen, placement, receiptDir, probe }
   }
 
   /** Second gate, inside the write chain: the same re-read checks as retirement, minus retention. */
-  private async returnAdoptionAdmitted(
+  private async returnAdoptionRefusal(
     input: SessionBindingTransition,
     gate: ReturnAdoptionGate,
     current: SessionBindingRecord | null,
-  ): Promise<boolean> {
+  ): Promise<ReturnAdoptionRefusal | undefined> {
     const stillHistory = () =>
       gate.generation === this.recoveryGeneration &&
       this.recovery.get(input.sessionId) === 'retained-handoff-history' &&
       this.historyPlacements.get(input.sessionId) === gate.placement
-    if (!stillHistory() || !current) return false
+    if (!stillHistory()) return 'reconnected'
     if (
+      !current ||
       current.sessionId !== input.sessionId ||
       !committedSourceExport(current) ||
       current.claimantMachineId !== gate.seen.machineId ||
       current.transfer?.transferId !== gate.seen.transferId ||
       current.transitionHistory.some((entry) => entry.transitionId === input.transitionId)
     )
-      return false
+      return 'record-changed'
     if (
-      retireExportedReceiptDelivery(current).some(
-        (entry) => entry.pendingServerAck !== undefined,
-      ) ||
-      (current.terminalProofWatches?.length ?? 0) > 0 ||
-      (await spooledReceiptNames(gate.receiptDir, input.sessionId)).length > 0
+      retireExportedReceiptDelivery(current).some((entry) => entry.pendingServerAck !== undefined)
     )
-      return false
-    if (await gate.probe(input.sessionId)) return false
-    return stillHistory()
+      return 'receipt-unacknowledged'
+    if ((current.terminalProofWatches?.length ?? 0) > 0) return 'proof-watch-open'
+    if ((await spooledReceiptNames(gate.receiptDir, input.sessionId)).length > 0)
+      return 'receipt-spooled'
+    if (await gate.probe(input.sessionId)) return 'process-alive'
+    return stillHistory() ? undefined : 'reconnected'
   }
 
   /** Lift the history fence for an admitted claim; restore it if that claim aborts. */
@@ -2035,9 +2070,8 @@ export class BindingStore {
    * delegation reference and identity evidence.
    */
   async transition(input: SessionBindingTransition): Promise<SessionBindingTransitionOutcome> {
-    const overHistory = this.isQuarantined(input.sessionId)
-      ? this.returnAdoptionGate(input)
-      : undefined
+    const gate = this.isQuarantined(input.sessionId) ? this.returnAdoptionGate(input) : undefined
+    const overHistory = typeof gate === 'string' ? undefined : gate
     // A recovery the daemon runs by itself (POD-7684) is not held back while a connect's
     // inventory waits for the server: a binding the server then does not confirm is reaped with
     // its process by `reapQuarantined`, as any other is.
@@ -2059,7 +2093,7 @@ export class BindingStore {
       const current = await this.read(input.sessionId)
       // Same refusal as a missing row: a return that fails any re-read check is
       // indistinguishable from one that reached a machine with no history.
-      if (overHistory && !(await this.returnAdoptionAdmitted(input, overHistory, current)))
+      if (overHistory && (await this.returnAdoptionRefusal(input, overHistory, current)))
         return transitionRejected(input.event, 'binding-missing')
       if (current?.transitionHistory.some((entry) => entry.transitionId === input.transitionId)) {
         return { status: 'unchanged', event: input.event, binding: current }

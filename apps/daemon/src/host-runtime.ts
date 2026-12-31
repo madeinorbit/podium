@@ -2772,7 +2772,7 @@ export async function createDaemonHostRuntime(args: {
     readBinding: (sessionId) => ctx.sessionBinding.read(sessionId),
     adoptTransfer: (binding, input) => ctx.sessionBinding.adoptTransfer(binding, input),
     adoptObservations: (input) => ctx.sessionBinding.adoptObservations(input),
-    admitsTargetClaim: (input) => ctx.bindingStore.admitsTargetClaim(input),
+    targetClaimRefusal: (input) => ctx.bindingStore.targetClaimRefusal(input),
     exportConversation: (sessionId, expected) =>
       exportConversationViaDriver(ctx, sessionId, expected),
     archiveTranscript: contractHost.archiveTranscript,
