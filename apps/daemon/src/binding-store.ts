@@ -1165,10 +1165,11 @@ function retireExportedReceiptDelivery(binding: SessionBindingRecord): BindingOb
 
 /**
  * The typed messages of a moved session that are still open HERE (POD-9594). A message typed
- * before the committed move claimed the session went into the program that move stopped: its watch
- * is only an unread history, no daemon can close it while the session is away, and a return takes
- * it along to be read there. Anything typed after the claim, or undated, was typed by something
- * the move did not stop, and still holds.
+ * before the committed move claimed the session went into the program that move stopped, and the
+ * move ends its watch: no daemon can close it while the session is away, and a return does not
+ * take it along, since the history then holds other prompts that could be taken for it. The
+ * message keeps the outcome it has. Anything typed after the claim, or undated, was typed by
+ * something the move did not stop, and still holds.
  */
 function openProofWatches(binding: SessionBindingRecord): TerminalProofWatch[] {
   const watches = binding.terminalProofWatches ?? []
@@ -2448,6 +2449,9 @@ export class BindingStore {
               attemptId: null,
               observationGeneration: adoption.observationGeneration,
               observations,
+              ...(current?.terminalProofWatches
+                ? { terminalProofWatches: openProofWatches(current) }
+                : {}),
               delegation: SessionDelegation.parse(adoption.serverDelegation),
               delegationHistory: current?.delegationHistory ?? [],
               transitionHistory: current?.transitionHistory ?? [],

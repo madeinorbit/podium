@@ -652,6 +652,11 @@ it('hands a live worktree session back and forth between independent daemons', a
         repoPath: destination.repo,
         worktreePath: destinationWorktree,
       })
+      // However unproven a message was when the session left, no machine types it a second time.
+      const typed = [sourceHome, targetHome].flatMap((home) =>
+        records(home).flatMap((entry) => (entry.t === 'submit' ? [entry.prompt] : [])),
+      )
+      expect(typed.filter((prompt, at) => typed.indexOf(prompt) !== at)).toEqual([])
       previousHome = destination.home
       previousWorktree = destinationWorktree
       previousMachineId = destination.machineId

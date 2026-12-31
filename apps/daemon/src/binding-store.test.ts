@@ -2088,8 +2088,42 @@ describe('return handoff over handoff history (POD-7534)', () => {
     expect(await store.targetClaimRefusal(returnClaim())).toBeUndefined()
     expect(await store.transition(returnClaim())).toMatchObject({ status: 'applied' })
     expect(await store.transition(targetStep('commit'))).toMatchObject({ status: 'applied' })
-    // The returned program's history can still prove the message, so the watch comes back with it.
-    expect(await store.terminalProofWatches(moved)).toEqual([typedBefore])
+    // THE WATCH DOES NOT COME BACK. The returned program would read it against a history written
+    // on the other machine too, where the same words sent again would prove this message. With no
+    // watch nothing is reported for it: it stays unconfirmed. A watch never types anything.
+    expect(await store.terminalProofWatches(moved)).toEqual([])
+    expect((await store.read(moved))?.terminalProofWatches).toEqual([])
+  })
+
+  it('does not bring the watch back without a reconnect either', async () => {
+    // No inventory since the export: this return passes no history gate.
+    const root = await tempRoot()
+    const live = await BindingStore.open({ dir: root, now: () => soon })
+    await live.ensureBinding({
+      sessionId: moved,
+      agentKind: 'codex',
+      claimantMachineId: machine,
+      delegation: serverDelegation(moved, alice),
+    })
+    await live.saveTerminalProofWatch(moved, typedBefore)
+    await sourceTransfer(live, 'outbound', machine, destination)
+    expect(live.isQuarantined(moved)).toBe(false)
+    expect(await live.transition(returnClaim())).toMatchObject({ status: 'applied' })
+    expect(await live.transition(targetStep('commit'))).toMatchObject({ status: 'applied' })
+    expect(await live.terminalProofWatches(moved)).toEqual([])
+  })
+
+  it('gives the watch back to the history when the return aborts', async () => {
+    const { store } = await movedRightAfterMessage()
+    expect(await store.transition(returnClaim())).toMatchObject({ status: 'applied' })
+    expect(await store.transition(targetStep('abort'))).toMatchObject({ status: 'applied' })
+    expect((await store.read(moved))?.terminalProofWatches).toEqual([typedBefore])
+    // A second try is admitted as the first was.
+    expect(
+      await store.targetClaimRefusal(
+        returnClaim({ transitionId: 'again:target-claim', transferId: 'again' }),
+      ),
+    ).toBeUndefined()
   })
 
   it('refuses a return while a message typed after the move claim is unproven', async () => {
