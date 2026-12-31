@@ -605,16 +605,17 @@ describe('6: a server restart between the legs', () => {
 })
 
 describe('7, C: the time limits, before and after the hand-over', () => {
-  it('a leg not handed over within two minutes expires: the start fails, the issue is put back', async () => {
+  it('waits for a machine that is off (POD-9621), and expires only after the limit: the start fails, the issue is put back', async () => {
     const r = await makeRegistry()
     const id = await newIssue(r)
     const sessionId = await start(r, id)
     const tid = await transferOf(r, sessionId)
     const pending = (await r.store.issues.getIssue(id))?.worktreePendingSince
     expect(pending).toEqual(expect.any(String))
-    // Within the limit: nothing expires.
+    // A day later nothing has expired.
     await r.store.transact(
-      async () => await expireDueCommands(r.store, 100, { now: () => Date.now() + 60_000 }),
+      async () =>
+        await expireDueCommands(r.store, 100, { now: () => Date.now() + 24 * 60 * 60_000 }),
     )
     expect(await waitsOn(r, sessionId)).toBe(branchLegId.tips(tid, 1))
     await r.store.transact(

@@ -528,6 +528,57 @@ describe('sessions.create is an adapter onto the effect', () => {
     expect(launches.length).toBeGreaterThan(0)
   })
 
+  it('starts and filed tasks of one project at the same moment each get their own number (POD-9620)', async () => {
+    const o = await makeOracle()
+    await o.store.repos.addRepo('/p', o.store.hostMachine!.id)
+    const launches = Array.from({ length: 4 }, () => ({
+      effectId: mintDeviceId('eff_'),
+      sessionId: newSessionId(),
+      issueId: asIssueId(`iss_${crypto.randomUUID()}`),
+    }))
+    const { crud, reports } = o.reg.issues
+
+    const [filed] = await Promise.all([
+      Promise.all(
+        ['a', 'b', 'c', 'd'].map(
+          async (title) =>
+            await crud.create(reports.store.serverWriter, {
+              repoPath: '/p',
+              title,
+              startNow: false,
+            }),
+        ),
+      ),
+      ...launches.map(async ({ effectId, sessionId, issueId }) =>
+        appliedReply(
+          await submit(
+            o,
+            launchEnvelope(
+              effectId,
+              sessionId,
+              {
+                agentKind: 'claude-code',
+                cwd: '/p',
+                draftIssue: { repoPath: '/p', issueId },
+                initialPrompt: 'work on it',
+              },
+              `l-${effectId}`,
+            ),
+          ),
+        ),
+      ),
+    ])
+
+    for (const { effectId } of launches) {
+      expect(await settled(o, effectId)).toMatchObject({ status: 'succeeded' })
+    }
+    const drafts = await Promise.all(
+      launches.map(async ({ issueId }) => await o.store.issues.getIssue(issueId)),
+    )
+    const seqs = [...filed.map((issue) => issue.seq), ...drafts.map((issue) => issue?.seq ?? 0)]
+    expect(seqs.toSorted((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
+  })
+
   it("a legacy create's browser files are held, named by id in the record, and land on the draft", async () => {
     // LEGACY(remove-after: 2027-01): pre-chat-upload web clients (POD-6601).
     const o = await makeOracle()

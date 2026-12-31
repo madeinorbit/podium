@@ -7,11 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0-edge.5] - 2026-12-31
+
 **Chats you can rely on: Podium keeps every conversation itself and tells you correctly what each agent is doing. Also new: a reworked phone web app.**
 
 ### Added
 - **Chats that stay readable when the machine is off.** Podium now shows chats from your server, which also keeps their images and the full output of commands. Older chats are copied over in the background.
-- **Work waits for an offline machine.** Press "Start work" on a task whose machine is off: the task says what it waits for, and the agent starts by itself when the machine is back.
+- **Work waits for an offline machine.** In the web app, press "Start work" on a task whose machine is off: the task says what it waits for, and the agent starts by itself when the machine is back, up to a week later.
 - **A shell on the phone.** Open the shell of a task's folder from the chat, task and flight deck menus.
 - **More for headless agents** (Settings → Labs). The chat shows their thinking and the answer while they are being written, on the phone too. When Codex asks to use a tool, allow or decline it right there.
 - **The `podium` command on every machine.** Sign in once with `podium auth login`, and it works on machines that are only connected to your server.
@@ -31,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Claude's short progress updates** show in the chat again.
 - **Large screenshots** no longer cut off a Claude chat without an error.
 - **Messages to Claude** are no longer marked as unconfirmed although they arrived, and are never typed into one of its open questions, which could compact the conversation.
+- **Starting a task while an agent creates one** in the same project no longer fails.
 - **A link to a chat** opens that chat, also when another one was open before.
 - **Stop right after sending** stops the agent. Before, the chat could look stopped while the agent worked on.
 - **Continue and auto-continue** work again for a terminal session that stopped on an error.
@@ -47,7 +50,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The first start takes longer** (about a minute for a 2 GB database on a small server with an SSD) and needs free disk of about 2.5× `podium.db`; with less, the update stops and 0.4.0 keeps running.
 - **Back up `~/.config/podium/vault-default.key` with the database.** From now on the server does not start without it.
 - **Update every app.** The website updates with the server. If the phone web app then says "Sync unreadable", reload the page once. Desktop and phone apps from 0.4.0 stop with "Update Podium" until they are updated. Machines on 0.3.1 or 0.4.0 stay connected and can be updated from the update panel.
-- **Windows desktop app with its own server:** after "Restart Podium", quit the app once more and open it again. Only that start brings the server to 0.5.0; it can take two minutes.
+- **Windows desktop app with its own server:** after "Restart Podium", quit the app once more and open it again. Only that start brings the server to 0.5.0. It usually takes a few seconds, on a slow computer minutes, and no window shows until it is done.
 - **Update the server and its machines together**, with "Update now". A machine updated alone cannot be used until the server is on 0.5.0 too. A machine that was off is updated under Settings → Updates once it is back.
 - **Let working agents finish first.** This update still interrupts headless Claude chats; later ones no longer do.
 - **Leave machines switched on afterwards** until their older chats are copied to the server; a chat says so while messages are missing. The server's data folder grows, because it now holds your chats.

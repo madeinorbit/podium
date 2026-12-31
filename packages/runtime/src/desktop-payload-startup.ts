@@ -9,6 +9,7 @@ import {
   readlinkSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from 'node:fs'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
@@ -323,6 +324,21 @@ function completedPredecessor(roots: string[], installDir: string, installed: st
   })
 }
 
+/** Names a preparation as this start's own, inside its folder. */
+const OWN_PREPARATION = 'desktop-startup'
+
+/**
+ * Whether an existing preparation was left by an earlier cold start that was cut off: the app ends
+ * one that takes too long, or the computer went down. It was never activated and nobody else can be
+ * at work on it (the caller holds the installation exclusively), so the next start begins again.
+ * Kept, it stopped every later one, and the old server stayed for good (POD-9572). On Windows no
+ * other source exists, since fleet updates carry no Windows payload; builds before 0.5.0 left
+ * theirs without the name.
+ */
+function ownLeftover(staged: string, platform: NodeJS.Platform): boolean {
+  return platform === 'win32' || existsSync(join(staged, OWN_PREPARATION))
+}
+
 /**
  * The native caller holds the lease until it has switched to shared usage and
  * started its parent. Callers outside Tauri must supply an actually held lease.
@@ -365,7 +381,8 @@ export async function prepareDesktopPayloadStartup(
     return undefined
   }
   // Never consume or discard another source's preparation, even without a readable journal.
-  if (existsSync(staged)) return deferred('existing payload preparation has priority')
+  if (existsSync(staged) && !ownLeftover(staged, platform))
+    return deferred('existing payload preparation has priority')
   const installed = installedPayloadVersion(installDir)
   const version = installedPayloadVersion(request.seed)
   let phase = 'local state inspection'
@@ -433,7 +450,9 @@ export async function prepareDesktopPayloadStartup(
       return deferred('legacy installation execution cannot be excluded')
     }
     try {
+      rmSync(staged, { recursive: true, force: true })
       mkdirSync(staged, { mode: 0o700 })
+      writeFileSync(join(staged, OWN_PREPARATION), '')
       const replacement = join(staged, 'headless')
       cpSync(seed, replacement, { recursive: true, dereference: false })
       if (process.platform === 'darwin') {
