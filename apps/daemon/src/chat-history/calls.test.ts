@@ -69,6 +69,9 @@ describe('history backfill calls', () => {
     const older = client.newestOf(s)
     client.answer({ ...list, requestId: 'q2' })
     await expect(older).resolves.toBeUndefined()
+    const refused = client.newestOf(s)
+    client.answer({ ...list, requestId: 'q3', ok: false, reason: 'not here' })
+    await expect(refused).rejects.toThrow('not here')
   })
 
   test('a problem goes only to a server that reads it; an older one gets no frame (POD-9195)', async () => {

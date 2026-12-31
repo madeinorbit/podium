@@ -65,7 +65,7 @@ export class ChatHistoryCalls {
 
   /**
    * The newest item the server stored of a session (POD-9567): undefined from a server that does
-   * not know the question, or could not answer it.
+   * not know the question. Rejects when it could not answer it.
    */
   async newestOf(
     sessionId: SessionId,
@@ -81,7 +81,8 @@ export class ChatHistoryCalls {
       'chatHistoryList',
       signal,
     )) as ChatHistoryListMessage
-    return answer.ok ? answer.newest : undefined
+    if (!answer.ok) throw new Error(answer.reason ?? 'the server could not answer')
+    return answer.newest
   }
 
   result(

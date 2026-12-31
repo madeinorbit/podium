@@ -7,7 +7,7 @@ import type { AgentSessionHandle, ReadOnOutcome, ReadOnStart } from '@podium/har
 import type { SessionId } from '@podium/model'
 import type { ChatHistoryListMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
-import { createSessionItemFlow } from './session-item-flow'
+import { ASKS_AT_ONCE, createSessionItemFlow } from './session-item-flow'
 
 const S = 's1' as SessionId
 const place = { key: 'k8', cursor: 'c:8', fingerprint: 'assistant:1:x', ts: '2026-12-31T00:00:00Z' }
@@ -98,7 +98,7 @@ describe('where a session goes on', () => {
 
   it.each([
     ['a server that does not know the question', undefined],
-    ['no answer in time', new Error('aborted')],
+    ['a server that could not answer', new Error('refused')],
   ])('%s changes nothing, and the next link asks again', async (_what, answer) => {
     const w = world({ own, answers: [answer, { place }] })
     await w.flow.adopted(w.handle)
@@ -127,6 +127,46 @@ describe('where a session goes on', () => {
     await w.flow.adopted(w.handle)
     await w.settled()
     expect(w.state.checked).toBe(false)
+  })
+
+  it('asks for a few sessions at a time, and lets the rest go when the server does not answer', async () => {
+    const answers: ((answer: ChatHistoryListMessage['newest']) => void)[] = []
+    const released: string[] = []
+    const checked = new Set<string>()
+    const flow = createSessionItemFlow(
+      {
+        startFor: () => end,
+        markStarted: () => {},
+        advance: () => {},
+        checked: () => false,
+        markChecked: (id) => void checked.add(id),
+      },
+      {
+        linked: () => true,
+        newestOf: async () => await new Promise((resolve) => answers.push(resolve)),
+        hold: {
+          ask: () => {},
+          fill: () => {},
+          filled: () => true,
+          release: (id) => released.push(id),
+          settle: () => {},
+        },
+      },
+    )
+    for (let n = 0; n < 10; n++)
+      await flow.adopted({
+        binding: { sessionId: `s${n}`, driver: 'd', family: 'terminal' },
+        readOn: async () => ({ kind: 'end' }),
+      } as unknown as AgentSessionHandle)
+    expect(answers).toHaveLength(ASKS_AT_ONCE)
+    answers[0]!({})
+    await vi.waitFor(() => expect(answers).toHaveLength(ASKS_AT_ONCE + 1))
+    expect([...checked]).toEqual(['s0'])
+    // One answer shows a server that does not know the question.
+    answers[1]!(undefined)
+    await vi.waitFor(() => expect(released).toHaveLength(7))
+    expect(answers).toHaveLength(ASKS_AT_ONCE + 1)
+    expect([...checked]).toEqual(['s0'])
   })
 
   it('leaves the other drivers’ sessions as they were', async () => {

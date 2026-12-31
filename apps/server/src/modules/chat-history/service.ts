@@ -64,8 +64,9 @@ export const CHAT_HISTORY_COPY_WAIT_MS = 10 * 60 * 1000
 /** A pass of a machine's backfill reports many sessions: the fill from the raw copy starts after. */
 const CHAT_HISTORY_FROM_COPY_DELAY_MS = 60 * 1000
 
-/** How many of a session's newest events are looked through for its newest item (see newestOf). */
-const NEWEST_ITEM_EVENTS = 512
+/** How many of a session's newest events are looked through for its newest item (see newestOf):
+ *  a few first, since a machine asks for every session it holds right after an update. */
+const NEWEST_ITEM_EVENTS = [32, 512]
 /** The longest cursor the answer names; the key finds the item without it. */
 const CURSOR_MAX = 2048
 
@@ -264,12 +265,16 @@ export class ChatHistoryService {
     let newest = stored?.item
     // The copy numbers what it brings from 0 down; a row above is the live path's, and newer.
     if ((stored === undefined || stored.seq < 1) && (await this.copying()))
-      newest =
-        (await store.events.listRuntimeEvents(sessionId, NEWEST_ITEM_EVENTS))
+      for (const events of NEWEST_ITEM_EVENTS) {
+        const logged = (await store.events.listRuntimeEvents(sessionId, events))
           .flatMap((event) =>
             event.t === 'item' && event.item.kind === 'complete' ? [event.item.item] : [],
           )
-          .at(-1) ?? newest
+          .at(-1)
+        if (!logged) continue
+        newest = logged
+        break
+      }
     const place = newest && placeOf(newest)
     return place ? { place } : {}
   }

@@ -22,7 +22,8 @@
  * first; all of them come from the agent's one file and are stored once, by key.
  *
  * A server that does not know the question, or takes longer than `ASK_MAX_MS`, changes nothing:
- * the messages go, and the session is checked at a later link. By then the server may have newer
+ * the messages go, of the sessions still in line too ({@link ASKS_AT_ONCE} are asked about at a
+ * time), and they are checked at a later link. By then the server may have newer
  * messages than the missing ones, which are not sent out of their order.
  *
  * The other drivers name an item differently live and in their history (codex's rollout), so the
@@ -42,10 +43,16 @@ import type { ItemPositionStore } from '../db'
 
 const log = createLogger('daemon:session-items')
 
+/** Questions on their way at once: after an update a machine asks for every session it holds. */
+export const ASKS_AT_ONCE = 4
+/** The longest a session's messages wait for its turn to be asked about, and for the answer. */
+export const CHECK_MAX_MS = 30_000
+
 /** The server's side of a session's chat, asked over the link. */
 export interface ServerChat {
   linked(): boolean
-  /** Undefined when the server does not say. Rejects when `signal` aborts. */
+  /** Undefined from a server that does not know the question. Rejects when it could not answer
+   *  for this session, or when `signal` aborts. */
   newestOf(sessionId: SessionId, signal: AbortSignal): Promise<ChatHistoryListMessage['newest']>
   readonly hold: Pick<ChatHold, 'ask' | 'fill' | 'filled' | 'release' | 'settle'>
 }
@@ -115,6 +122,37 @@ export function createSessionItemFlow(
     return outcome
   }
 
+  /** This link's server did not answer: nobody else is held back to ask it. */
+  let silent = false
+  let asks = 0
+  const line: (() => void)[] = []
+
+  /** Ask in turn. Undefined when there is nothing to learn on this link. */
+  const askInTurn = async (
+    chat: ServerChat,
+    sessionId: SessionId,
+  ): Promise<ChatHistoryListMessage['newest']> => {
+    const since = performance.now()
+    if (asks >= ASKS_AT_ONCE) await new Promise<void>((resolve) => line.push(resolve))
+    asks += 1
+    try {
+      if (silent || performance.now() - since > CHECK_MAX_MS - ASK_MAX_MS) return undefined
+      const signal = AbortSignal.timeout(ASK_MAX_MS)
+      try {
+        const newest = await chat.newestOf(sessionId, signal)
+        if (!newest) silent = true
+        return newest
+      } catch (error) {
+        if (signal.aborted) silent = true
+        else log.warn('session items: the server could not answer', { sessionId, err: error })
+        return undefined
+      }
+    } finally {
+      asks -= 1
+      line.shift()?.()
+    }
+  }
+
   /** Ask the server where the chat stands, and send what it is missing. */
   const check = async (chat: ServerChat, sessionId: SessionId): Promise<void> => {
     const entry = unchecked.get(sessionId)
@@ -122,9 +160,7 @@ export function createSessionItemFlow(
     entry.asking = true
     chat.hold.ask(sessionId)
     try {
-      const newest = await chat
-        .newestOf(sessionId, AbortSignal.timeout(ASK_MAX_MS))
-        .catch(() => undefined)
+      const newest = await askInTurn(chat, sessionId)
       if (!newest) {
         log.debug('session items: the server did not say where the chat stands', { sessionId })
         return
@@ -155,18 +191,18 @@ export function createSessionItemFlow(
     },
     async adopted(handle) {
       const { sessionId, driver, family } = handle.binding
-      const asks = server !== undefined && !positions.checked(sessionId)
+      const toCheck = server !== undefined && !positions.checked(sessionId)
       if (!handle.readOn) {
         // Items the harness wrote while no daemon watched it are not sent: outbox only.
         log.info('session items: no read-on for this driver', { sessionId, driver })
-        if (asks) server.hold.settle(sessionId)
+        if (toCheck) server.hold.settle(sessionId)
         return undefined
       }
       const first = read(handle, positions.startFor(sessionId))
-      if (asks && family === 'terminal') {
+      if (toCheck && family === 'terminal') {
         unchecked.set(sessionId, { handle, first, asking: false })
         if (server.linked()) void check(server, sessionId)
-      } else if (asks) {
+      } else if (toCheck) {
         await first
         positions.markChecked(sessionId)
         server.hold.settle(sessionId)
@@ -174,6 +210,7 @@ export function createSessionItemFlow(
       return await first
     },
     linkUp() {
+      silent = false
       if (server) for (const sessionId of unchecked.keys()) void check(server, sessionId)
     },
   }
