@@ -62,6 +62,7 @@ import {
   SCHEMA_FLOOR_TABLE,
   SCHEMA_LEVEL,
 } from './schema-window'
+import { exportSuperagentChats } from './superagent-export'
 
 const log = createLogger('server:migrations')
 
@@ -285,6 +286,9 @@ export function* drizzleMigrationSteps(
     const snapshot = previous ?? (yield* backupDatabaseSteps(db, filePath, label))
     if (previous) log.info('reusing identical migration backup', { path: snapshot })
     bootStage('backup', backupStarted)
+    if (snapshot && pending.some((m) => m.name === '20261205162356_remove-superagent')) {
+      exportSuperagentChats(db, filePath, snapshot)
+    }
     // The published seed was consumed; this removes what a killed old server left.
     discardBackupSeed(filePath)
   } else if (filePath !== undefined) {

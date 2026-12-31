@@ -1496,6 +1496,11 @@ export const NON_CLASS_WRITE_SITES: readonly { readonly file: string; readonly r
         'Opens and migrates the container of the already classified database tables; physical database lifecycle owns no second classification of their rows.',
     },
     {
+      file: 'apps/server/src/migrations/superagent-export.ts',
+      reason:
+        'Exports retired Superagent conversations to user-readable Markdown on upgrade. The server never reads the files back as product state.',
+    },
+    {
       file: 'apps/server/src/modules/server-transfer/operation.ts',
       reason:
         'Writes optional crash-boundary evidence markers for the isolated transfer probe; the underlying transfer journal and database retain their own existing classifications.',
