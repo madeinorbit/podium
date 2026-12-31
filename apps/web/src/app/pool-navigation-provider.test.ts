@@ -107,6 +107,39 @@ describe('web pool navigation', () => {
     }
   })
 
+  // The pool holds only the restored task then: a link's task must not read as absent, or the
+  // link lands in a workspace of its own that the real one replaces (POD-9586).
+  it('answers loading, never absent, for what a restored workspace has not loaded yet', async () => {
+    const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) })
+    const setNavigationProvider = vi.fn()
+    const runtime = { isDisposed: false, setNavigationProvider } as never
+    const keyOf = (id: string) =>
+      resolvedWorkspaceKey({
+        navigation: setNavigationProvider.mock.lastCall![0],
+        selectedIssueId: asIssueId(id),
+        selectedWorktree: null,
+      })
+    const rows = [issue('restored'), issue('root'), issue('linked', { parentId: 'root' })].map(
+      (value) => ({ kind: 'issue' as const, id: value.id, value }),
+    )
+    try {
+      pool.apply({ type: 'replace', rows: rows.slice(0, 1) })
+      const stop = panePoolScreen.prepare!(runtime)
+      await panePoolScreen.attachSelected!(runtime, pool, 'restored')
+      expect(keyOf('restored')).toBe('mission:restored')
+      expect(keyOf('linked')).toBe(NAVIGATION_LOADING)
+      expect(setNavigationProvider.mock.lastCall![0].session('linked-chat')).toBe(
+        NAVIGATION_LOADING,
+      )
+      pool.apply({ type: 'replace', rows })
+      await panePoolScreen.attach!(runtime, pool)
+      expect(keyOf('linked')).toBe('mission:root')
+      if (stop) stop()
+    } finally {
+      pool.dispose()
+    }
+  })
+
   it('counts legacy membership entries even on memo hits and direct session indexing', () => {
     const rows = [{ id: asIssueId('root'), stage: 'backlog' as const, archived: false }],
       sessions: SessionView[] = []
@@ -463,11 +496,18 @@ describe('web pool navigation', () => {
       issue('unrelated', { updatedAt: outside }),
     ]
     const seats = [
-      { sessionId: 'owner', issueId: 'root', turnFinishedAt: stamp, agentState: { state: 'idle', since: stamp, turnFinishedAt: stamp }, cwd: '/repo' },
+      {
+        sessionId: 'owner',
+        issueId: 'root',
+        turnFinishedAt: stamp,
+        agentState: { state: 'idle', since: stamp, turnFinishedAt: stamp },
+        cwd: '/repo',
+      },
       {
         sessionId: 'archived-seat',
         issueId: 'archived-owner',
-        turnFinishedAt: later, agentState: { state: 'idle', since: later, turnFinishedAt: later },
+        turnFinishedAt: later,
+        agentState: { state: 'idle', since: later, turnFinishedAt: later },
         archived: true,
         status: 'exited',
         stoppedAt: later,
@@ -476,10 +516,16 @@ describe('web pool navigation', () => {
       {
         sessionId: 'headless-seat',
         issueId: 'leaf',
-        turnFinishedAt: later, agentState: { state: 'idle', since: later, turnFinishedAt: later },
+        turnFinishedAt: later,
+        agentState: { state: 'idle', since: later, turnFinishedAt: later },
         cwd: '/repo',
       },
-      { sessionId: 'cwd-only', turnFinishedAt: outside, agentState: { state: 'idle', since: outside, turnFinishedAt: outside }, cwd: '/repo' },
+      {
+        sessionId: 'cwd-only',
+        turnFinishedAt: outside,
+        agentState: { state: 'idle', since: outside, turnFinishedAt: outside },
+        cwd: '/repo',
+      },
     ] as SessionView[]
     const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) }, undefined, {
       load: () => undefined,

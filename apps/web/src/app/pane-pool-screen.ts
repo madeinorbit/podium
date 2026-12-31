@@ -26,6 +26,9 @@ async function attachNavigation(runtime: ClientRuntime, pool: MobxPool, rootId?:
       : {
           ...provider,
           // Outside this admitted mission, a partial graph establishes no absence.
+          // A task read as absent would land a chat link in a workspace of its own (POD-9586).
+          issue: (id) => provider.issue(id) ?? NAVIGATION_LOADING,
+          session: (id) => provider.session(id) ?? NAVIGATION_LOADING,
           missionRoot(id) {
             const root = provider.missionRoot(id)
             return root === rootId ? root : NAVIGATION_LOADING
