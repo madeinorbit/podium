@@ -46,7 +46,11 @@ export function runsInMachineChild(path: string): boolean {
   return PROCEDURES.has(path) || FAMILIES.some((family) => path.startsWith(family))
 }
 
-/** The tRPC path of a call to the child: one procedure, never a batch. */
+/**
+ * The tRPC path of a call to the child: one procedure. A mutation without input goes as a batch
+ * of one: tRPC reads the body of every JSON POST, an empty one is no JSON, and `null` is an
+ * input (POD-9598). In a batch the input is simply not there.
+ */
 export function machineChildCallPath(call: MachineChildCall): {
   path: string
   method: 'GET' | 'POST'
@@ -59,7 +63,9 @@ export function machineChildCallPath(call: MachineChildCall): {
       method: 'GET',
     }
   }
-  return { path: `/trpc/${call.path}`, method: 'POST', body: input ?? '' }
+  if (input === undefined)
+    return { path: `/trpc/${call.path}?batch=1`, method: 'POST', body: '{}' }
+  return { path: `/trpc/${call.path}`, method: 'POST', body: input }
 }
 
 const RESTARTING = 'The server is restarting its machine process. Try again in a moment.'
@@ -70,6 +76,8 @@ export async function machineChildAnswer(answer: Response): Promise<unknown> {
   let body: unknown
   try {
     body = JSON.parse(text)
+    // A batch of one answers with a list of one.
+    if (Array.isArray(body)) body = body[0]
   } catch {
     body = undefined
   }
