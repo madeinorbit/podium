@@ -228,7 +228,7 @@ esac
 SH
 chmod +x "$AUTHBIN/curl"
 rm -rf "$HOME/.local/share/podium" "$HOME/.local/bin/podium" "$PODIUM_STATE_DIR" "$WORK/curl.log"
-env PATH="$AUTHBIN:$PATH" GH_TOKEN="gh_testtoken" PODIUM_CURL_LOG="$WORK/curl.log" sh "$ROOT/install.sh" --channel edge
+env PATH="$AUTHBIN:$PATH" GITHUB_TOKEN= GH_TOKEN="gh_testtoken" PODIUM_CURL_LOG="$WORK/curl.log" sh "$ROOT/install.sh" --channel edge
 grep -F 'Authorization: Bearer gh_testtoken' "$WORK/curl.log" >/dev/null || { echo "FAIL: authenticated install did not send GitHub token"; exit 1; }
 
 echo "== primary outage fetches the artifact/signature pair from the mirror =="
@@ -263,7 +263,7 @@ esac
 SH
 chmod +x "$MIRRORBIN/curl"
 rm -rf "$HOME/.local/share/podium" "$HOME/.local/bin/podium" "$PODIUM_STATE_DIR"
-env -u PODIUM_INSTALL_BASE PATH="$MIRRORBIN:$PATH" GH_TOKEN=gh_testtoken \
+env -u PODIUM_INSTALL_BASE PATH="$MIRRORBIN:$PATH" GITHUB_TOKEN= GH_TOKEN=gh_testtoken \
   PODIUM_MIRROR_TEST_LOG="$WORK/mirror.log" PODIUM_MIRROR_TEST_REL="$REL" \
   PODIUM_STUB_LOG="$LOG" sh "$ROOT/install.sh"
 test "$(wc -l < "$WORK/mirror.log")" -eq 3 || { echo "FAIL: origin retry loop"; exit 1; }
