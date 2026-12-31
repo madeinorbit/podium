@@ -388,6 +388,7 @@ export function* drizzleMigrationSteps(
     }
     throw error
   }
+  if (applied.size > 0) reportLifecycleProgress('migrations committed')
   record?.(pending.map((m) => m.name))
   if (snapshot !== undefined) forgetUpdateInBackup(snapshot)
   if (pending.some((m) => m.name === '20260917185720_session-delegation-record')) {
@@ -508,11 +509,22 @@ const REBUILD_DONE = /^\s*ALTER TABLE [`"]__new_(\w+)[`"] RENAME TO /i
 const REBUILD_START = /CREATE TABLE [`"]__new_\w+[`"]/gi
 
 /**
+ * A statement that reads or rewrites a table's rows, and so can take long on a large install. A
+ * migration's header comment stands in front of its first statement.
+ */
+const DATA_STATEMENT =
+  /^(?:\s|--[^\n]*(?:\n|$))*(?:WITH|INSERT|REPLACE|UPDATE|DELETE|ALTER\s+TABLE\s+\S+\s+DROP\s+COLUMN)\s/i
+
+/**
  * ONE PROGRESS LINE PER REBUILT TABLE (POD-6959 design 2.6, P-OD1). A rebuild migration holds
  * the boot for as long as copying its tables takes, minutes on a large install, so the log says
  * how far it is. The migrator prepares each statement through the client's `query`, so the
  * client handed to drizzle is watched for the rename that ends each rebuild; the copy before it
- * has run by then. Nothing is watched when no pending migration rebuilds a table.
+ * has run by then.
+ *
+ * A WORD BEFORE EVERY STATEMENT THAT TOUCHES ROWS (POD-9505). The supervisor ends an update after
+ * 90 s without one, so the longest silence is the longest single statement: a migration over a table
+ * that grows with use splits its work into several. Nothing is reported while a new database is built.
  */
 function reportingRebuilds<TClient extends object>(
   client: TClient,
@@ -526,6 +538,7 @@ function reportingRebuilds<TClient extends object>(
   // how long they took, so the time is not counted against the table rebuilt next.
   let indexes = 0
   let indexSteps = 0
+  let dataSteps = 0
   return new Proxy(client, {
     get(target, property) {
       const value = Reflect.get(target, property, target) as unknown
@@ -548,6 +561,9 @@ function reportingRebuilds<TClient extends object>(
           last = now
           indexes = 0
         }
+        if (DATA_STATEMENT.test(sql)) reportLifecycleProgress(`migration data ${++dataSteps}`)
+        // The commit waits until everything written is on the disk.
+        if (sql === 'COMMIT') reportLifecycleProgress('migration commit')
         const rebuilt = REBUILD_DONE.exec(sql)?.[1]
         if (rebuilt !== undefined) {
           done += 1

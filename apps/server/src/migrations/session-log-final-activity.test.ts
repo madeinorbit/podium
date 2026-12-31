@@ -5,14 +5,17 @@
  * records in a stage that was removed: they get the one the tasks got.
  */
 import { FeedChange } from '@podium/protocol'
+import { reportLifecycleProgress } from '@podium/runtime/lifecycle-channel'
 import { openDatabase } from '@podium/runtime/sqlite'
 import postgres from 'postgres'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { emptyPgTestDatabase, testStoreEngine } from '../test-support/pg-test-database'
 import { runDrizzleMigrations } from '.'
 import { DRIZZLE_MIGRATIONS } from './drizzle-manifest.generated'
 import { migratePg } from './pg'
 import { PG_MIGRATIONS } from './pg/manifest.generated'
+
+vi.mock('@podium/runtime/lifecycle-channel', () => ({ reportLifecycleProgress: vi.fn() }))
 
 const CREATED = '2026-12-01T09:00:00.000Z'
 const ACTIVE = '2026-12-01T10:00:00.000Z'
@@ -101,6 +104,98 @@ describe('the migrations of logged records', () => {
     } finally {
       db.close()
     }
+  })
+
+  // SQLite does the session records in parts, so that no single statement keeps an update silent.
+  describe('the parts of the session records', () => {
+    const cut = cutOf(DRIZZLE_MIGRATIONS, 'session-log-final-activity')
+    const parts = DRIZZLE_MIGRATIONS[cut]!.sql.split('--> statement-breakpoint')
+    const RANGE = /rowid >= .*\n {2}AND rowid < .*\n {2}AND /
+    /** The one statement the parts stand for. */
+    const whole = parts[0]!.replace(RANGE, '')
+    const open = () => {
+      const db = openDatabase(':memory:')
+      runDrizzleMigrations(db, DRIZZLE_MIGRATIONS.slice(0, cut))
+      return db
+    }
+    const span = (from: number, to: number) =>
+      Array.from({ length: to - from + 1 }, (_, n) => from + n)
+
+    it('are one statement but for their range, and read only that', () => {
+      expect(parts).toHaveLength(16)
+      for (const part of parts) {
+        expect(part).toMatch(RANGE)
+        expect(part.slice(part.indexOf('UPDATE')).replace(RANGE, '').trim()).toBe(
+          whole.slice(whole.indexOf('UPDATE')).trim(),
+        )
+      }
+      const db = open()
+      try {
+        for (const part of parts) {
+          const plan = db.prepare(`EXPLAIN QUERY PLAN ${part}`).all() as { detail: string }[]
+          expect(plan[0]!.detail).toBe(
+            'SEARCH changes USING INTEGER PRIMARY KEY (rowid>? AND rowid<?)',
+          )
+        }
+      } finally {
+        db.close()
+      }
+    })
+
+    it.each([
+      { name: 'an empty log', seqs: [] },
+      { name: 'one record', seqs: [7] },
+      { name: 'fewer records than parts', seqs: [3, 4, 90] },
+      { name: 'a log without gaps', seqs: span(1, 333) },
+      { name: 'a log with gaps', seqs: [...span(5, 40), 77, ...span(1_000, 1_100), 2_000_000_000] },
+    ])('write what the one statement writes: $name', ({ seqs }) => {
+      const [split, single] = [open(), open()]
+      const read = (db: typeof split) =>
+        db.prepare('SELECT rowid AS id, * FROM changes ORDER BY rowid').all() as {
+          entity: string
+          payload: string | null
+        }[]
+      try {
+        for (const db of [split, single]) {
+          const log = db.prepare(
+            "INSERT INTO changes (rowid, workspace_id, seq, entity, entity_id, op, payload, event_time) VALUES (?, 'ws-a', ?, ?, 's', ?, ?, 0)",
+          )
+          seqs.forEach((seq, n) => {
+            const row = ROWS[(n * 7) % ROWS.length]!
+            log.run(seq, seq, row.entity, row.op, row.before && JSON.stringify(row.before))
+          })
+        }
+        runDrizzleMigrations(split, DRIZZLE_MIGRATIONS.slice(0, cut + 1))
+        single.exec(whole)
+        const rows = read(split)
+        expect(rows).toEqual(read(single))
+        expect(rows).toHaveLength(seqs.length)
+        expect(
+          rows.every(
+            (r) => r.entity !== 'session' || !r.payload || readable(JSON.parse(r.payload)),
+          ),
+        ).toBe(true)
+      } finally {
+        split.close()
+        single.close()
+      }
+    })
+
+    it('report to the supervisor before each', () => {
+      const db = open()
+      try {
+        vi.mocked(reportLifecycleProgress).mockClear()
+        runDrizzleMigrations(db, DRIZZLE_MIGRATIONS.slice(0, cut + 1))
+        // The parts, the ledger's row and the commit.
+        expect(vi.mocked(reportLifecycleProgress).mock.calls.map(([stage]) => stage)).toEqual([
+          ...span(1, 17).map((n) => `migration data ${n}`),
+          'migration commit',
+          'migrations committed',
+        ])
+      } finally {
+        db.close()
+      }
+    })
   })
 
   describe.runIf(testStoreEngine() === 'pg')('on Postgres', () => {

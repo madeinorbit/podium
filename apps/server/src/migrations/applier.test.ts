@@ -62,7 +62,7 @@ function tmpDbFile(name: string): string {
 }
 
 describe('runDrizzleMigrations', () => {
-  it('reports distinct lifecycle stages for rebuilt tables and indexes', () => {
+  it('reports distinct lifecycle stages for rebuilt tables, indexes and statements over rows', () => {
     const db = openDatabase(':memory:')
     try {
       runDrizzleMigrations(db, [A])
@@ -80,9 +80,14 @@ describe('runDrizzleMigrations', () => {
       }
       runDrizzleMigrations(db, [A, rebuild])
       expect(vi.mocked(reportLifecycleProgress).mock.calls.map(([stage]) => stage)).toEqual([
+        'migration data 1',
         'migration table 1/1: a',
         'migration index 1',
         'migration index 2',
+        // The ledger's own row.
+        'migration data 2',
+        'migration commit',
+        'migrations committed',
       ])
       expect(appliedDrizzleNames(db)).toContain(rebuild.name)
       expect(
@@ -92,6 +97,39 @@ describe('runDrizzleMigrations', () => {
       ).toHaveLength(3)
     } finally {
       db.close()
+    }
+  })
+  it('reports before every statement over rows of an upgrade, and none for a new database', () => {
+    const data: DrizzleMigration = {
+      name: '20260101000004_data',
+      sql: [
+        "-- A header that says DELETE FROM a.\n-- And more.\nUPDATE a SET id = 'x';",
+        "\nWITH old AS (SELECT id FROM a) UPDATE a SET id = 'y' FROM old WHERE old.id = a.id;",
+        "delete from a where id = 'none';",
+        "INSERT INTO a (id) VALUES ('z');",
+        'ALTER TABLE a ADD COLUMN note TEXT;',
+        'ALTER TABLE `a` DROP COLUMN note;',
+        '-- UPDATE a: only a comment in front of a table\nCREATE TABLE d (id TEXT);',
+      ].join('\n--> statement-breakpoint\n'),
+    }
+    const steps = () =>
+      vi
+        .mocked(reportLifecycleProgress)
+        .mock.calls.filter(([stage]) => stage.startsWith('migration data')).length
+    const db = openDatabase(':memory:')
+    const fresh = openDatabase(':memory:')
+    try {
+      runDrizzleMigrations(db, [A])
+      vi.mocked(reportLifecycleProgress).mockClear()
+      runDrizzleMigrations(db, [A, data])
+      // Five statements over rows, and the ledger's row.
+      expect(steps()).toBe(6)
+      vi.mocked(reportLifecycleProgress).mockClear()
+      runDrizzleMigrations(fresh, [A, data])
+      expect(vi.mocked(reportLifecycleProgress)).not.toHaveBeenCalled()
+    } finally {
+      db.close()
+      fresh.close()
     }
   })
   it('fresh apply: builds the tables and writes matching __drizzle_migrations rows', () => {
