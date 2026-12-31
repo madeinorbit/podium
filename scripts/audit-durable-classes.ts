@@ -392,7 +392,12 @@ export const DURABLE_STORES: readonly DurableStore[] = [
     row: null,
     notEntityState:
       'A source-side crash-recovery control record for one atomic server move. It binds the transfer state, target, endpoint, proof and cleanup outcome so boot can fail closed or the coordinator can reconcile; it is infrastructure state rather than a user-owned entity, is never replicated, and is retained after commit only so the desktop supervisor can verify its retarget decision.',
-    writeSites: ['apps/server/src/modules/server-transfer/journal.ts'],
+    writeSites: [
+      'apps/server/src/modules/server-transfer/journal.ts',
+      // Upgrades the source journal and acknowledges the target's promoted stage
+      // in .server-transfer/<transfer>/state.json during recovery from 0.4.0.
+      'packages/runtime/src/old-server-move.ts',
+    ],
   },
   {
     store: '<stateDir>/daemon.json',
@@ -660,7 +665,12 @@ export const DURABLE_STORES: readonly DurableStore[] = [
     store: '<machine>/working-tree-files',
     kind: 'filesystem',
     row: 'machine',
-    writeSites: ['apps/daemon/src/dir-ops.ts', 'apps/daemon/src/machine-commands/clone.ts'],
+    writeSites: [
+      'apps/daemon/src/dir-ops.ts',
+      'apps/daemon/src/machine-commands/clone.ts',
+      // Restores the moved checkout in a Git worktree. The temporary index and path list are removed.
+      'apps/daemon/src/base-checkout-move.ts',
+    ],
   },
   {
     store: '<stateDir>/staged-attachments',
@@ -1050,6 +1060,21 @@ export const DURABLE_STORES: readonly DurableStore[] = [
  */
 export const NON_CLASS_WRITE_SITES: readonly { readonly file: string; readonly reason: string }[] =
   [
+    {
+      file: 'apps/daemon/src/machine-commands/project-hooks.ts',
+      reason:
+        'Overwrites project-logs/<project hash>/<hook>.log with the latest sandbox script diagnostics. The command reports its result even if the file cannot be written. No state is reconstructed from this log.',
+    },
+    {
+      file: 'apps/web/harness/chat-scroll-recording.ts',
+      reason:
+        'Records the harness build revision, CPU profiles, scroll timelines and summaries for a benchmark run. These are regenerated measurement outputs.',
+    },
+    {
+      file: 'apps/web/harness/click-test/click-test.ts',
+      reason:
+        'Writes browser probe and step reports and a click-turn trigger for the test agent when a simulated prompt is missed. Only the test rig consumes them.',
+    },
     {
       file: 'apps/daemon/src/sandbox-git/sandbox-git.ts',
       reason:
