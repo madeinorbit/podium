@@ -11,6 +11,7 @@ const native = vi.hoisted(() => ({
   props: undefined as ComponentProps<typeof TerminalDom> | undefined,
   callbacks: undefined as SessionCallbacks | undefined,
   output: vi.fn(),
+  available: true,
   takeControl: vi.fn(),
   release: vi.fn(),
   hub: { attach: vi.fn(), detach: vi.fn(), registerRenderedSession: vi.fn() },
@@ -32,7 +33,9 @@ vi.mock('./TerminalDom', async () => {
     default: (props: ComponentProps<typeof TerminalDom>) => {
       native.props = props
       useImperativeHandle(props.ref, () => ({
-        output: native.output,
+        get output() {
+          return native.available ? native.output : (undefined as unknown as typeof native.output)
+        },
         takeControl: native.takeControl,
       }))
       return <div />
@@ -43,6 +46,7 @@ const { TerminalPane } = await import('./TerminalPane.native')
 beforeEach(() => {
   vi.useFakeTimers()
   vi.clearAllMocks()
+  native.available = true
   native.connection.state.mockReturnValue(initialBridgeState(SESSION))
   native.hub.attach.mockImplementation((_id, callbacks) => {
     native.callbacks = callbacks
@@ -56,6 +60,32 @@ afterEach(() => {
 })
 
 describe('native pane output wiring', () => {
+  it('retains the first state and replay until Expo registers the output method', async () => {
+    native.available = false
+    render(<TerminalPane sessionId={SESSION} active />)
+    await native.props?.onAttachTerminal()
+    vi.runOnlyPendingTimers()
+    native.callbacks?.onAttached?.()
+    native.callbacks?.onFrame?.(new Uint8Array([65]))
+    vi.runOnlyPendingTimers()
+    expect(native.output).not.toHaveBeenCalled()
+
+    native.available = true
+    const view = { role: 'spectator' as const, ready: false, cols: undefined, rows: undefined }
+    await native.props?.onControlState(view)
+    vi.runOnlyPendingTimers()
+    expect(native.output).toHaveBeenCalledOnce()
+    const first = native.output.mock.calls[0]?.[0] as TerminalDomBatch
+    expect(first.events.map((event) => event.type)).toEqual(['state', 'attached', 'frame'])
+    native.callbacks?.onReset?.()
+    await native.props?.onControlState(view)
+    vi.runOnlyPendingTimers()
+    expect(native.output).toHaveBeenCalledOnce()
+    await native.props?.onOutputConsumed(first.id)
+    vi.runOnlyPendingTimers()
+    expect(native.output).toHaveBeenCalledTimes(2)
+  })
+
   it('queues hub output, routes input/control/viewport directly, and cancels output on native unmount', async () => {
     const onControlState = vi.fn()
     const mounted = render(

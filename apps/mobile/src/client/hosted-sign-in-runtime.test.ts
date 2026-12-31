@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+
 const seams = vi.hoisted(() => ({
   deps: null as unknown,
   create: vi.fn((deps: unknown) => {

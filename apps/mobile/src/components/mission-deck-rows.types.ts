@@ -18,6 +18,7 @@ export type DeckTaskRowProps = {
   first: boolean
   onPress: () => void
   onLongPress: () => void
+  onAppearance?: (appeared: boolean) => void
   /** iOS: the row's long-press acts as a native context menu (else `onLongPress`). */
   menu?: {
     issue: IssueNavigationModel

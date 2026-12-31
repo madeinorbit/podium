@@ -8,21 +8,27 @@ export function transcriptDatabaseFile(principal: string): string {
   return `podium-transcripts-${encodeURIComponent(principal)}.db`
 }
 
+// The mounted store and the profile cleanup journal can both erase this file.
+// Expo also reports a missing database when no chat was ever cached.
+async function eraseTranscriptDatabase(name: string) {
+  try {
+    await SQLite.deleteDatabaseAsync(name)
+  } catch (error) {
+    const message = String(error)
+    if (message.includes('DatabaseNotFoundException')) return
+    if (message.includes(name) && /not found|does not exist|no such file/i.test(message)) return
+    throw error
+  }
+}
+
 export const mobileTranscriptDatabases: TranscriptDatabases = {
   open: async (principal) => {
     const name = transcriptDatabaseFile(principal)
     return openSqliteTranscriptBackend({
       open: async () =>
         fromAsyncExpoSqlite(await SQLite.openDatabaseAsync(name, { useNewConnection: true })),
-      deleteDatabase: () => SQLite.deleteDatabaseAsync(name),
+      deleteDatabase: () => eraseTranscriptDatabase(name),
     })
   },
-  erase: async (principal) => {
-    try {
-      await SQLite.deleteDatabaseAsync(transcriptDatabaseFile(principal))
-    } catch (error) {
-      // A user who never opened a chat has no file to delete.
-      if (!/not found|does not exist|no such file/i.test(String(error))) throw error
-    }
-  },
+  erase: (principal) => eraseTranscriptDatabase(transcriptDatabaseFile(principal)),
 }

@@ -11,6 +11,7 @@ import {
   useSyncExternalStore,
 } from 'react'
 import type { NativeConnectivity } from './native-connectivity'
+import { useOptionalServerProfile } from './server-profile-context'
 
 export { watchSyncResume as watchWorkspaceResume } from '@podium/client-core/replica-assembly'
 
@@ -25,10 +26,14 @@ const WorkspaceVisibilityContext = createContext<NativeConnectivity['visibility'
 
 export function useWorkspaceSyncPhase(): SyncPhase {
   const store = useContext(WorkspaceSyncContext)
-  return useSyncExternalStore(
+  const profile = useOptionalServerProfile()
+  const phase = useSyncExternalStore(
     store?.subscribe ?? subscribeIdle,
     store ? () => store.getSnapshot().phase : ready,
   )
+  // The transport stays parked until the saved identity is reverified.
+  // No socket event can settle a reconnecting phase during that time.
+  return profile?.activation === 'offline-cache' ? 'offline' : phase
 }
 
 export const UPDATED_SUBTITLE_MS = 3_000

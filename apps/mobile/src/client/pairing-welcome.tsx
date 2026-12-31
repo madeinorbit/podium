@@ -6,7 +6,7 @@ import { HostedSignInButton } from '../components/HostedSignInButton'
 import { Icon } from '../components/Icon'
 import { Activity, BellRing, Plus, QrCode } from '../components/icons'
 import { PressableScale } from '../components/PressableScale'
-import { color, font, radius, sans, space } from '../theme/theme'
+import { adaptiveColor, color, font, radius, sans, space } from '../theme/theme'
 import { hostedBuild } from './hosted-build'
 
 export const WELCOME_TITLE = 'Welcome to Podium'
@@ -87,17 +87,17 @@ export function PairingWelcome({
         </View>
         <View style={styles.features}>
           <Feature
-            icon={<Icon as={Activity} size={20} color={color.accent} />}
+            icon={<Icon as={Activity} size={20} color={color.accentTint} />}
             title="Follow the work live"
             detail="See what every agent is doing, what is done, and what is stuck."
           />
           <Feature
-            icon={<Icon as={BellRing} size={20} color={color.accent} />}
+            icon={<Icon as={BellRing} size={20} color={color.accentTint} />}
             title="Step in when it matters"
             detail="Answer questions and unblock an agent the moment it needs you."
           />
           <Feature
-            icon={<Icon as={Plus} size={20} color={color.accent} />}
+            icon={<Icon as={Plus} size={20} color={color.accentTint} />}
             title="Start tasks anywhere"
             detail="Capture an idea and hand it to an agent right from your phone."
           />
@@ -204,6 +204,8 @@ function Feature({ icon, title, detail }: { icon: ReactNode; title: string; deta
   )
 }
 
+// The system tertiary label is too faint for instructions on a white page.
+const detailColor = adaptiveColor('#57575f', '#b5b5bf', '#333338', '#dedee3')
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: color.bg },
   content: {
@@ -227,7 +229,7 @@ const styles = StyleSheet.create({
   heading: { gap: space.sm, alignItems: 'center' },
   title: { color: color.text, ...sans(700), fontSize: font.largeTitle, textAlign: 'center' },
   subtitle: {
-    color: color.textDim,
+    color: detailColor,
     fontSize: font.body,
     lineHeight: 24,
     textAlign: 'center',
@@ -246,10 +248,10 @@ const styles = StyleSheet.create({
   },
   featureText: { flex: 1, gap: 2 },
   featureTitle: { color: color.text, ...sans(600), fontSize: font.body },
-  featureDetail: { color: color.textDim, fontSize: font.small, lineHeight: 20 },
+  featureDetail: { color: detailColor, fontSize: font.small, lineHeight: 20 },
   actions: { gap: space.sm },
   choice: { gap: space.xs },
-  caption: { color: color.textFaint, fontSize: font.tiny, textAlign: 'center' },
+  caption: { color: detailColor, fontSize: font.tiny, textAlign: 'center' },
   divider: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -257,8 +259,8 @@ const styles = StyleSheet.create({
     paddingVertical: space.xs,
   },
   rule: { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: color.borderStrong },
-  dividerText: { color: color.textFaint, fontSize: font.tiny },
-  lead: { color: color.textDim, fontSize: font.small, textAlign: 'center' },
+  dividerText: { flexShrink: 1, textAlign: 'center', color: detailColor, fontSize: font.tiny },
+  lead: { color: detailColor, fontSize: font.small, textAlign: 'center' },
   primary: {
     minHeight: 50,
     flexDirection: 'row',
@@ -284,9 +286,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: space.lg,
   },
-  secondaryText: { color: color.text, ...sans(600), fontSize: font.body },
+  secondaryText: {
+    flexShrink: 1,
+    textAlign: 'center',
+    color: color.text,
+    ...sans(600),
+    fontSize: font.body,
+  },
   link: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   linkText: { color: color.accentTint, ...sans(600), fontSize: font.body },
-  help: { color: color.textFaint, fontSize: font.tiny, lineHeight: 18, textAlign: 'center' },
+  help: { color: detailColor, fontSize: font.tiny, lineHeight: 18, textAlign: 'center' },
   error: { color: color.dangerText, fontSize: font.small, lineHeight: 20, textAlign: 'center' },
 })

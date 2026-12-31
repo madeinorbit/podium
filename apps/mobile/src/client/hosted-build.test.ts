@@ -53,9 +53,7 @@ it('passes the staging EAS profile through the native manifest into the handoff'
       headers: expect.objectContaining({ Origin: app }),
     }),
   )
-  expect(open).toHaveBeenCalledWith(
-    `${app}/account/sign-in?handoff=desktop&challenge=${challenge}&switchAccount=1`,
-  )
+  expect(open).toHaveBeenCalledWith(`${app}/account/sign-in?handoff=desktop&challenge=${challenge}`)
   await client.begin(api, 'https://unrelated.example/account/sign-in')
   expect(open.mock.calls[1]).toEqual(open.mock.calls[0])
 })

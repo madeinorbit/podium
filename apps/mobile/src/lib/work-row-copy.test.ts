@@ -25,6 +25,7 @@ describe('workSubtitle', () => {
   it('joins the two counts', () => expect(workSubtitle(3, 6)).toBe('3 need you · 6 working'))
   it('drops a zero part', () => {
     expect(workSubtitle(0, 6)).toBe('6 working')
+    expect(workSubtitle(1, 0)).toBe('1 needs you')
     expect(workSubtitle(2, 0)).toBe('2 need you')
   })
   it('is no subtitle when both are zero', () => expect(workSubtitle(0, 0)).toBeUndefined())

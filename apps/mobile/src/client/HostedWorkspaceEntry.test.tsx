@@ -103,9 +103,7 @@ it('offers account sign-in before any workspace auth probe or phone navigation',
   fireEvent.click(await screen.findByRole('button', { name: 'Continue with Podium Cloud' }))
   // Nobody is signed in: no workspace of the last person opens offline.
   expect(window.localStorage.getItem(HOSTED_SIGN_IN_KEY)).toBeNull()
-  expect(assign).toHaveBeenCalledWith(
-    `${app}/account/sign-in?returnTo=%2Fmobile%2F&switchAccount=1`,
-  )
+  expect(assign).toHaveBeenCalledWith(`${app}/account/sign-in?returnTo=%2Fmobile%2F`)
   expect(screen.queryByText('WORKSPACE DATA')).toBeNull()
   expect(screen.queryByText(/HTTPS|server override|setup/i)).toBeNull()
   expect(request.mock.calls.map(([url]) => url)).toEqual([
@@ -181,6 +179,16 @@ it('keeps an unavailable requested workspace in account selection', async () => 
   await screen.findByText('Your workspaces')
   expect(replace).not.toHaveBeenCalled()
   expect(screen.getByText('Choose an available workspace for this account.')).toBeTruthy()
+})
+
+it('requests a browser account switch only from Use another account', async () => {
+  const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {})
+  directory = () => Response.json([])
+  open()
+  fireEvent.click(await screen.findByRole('button', { name: 'Use another account' }))
+  expect(assign).toHaveBeenCalledWith(
+    `${app}/account/sign-in?returnTo=%2Fmobile%2F&switchAccount=1`,
+  )
 })
 
 it('offers workspace management when the account has no workspaces', async () => {

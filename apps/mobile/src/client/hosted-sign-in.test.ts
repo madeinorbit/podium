@@ -3,10 +3,11 @@ import { createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 import {
   createHostedSignIn,
+  type HostedSignInDependencies,
   isHostedReturn,
   parseHostedReturn,
-  type HostedSignInDependencies,
 } from './hosted-sign-in'
+
 const verifier = 'a'.repeat(64)
 const challenge = createHash('sha256').update(verifier).digest('hex')
 const code = 'hoff_' + 'B'.repeat(27)
@@ -59,7 +60,7 @@ describe('hosted phone sign-in', () => {
     r.deps.open = vi.fn(async (url) => {
       expect(r.stored()).toContain(verifier)
       expect(url).toBe(
-        `https://app.podium.do/account/sign-in?handoff=desktop&challenge=${challenge}&switchAccount=1`,
+        `https://app.podium.do/account/sign-in?handoff=desktop&challenge=${challenge}`,
       )
       expect(url).not.toContain(verifier)
     })
@@ -73,6 +74,18 @@ describe('hosted phone sign-in', () => {
       }),
     )
     expect(r.deps.open).toHaveBeenCalledOnce()
+  })
+  it('requests browser sign-out only for an explicit account switch, never on a retry', async () => {
+    const r = rig()
+    await r.client.begin(undefined, undefined, 'ws_team', true)
+    expect(r.deps.open).toHaveBeenLastCalledWith(
+      `https://app.podium.do/account/sign-in?handoff=desktop&challenge=${challenge}&switchAccount=1`,
+    )
+    r.advance()
+    await r.client.begin()
+    expect(r.deps.open).toHaveBeenLastCalledWith(
+      `https://app.podium.do/account/sign-in?handoff=desktop&challenge=${challenge}`,
+    )
   })
   it('restores an attempt after restart and redeems a bearer once, consuming before I/O', async () => {
     const r = rig()

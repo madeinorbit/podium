@@ -110,6 +110,8 @@ vi.mock('@expo/ui/swift-ui', () => {
           data-row-press={press ? 'true' : undefined}
           onClick={press}
           onContextMenu={longPress}
+          onMouseEnter={find('onAppear') as (() => void) | undefined}
+          onMouseLeave={find('onDisappear') as (() => void) | undefined}
         >
           {children}
         </div>
@@ -528,6 +530,7 @@ it('keeps the POD-2403 completed leaf and hibernated seat readable through catch
   await act(async () => fireEvent.click(screen.getByTestId('deck-filter-all')))
   expect(screen.getByText(completed.title)).toBeTruthy()
   expect(screen.getAllByTestId('deck-task')).toHaveLength(61)
+  fireEvent.mouseEnter(screen.getByText(completed.title))
   const row = screen.getByText(completed.title).closest('[data-testid="deck-task"]')
   if (!(row instanceof HTMLElement)) throw new Error('Missing completed task row')
   fireEvent.click(row)
@@ -704,6 +707,21 @@ it('keeps native proposal action trees inside the shared 40-row window', async (
     within(group.getByTestId('swipe-trailing')).getByRole('button', { name: 'Start' }),
   )
   expect(await group.findByText('Started')).toBeTruthy()
+})
+
+it('builds native menus for appearing tasks beyond the initial window and releases them again', async () => {
+  await mount(0, false, 80)
+  const rows = screen.getAllByTestId('deck-task')
+  expect(rows).toHaveLength(80)
+  expect(screen.getAllByTestId('long-press-menu')).toHaveLength(ROW_WINDOW_SIZE)
+  const last = rows[79]!
+  expect(last.closest('[data-native-context-menu]')).toBeNull()
+  const cell = last.parentElement!
+  fireEvent.mouseEnter(cell)
+  expect(screen.getAllByTestId('long-press-menu')).toHaveLength(ROW_WINDOW_SIZE + 1)
+  fireEvent.mouseLeave(cell)
+  expect(screen.getAllByTestId('long-press-menu')).toHaveLength(ROW_WINDOW_SIZE)
+  expect(screen.getAllByTestId('deck-task')).toHaveLength(80)
 })
 
 it('draws each accepted task as its own native row and keeps the gauge outside rounded cells', async () => {

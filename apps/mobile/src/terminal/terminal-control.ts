@@ -68,7 +68,7 @@ export function terminalControlCopy(control: TerminalControlState): TerminalCont
   }
   return {
     // Taking control changes the shared terminal's geometry for the desk too.
-    label: 'Take control and resize shared terminal to fit this phone',
+    label: 'Take control and resize shared terminal',
     status: `Spectating${grid}`,
   }
 }

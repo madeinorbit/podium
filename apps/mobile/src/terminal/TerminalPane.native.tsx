@@ -128,7 +128,10 @@ export function TerminalPane({
 
   const onAttachTerminal = useCallback(async () => {
     if (connRef.current) return
-    const output = createTerminalOutputQueue((batch) => domRef.current?.output(batch))
+    const output = createTerminalOutputQueue(
+      (batch) => domRef.current?.output(batch),
+      () => typeof domRef.current?.output === 'function',
+    )
     outputRef.current = output
     const conn = hub.attach(sessionId, {
       onFrame: output.frame,
@@ -171,6 +174,8 @@ export function TerminalPane({
   }, [])
 
   const onControlEvent = useCallback(async (view: TerminalDomControlEvent) => {
+    // The page publishes its first control state after registering the DOM handle.
+    outputRef.current?.resume()
     onControlStateRef.current?.({
       ...view,
       // The action crosses back INTO the webview: the mount's takeControl is

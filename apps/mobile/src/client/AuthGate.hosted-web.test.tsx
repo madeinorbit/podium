@@ -74,7 +74,7 @@ it('navigates a logged-out browser to account sign-in and opens the gate on cook
   expect(screen.queryByRole('button', { name: 'Change server' })).toBeNull()
   expect(screen.queryByText('Workspace')).toBeNull()
   expect(assign).toHaveBeenCalledWith(
-    'https://app.example/account/sign-in?returnTo=%2Fmobile%2Fsession%2F123%3Ftab%3Dfiles%23recent&switchAccount=1',
+    'https://app.example/account/sign-in?returnTo=%2Fmobile%2Fsession%2F123%3Ftab%3Dfiles%23recent',
   )
   view.unmount()
   cookie = true // Account sign-in sets the HttpOnly cookie; navigation reloads the shell.
@@ -100,11 +100,11 @@ it.each([
 ])('defaults unsafe return %s to the mobile root', (current) => {
   const url = new URL(
     hostedBrowserSignInUrl(
-      'https://app.example/account/sign-in?handoff=desktop&challenge=secret&returnTo=https://evil.example#bad',
+      'https://app.example/account/sign-in?handoff=desktop&challenge=secret&switchAccount=1&returnTo=https://evil.example#bad',
       current,
     ),
   )
-  expect(url.search).toBe('?returnTo=%2Fmobile%2F&switchAccount=1')
+  expect(url.search).toBe('?returnTo=%2Fmobile%2F')
   expect(url.hash).toBe('')
 })
 it.each([
@@ -140,6 +140,7 @@ it('shows the workspace refusal instead of a repeat-sign-in loop', async () => {
   expect(screen.queryByRole('button', { name: 'Continue with Google' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Use another account' }))
   await waitFor(() => expect(assign).toHaveBeenCalled())
+  expect(assign).toHaveBeenCalledWith(expect.stringContaining('&switchAccount=1'))
   expect(mocks.logout).toHaveBeenCalledWith('https://api.example', null, undefined)
   expect(mocks.removeProfile).toHaveBeenCalledWith('browser')
 })

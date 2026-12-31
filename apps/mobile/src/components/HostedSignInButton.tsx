@@ -13,12 +13,14 @@ export function HostedSignInButton({
   server = hostedBuild.hostedOrigins.api,
   signInUrl = hostedBuild.hostedOrigins.signIn,
   workspaceId,
+  switchAccount = false,
   label = 'Continue with Podium Cloud',
   variant = 'claude',
   onBegin,
 }: {
   server?: string
   workspaceId?: string
+  switchAccount?: boolean
   signInUrl?: string
   label?: string
   /** `primary` is the screen's main action: the bisque fill every other
@@ -46,6 +48,7 @@ export function HostedSignInButton({
                 alignItems: 'center',
                 justifyContent: 'center',
                 paddingHorizontal: space.lg,
+                paddingVertical: space.sm,
                 borderRadius: radius.md,
                 borderCurve: 'continuous',
                 backgroundColor: color.accent,
@@ -56,7 +59,9 @@ export function HostedSignInButton({
         onPress={() => {
           if (Platform.OS === 'web' && !onBegin) {
             try {
-              window.location.assign(hostedBrowserSignInUrl(signInUrl, window.location.href))
+              window.location.assign(
+                hostedBrowserSignInUrl(signInUrl, window.location.href, switchAccount),
+              )
             } catch {
               setStatus('Could not start sign-in. Try again.')
             }
@@ -69,7 +74,9 @@ export function HostedSignInButton({
               setBusy(true)
               try {
                 await onBegin?.()
-                window.location.assign(hostedBrowserSignInUrl(signInUrl, window.location.href))
+                window.location.assign(
+                  hostedBrowserSignInUrl(signInUrl, window.location.href, switchAccount),
+                )
               } catch {
                 setStatus('Could not start sign-in. Try again.')
               } finally {
@@ -81,10 +88,11 @@ export function HostedSignInButton({
             if (inFlight.current) return
             inFlight.current = true
             setBusy(true)
+            setStatus('')
             try {
               await onBegin?.()
-              await hostedSignIn.begin(server, signInUrl, workspaceId)
-              setStatus('Finish signing in in your browser, then return to Podium.')
+              await hostedSignIn.begin(server, signInUrl, workspaceId, switchAccount)
+              setStatus('Sign in through your browser, then return to Podium.')
             } catch {
               setStatus('Could not start sign-in. Try again.')
             } finally {
@@ -98,7 +106,15 @@ export function HostedSignInButton({
         {variant === 'primary' ? (
           <>
             {busy ? <ActivityIndicator color={color.onAccent} /> : null}
-            <Text style={{ color: color.onAccent, ...sans(700), fontSize: font.body }}>
+            <Text
+              style={{
+                color: color.onAccent,
+                ...sans(700),
+                fontSize: font.body,
+                flexShrink: 1,
+                textAlign: 'center',
+              }}
+            >
               {label}
             </Text>
           </>
@@ -107,7 +123,10 @@ export function HostedSignInButton({
         )}
       </PressableScale>
       {status ? (
-        <Text accessibilityRole="alert" style={{ color: color.textDim }}>
+        <Text
+          accessibilityRole="alert"
+          style={{ color: color.textDim, textAlign: 'center', fontSize: font.small }}
+        >
           {status}
         </Text>
       ) : null}

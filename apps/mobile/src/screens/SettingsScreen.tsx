@@ -115,6 +115,15 @@ export function SettingsVersionScreen() {
   return <SettingsVersion />
 }
 
+function reportCleanupFailure(revoked: boolean) {
+  Alert.alert(
+    revoked ? 'Session revoked' : 'Could not remove local data',
+    revoked
+      ? 'This phone is signed out, but saved data may remain. Reopen Podium and try again before sharing this phone.'
+      : 'Saved data may remain on this phone. Reopen Podium and try again. You can revoke the session in Settings → Account on another device.',
+  )
+}
+
 /** Log out keeps the server on this phone and drops its credential; Remove also forgets the server. */
 function useAccountActions() {
   const router = useRouter()
@@ -164,26 +173,23 @@ function useAccountActions() {
               text: 'Remove locally',
               style: 'destructive',
               onPress: () => {
-                void finishLocalLogout().then(() => {
-                  if (Platform.OS !== 'web') {
-                    Alert.alert(
-                      'Removed locally',
-                      'The remote phone session may still be active. Revoke it from Settings → Account in Podium.',
-                    )
-                  }
-                })
+                void finishLocalLogout()
+                  .then(() => {
+                    if (Platform.OS !== 'web') {
+                      Alert.alert(
+                        'Removed locally',
+                        'The remote phone session may still be active. Revoke it from Settings → Account in Podium.',
+                      )
+                    }
+                  })
+                  .catch(() => reportCleanupFailure(false))
               },
             },
           ],
         )
         return
       }
-      await finishLocalLogout().catch((cause: unknown) =>
-        Alert.alert(
-          'Logged out remotely',
-          `This phone session was revoked, but local cleanup failed: ${cause instanceof Error ? cause.message : String(cause)}`,
-        ),
-      )
+      await finishLocalLogout().catch(() => reportCleanupFailure(true))
     } finally {
       setBusy(false)
     }
@@ -222,24 +228,21 @@ function useAccountActions() {
                         text: 'Remove locally',
                         style: 'destructive',
                         onPress: () => {
-                          void removeLocally().then(() =>
-                            Alert.alert(
-                              'Removed locally',
-                              'The remote phone session may still be active. Revoke it from Settings → Account in Podium.',
-                            ),
-                          )
+                          void removeLocally()
+                            .then(() =>
+                              Alert.alert(
+                                'Removed locally',
+                                'The remote phone session may still be active. Revoke it from Settings → Account in Podium.',
+                              ),
+                            )
+                            .catch(() => reportCleanupFailure(false))
                         },
                       },
                     ],
                   )
                   return
                 }
-                await removeLocally().catch((cause: unknown) =>
-                  Alert.alert(
-                    'Session revoked',
-                    `The remote phone session is gone, but local removal failed: ${cause instanceof Error ? cause.message : String(cause)}`,
-                  ),
-                )
+                await removeLocally().catch(() => reportCleanupFailure(true))
               } finally {
                 setBusy(false)
               }
@@ -379,7 +382,7 @@ const SettingsHome = observer(function SettingsHome() {
                 numberOfLines={serverLines}
                 accessibilityLabel="Data on this phone"
               >
-                {`${formatCount(sessionCount)} sessions · ${formatCount(issueCount)} tasks`}
+                {`${formatCount(sessionCount)} ${sessionCount === 1 ? 'session' : 'sessions'} · ${formatCount(issueCount)} ${issueCount === 1 ? 'task' : 'tasks'}`}
               </Text>
             </View>
           </Card>
@@ -855,7 +858,9 @@ const ConnectedDeviceRow = observer(function ConnectedDeviceRow({
     <View style={styles.tallRow}>
       <View style={styles.serverDetails}>
         <Text style={styles.rowTitle} numberOfLines={1}>
-          {device.deviceName}
+          {/^Podium\/\S+\s+CFNetwork\//i.test(device.deviceName)
+            ? 'Podium for iOS'
+            : device.deviceName}
         </Text>
         <ConnectedDeviceActivity device={device} />
       </View>
@@ -884,17 +889,15 @@ const ConnectedDeviceActivity = observer(function ConnectedDeviceActivity({
     0,
     !device.current && !!device.lastSeenAt,
   )
-  const web = Platform.OS === 'web'
+  const platform = devicePlatformLabel(device.platform)
   const activity = device.current
-    ? web
-      ? 'Active now' // The row says "This phone" at its end.
-      : 'This device · active now'
+    ? 'Active now'
     : device.lastSeenAt
       ? `Active ${relativeTime(device.lastSeenAt, now)}`
       : 'No activity reported'
   return (
     <Text style={styles.rowDetail} numberOfLines={1}>
-      {devicePlatformLabel(device.platform)} · {activity}
+      {platform === 'Unknown' ? activity : `${platform} · ${activity}`}
     </Text>
   )
 })

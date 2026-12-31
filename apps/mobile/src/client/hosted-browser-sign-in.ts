@@ -8,7 +8,11 @@ export function mobileInvitationTarget(currentUrl: string): string | null {
 }
 
 /** Browser sessions use the account cookie, never the native handoff or keychain. */
-export function hostedBrowserSignInUrl(signInUrl: string, currentUrl: string): string {
+export function hostedBrowserSignInUrl(
+  signInUrl: string,
+  currentUrl: string,
+  switchAccount = false,
+): string {
   const current = new URL(currentUrl)
   const page = new URL(signInUrl, current.origin)
   if (
@@ -26,7 +30,9 @@ export function hostedBrowserSignInUrl(signInUrl: string, currentUrl: string): s
     current.origin === page.origin && mobile && !/[\\\r\n]/.test(current.pathname)
       ? current.pathname + current.search + current.hash
       : '/mobile/'
-  page.search = new URLSearchParams({ returnTo: destination, switchAccount: '1' }).toString()
+  const params = new URLSearchParams({ returnTo: destination })
+  if (switchAccount) params.set('switchAccount', '1')
+  page.search = params.toString()
   page.hash = ''
   return page.href
 }

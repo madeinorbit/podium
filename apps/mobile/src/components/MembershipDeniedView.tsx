@@ -38,6 +38,7 @@ export function MembershipDeniedView({
           server={server}
           signInUrl={accountPageUrl(capabilities, 'sign-in')}
           workspaceId={workspaceId}
+          switchAccount
           label={MEMBERSHIP_DENIED_COPY.action}
           onBegin={onBegin}
         />

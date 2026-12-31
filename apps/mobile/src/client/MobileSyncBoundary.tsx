@@ -20,6 +20,7 @@ import type {
   MobileSyncSnapshot,
 } from './mobile-sync-progress'
 import type { NativeConnectivity } from './native-connectivity'
+import { WorkspaceLoading } from './workspace-loading'
 import { WorkspaceRefreshProvider } from './workspace-refresh'
 
 function coldLabel(phase: MobileSyncPhase): string {
@@ -96,7 +97,8 @@ export function MobileSyncBoundary({
   stallAfterMs?: number | undefined
 }) {
   const sync = useSyncExternalStore(store.subscribe, store.getSnapshot)
-  useLaunchSplashStatus(useMemo(() => coldStatusSource(store), [store]))
+  const source = useMemo(() => coldStatusSource(store), [store])
+  useLaunchSplashStatus(source)
   const [coldStalled, setColdStalled] = useState(false)
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `sync.attempt` re-arms the stall timer for each new attempt
@@ -143,10 +145,8 @@ export function MobileSyncBoundary({
   }
 
   // StoreProvider and MobileHubAttach stay mounted outside this boundary, so a
-  // cold replica can connect and install while routes remain unmounted. The
-  // parent LaunchBoundary consequently retains its one splash and its input
-  // shield; no duplicate wordmark is mounted underneath it.
-  if (sync.blocking) return null
+  // cold replica can connect and install while routes remain unmounted.
+  if (sync.blocking) return <WorkspaceLoading source={source} />
   startupTiming.mark('sync.boundary-open')
 
   return (

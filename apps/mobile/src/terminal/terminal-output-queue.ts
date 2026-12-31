@@ -23,7 +23,10 @@ let nextBatchId = 0
  * pause API; retain raw bytes while the renderer catches up, without expanding
  * the entire backlog into base64 or unbounded injected scripts.
  */
-export function createTerminalOutputQueue(send: (batch: TerminalDomBatch) => void) {
+export function createTerminalOutputQueue(
+  send: (batch: TerminalDomBatch) => void,
+  canSend: () => boolean = () => true,
+) {
   let pending: Array<PendingEvent | undefined> = []
   let head = 0
   let offset = 0
@@ -39,6 +42,9 @@ export function createTerminalOutputQueue(send: (batch: TerminalDomBatch) => voi
   }
   const drain = (): void => {
     timer = undefined
+    // Expo can publish a ref before it registers the page's output method.
+    // Leave the raw queue intact until the page signals it can receive it.
+    if (!canSend()) return
     const events: TerminalDomEvent[] = []
     let remaining = TERMINAL_OUTPUT_BATCH_BYTES
     while (head < pending.length && events.length < TERMINAL_OUTPUT_BATCH_EVENTS) {
@@ -87,6 +93,7 @@ export function createTerminalOutputQueue(send: (batch: TerminalDomBatch) => voi
       inFlight = undefined
       schedule()
     },
+    resume: schedule,
     pendingBytes: () => queuedBytes,
     dispose: () => {
       disposed = true

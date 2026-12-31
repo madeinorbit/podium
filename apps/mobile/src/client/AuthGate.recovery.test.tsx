@@ -76,6 +76,7 @@ it('passes the selected workspace and account origin through membership recovery
     'https://api.example',
     'https://app.example/account/sign-in',
     'ws_selected',
+    true,
   )
 })
 

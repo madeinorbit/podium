@@ -1,5 +1,6 @@
 import {
   type AccountCredentials,
+  classifyServerTransport,
   type HostedMove,
   keepMoveText,
   type MoveText,
@@ -13,6 +14,7 @@ import {
   REPLICA_KEY_PREFIX,
   replicaNamespaceKey,
 } from '@podium/client-core/replica'
+import { hostedBuild } from './hosted-build'
 import { openMobileEntityStore } from './mobile-entity-store'
 import { mobileMetadataStorage } from './mobile-metadata-storage'
 import { MOBILE_REPLICA_DB } from './replica-storage-constants'
@@ -30,6 +32,50 @@ export interface PhoneMoveNotice {
 }
 export const textKey = (origin: string, workspaceId: string, memberId: string) =>
   'podium.mobile.move.' + JSON.stringify([origin, workspaceId, memberId])
+
+// A migration notice can still point at an earlier private Cloud deployment.
+// Offer the build's account site explicitly. Never infer that two servers are
+// the same installation, or carry a bearer across origins.
+export function offersCloudMove(destination: string) {
+  return (
+    hostedBuild.cloudAvailable &&
+    !hostedBuild.staging &&
+    destination !== hostedBuild.hostedOrigins.api &&
+    classifyServerTransport(destination) === 'tailscale-serve'
+  )
+}
+
+// Keep the original placeholder until the browser has actually signed in.
+// An interrupted upgrade (including a cold browser callback) has no in-memory
+// move and the only copy of the composer is keyed by the advertised origin.
+export async function finishPrivateMove(
+  active: ServerProfile | undefined,
+  server: string,
+  workspaceId: string | undefined,
+  memberId: string | undefined,
+) {
+  if (
+    server !== hostedBuild.hostedOrigins.api ||
+    !workspaceId ||
+    !active?.pendingMoveFrom ||
+    active.workspaceId !== workspaceId ||
+    active.instanceId ||
+    active.userId ||
+    active.memberId ||
+    active.syncBoundaryId ||
+    active.signedOut ||
+    !offersCloudMove(active.httpOrigin)
+  )
+    return
+  if (memberId) {
+    const storage = mobileMetadataStorage()
+    const previous = await storage.getItem(textKey(active.httpOrigin, workspaceId, memberId))
+    const key = textKey(server, workspaceId, memberId)
+    // PhoneMoveText validates the embedded member and workspace before display.
+    if (previous && !(await storage.getItem(key))) await storage.setItem(key, previous)
+  }
+  return active.id
+}
 
 // A phone that slept through the move never opens a runtime on the retired
 // profile. Read only the saved composer and its pending sends before erasure.

@@ -1,5 +1,6 @@
 import type { AuthCapabilities } from '@podium/client-core/accounts'
 import {
+  accountPageUrl,
   activateServerProfile,
   adoptServerProfileMove,
   clearProfileIdentity,
@@ -56,7 +57,7 @@ import { mobileAccountCredentials } from './account-credentials'
 import { mobileAccountEraser } from './account-data'
 import { nativeMissionHref } from './app-link-intent'
 import { clearInitialAppUrl, readInitialAppUrl, subscribeAppUrls } from './app-links'
-import { fetchAuthStatus, logout } from './auth'
+import { accountWorkspaces, fetchAuthStatus, fetchSignInOptions, logout } from './auth'
 import { mobileBrowserAccounts } from './browser-accounts'
 import {
   CredentialWriteQueue,
@@ -64,8 +65,10 @@ import {
   StaleCredentialOwnerError,
 } from './credential-ownership'
 import { HostedMoveNotice } from './HostedMoveNotice'
+import { availableWorkspaces, type Workspace, WorkspaceChoices } from './HostedWorkspaceEntry'
 import { hostedBuild } from './hosted-build'
 import {
+  finishPrivateMove,
   type PhoneMove,
   type PhoneMoveNotice,
   savedPhoneMove,
@@ -75,6 +78,7 @@ import {
   type HostedReturn,
   type HostedSession,
   HostedSignInCanceledError,
+  hostedSignInPage,
   isHostedReturn,
   parseHostedReturn,
 } from './hosted-sign-in'
@@ -128,6 +132,7 @@ import {
   saveServerProfiles,
 } from './server-profiles'
 import { envServer, sameSiteBuildServer, setActiveServerRuntime } from './trpc'
+import { WorkspaceLoading } from './workspace-loading'
 
 const followLog = createLogger('mobile:server-follow')
 const pairingLog = createLogger('mobile:pairing')
@@ -344,6 +349,18 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
     link: HostedReturn
     operation: number
   } | null>(null)
+  const [workspaceChoice, setWorkspaceChoice] = useState<{
+    operation: number
+    rows: Workspace[]
+    choose(id?: string): void
+  }>()
+  // A different OS link or closing setup releases the waiting callback. Its
+  // finally block revokes the unused session, which never entered storage.
+  useEffect(() => () => workspaceChoice?.choose(), [workspaceChoice])
+  useEffect(() => {
+    if (workspaceChoice && workspaceChoice.operation !== hostedReturn?.operation)
+      setWorkspaceChoice(undefined)
+  }, [hostedReturn, workspaceChoice])
   const hostedReturnConsumed = useRef<object | null>(null)
   const lastHostedCode = useRef<string | null>(null)
   const pendingHandoff = useSyncExternalStore(
@@ -420,6 +437,7 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
         // Resetting the router here used to discard that navigation. Retire an
         // older handoff and its profile activation before returning to the router.
         if (nativeMissionHref(raw)) {
+          setHostedReturn(null)
           startupLinkGeneration.current += 1
           retirePendingMobileHandoff()
           switchOperation.current += 1
@@ -444,7 +462,7 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
           setSetupOpen(true)
           setHostedReturn({ link, operation })
           setMembershipRefusal(null)
-          setHandoffStatus('Finishing sign-in…')
+          setHandoffStatus('')
         } catch {
           setHandoffStatus('This sign-in link is invalid. Start sign-in again.')
         }
@@ -796,12 +814,12 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
         return
       }
     })()
-      .catch((error) => {
+      .catch(() => {
         startupTiming.mark('profile.restore.error')
         if (alive) {
           setActivationFailure({
             title: 'Could not open this server',
-            detail: error instanceof Error ? error.message : String(error),
+            detail: 'Podium couldn’t restore your saved profile. Unlock your phone and try again.',
           })
           setCredentialReleased(false)
           setReady(true)
@@ -877,10 +895,11 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
       result: Extract<ServerPreflight, { ok: true }>,
       token: string | null,
       userId?: string,
+      hosted?: { operation: number; workspaceName?: string; memberId?: string },
     ) => {
       // Invalidate an offline identity probe before any pairing write can race
       // it into restoring the previous profile or credential.
-      const operation = ++switchOperation.current
+      const operation = hosted?.operation ?? ++switchOperation.current
       if (Platform.OS === 'web') {
         setIncoming(null)
         setSetupOpen(false)
@@ -919,7 +938,7 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
             }
           : {
               id: createProfileId(),
-              name: defaultProfileName(result.httpOrigin),
+              name: hosted?.workspaceName ?? defaultProfileName(result.httpOrigin),
               httpOrigin: result.httpOrigin,
               instanceId: result.instanceId,
               ...pairedServerIdentity(result),
@@ -957,6 +976,7 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
             const durableNextProfile: ServerProfile = durableExisting
               ? {
                   ...durableExisting,
+                  pendingMoveFrom: undefined,
                   httpOrigin: result.httpOrigin,
                   instanceId: result.instanceId,
                   ...pairedServerIdentity(result),
@@ -967,13 +987,21 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
                   updatedAt: now,
                 }
               : nextProfile
+            const completedMove = hosted
+              ? await finishPrivateMove(
+                  current.profiles.find((row) => row.id === current?.activeProfileId),
+                  result.httpOrigin,
+                  result.workspaceId,
+                  hosted.memberId,
+                )
+              : undefined
+            if (operation !== switchOperation.current) return null
+            const profiles = current.profiles.filter((row) => row.id !== completedMove)
             const candidate: ServerProfileState = {
               activeProfileId: durableNextProfile.id,
               profiles: durableExisting
-                ? current.profiles.map((row) =>
-                    row.id === durableExisting.id ? durableNextProfile : row,
-                  )
-                : [...current.profiles, durableNextProfile],
+                ? profiles.map((row) => (row.id === durableExisting.id ? durableNextProfile : row))
+                : [...profiles, durableNextProfile],
             }
             profileAttempted = true
             await saveServerProfiles(candidate)
@@ -1030,6 +1058,7 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
       configureNativeWebSocketCredential(null, null)
       setBearer(null)
       setCloudMove(undefined)
+      setHostedReturn(null)
       setSwitched(false)
       setProfileState(committedState)
       setBearer(token)
@@ -1053,12 +1082,29 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
     void (async () => {
       let session: HostedSession | null = null
       try {
-        const result = await hostedSignIn.redeem(hostedReturn.link)
-        session = result
+        const redeemed = await hostedSignIn.redeem(hostedReturn.link)
+        session = redeemed
         if (!current()) return
-        const checked = result.workspaceId
-          ? await preflightServer(result.server, result.workspaceId, undefined, true)
-          : await preflightServer(result.server, result.workspaceId)
+        // A first sign-in is account-wide. The hosted API cannot answer a
+        // workspace status probe until the phone supplies an immutable ID.
+        let workspaceName: string | undefined
+        let workspaceId = redeemed.workspaceId
+        if (!workspaceId) {
+          const rows = availableWorkspaces(await accountWorkspaces(redeemed.server, redeemed.token))
+          if (!current()) return
+          workspaceId =
+            rows.length === 1 && rows[0] && rows[0].status !== 'pending'
+              ? rows[0].id
+              : await new Promise<string | undefined>((choose) =>
+                  setWorkspaceChoice({ operation: hostedReturn.operation, rows, choose }),
+                )
+          if (!current() || !workspaceId) return
+          workspaceName = rows.find((row) => row.id === workspaceId)?.slug
+          setWorkspaceChoice(undefined)
+        }
+        const result = { ...redeemed, workspaceId }
+        session = result
+        const checked = await preflightServer(result.server, workspaceId, undefined, true)
         if (!current()) return
         if (!checked.ok) throw new Error('Could not verify this workspace. Start sign-in again.')
         const status = await fetchAuthStatus(result.server, result.token, result.workspaceId)
@@ -1081,14 +1127,21 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
           }
           throw new Error('This account cannot enter this workspace.')
         }
-        if (result.workspaceId && status.syncBoundaryId !== result.workspaceId)
+        if (status.syncBoundaryId !== workspaceId || checked.workspaceId !== workspaceId)
           throw new Error('The hosted sign-in belongs to another workspace.')
         session = null
-        await finishSetup(checked, result.token, status.userId)
+        await finishSetup(checked, result.token, status.userId, {
+          operation: hostedReturn.operation,
+          memberId: status.memberId,
+          workspaceName,
+        })
         setHandoffStatus('')
       } catch (cause) {
         if (cause instanceof HostedSignInCanceledError) session = cause.session
-        if (current()) setHandoffStatus('Could not finish sign-in. Start sign-in again.')
+        if (current()) {
+          setHostedReturn(null)
+          setLinkError({ message: 'Could not finish sign-in. Start sign-in again.' })
+        }
       } finally {
         if (session) await revokePhoneSession(session)
       }
@@ -1644,7 +1697,7 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
       </LaunchReadyView>
     )
   }
-  if (!ready && !setupOpen) return null
+  if (!ready && !setupOpen) return <WorkspaceLoading />
   if (cloudMove && !setupOpen) {
     const { notice } = cloudMove
     return (
@@ -1654,8 +1707,19 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
           notice={notice}
           switched={switched}
           savedText={cloudMove.text !== undefined}
-          onConfirm={async () => {
+          onConfirm={async (server) => {
             const operation = ++switchOperation.current
+            // Custom deployments can serve accounts separately from the API.
+            // Discover the page without the old credential, before erasing anything.
+            const capabilities =
+              server === hostedBuild.hostedOrigins.api
+                ? undefined
+                : (await fetchSignInOptions(server)).capabilities
+            if (operation !== switchOperation.current) return
+            const page = hostedSignInPage(
+              server,
+              capabilities && accountPageUrl(capabilities, 'sign-in'),
+            )
             if (!switched && cloudMove.text) {
               clearUntrustedNativeCredentials()
               setCredentialReleased(false)
@@ -1674,11 +1738,7 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
               setProfileState(next)
               setSwitched(true)
             }
-            const signIn =
-              notice.movedTo === hostedBuild.hostedOrigins.api
-                ? hostedBuild.hostedOrigins.signIn
-                : notice.movedTo + '/account/sign-in'
-            await hostedSignIn.begin(notice.movedTo, signIn, notice.workspaceId)
+            await hostedSignIn.begin(server, page.href, notice.workspaceId)
           }}
         />
       </LaunchReadyView>
@@ -1750,22 +1810,55 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
   const setup =
     !profile || !config || setupOpen ? (
       <LaunchReadyView screen="server-setup">
-        <HandoffStatus text={handoffStatus} />
-        <PairingSetup
-          incoming={incoming}
-          initialError={linkError}
-          canCancel={profile !== null}
-          onCancel={cancelSetup}
-          onPairingStart={() => {
-            switchOperation.current += 1
-            setCredentialOwnerRevision((value) => value + 1)
-            setHostedReturn(null)
-            setHandoffStatus('')
-            void hostedSignIn.cancel().catch(() => {})
-          }}
-          onComplete={finishSetup}
-          onSaveOffline={saveOfflineProfile}
-        />
+        {workspaceChoice && workspaceChoice.operation === hostedReturn?.operation ? (
+          <ScrollView
+            style={styles.setup}
+            contentInsetAdjustmentBehavior="automatic"
+            contentContainerStyle={styles.setupContent}
+          >
+            <Text style={styles.eyebrow}>PODIUM CLOUD</Text>
+            <Text style={styles.setupTitle} accessibilityRole="header">
+              Your workspaces
+            </Text>
+            <Text style={styles.setupBody}>
+              {workspaceChoice.rows.length
+                ? 'Choose a workspace to open on this phone.'
+                : 'Ask a workspace owner for an invitation or sign in with another account.'}
+            </Text>
+            <WorkspaceChoices rows={workspaceChoice.rows} onChoose={workspaceChoice.choose} />
+            <SecondaryButton label="Cancel" onPress={cancelSetup} />
+          </ScrollView>
+        ) : hostedReturn ? (
+          <View style={styles.recovery}>
+            <ActivityIndicator color={color.accentTint} />
+            <Text
+              accessibilityLiveRegion="polite"
+              style={[styles.setupBody, { textAlign: 'center' }]}
+            >
+              Finishing sign-in…
+            </Text>
+            <SecondaryButton label="Cancel" onPress={cancelSetup} />
+          </View>
+        ) : (
+          <>
+            <HandoffStatus text={handoffStatus} />
+            <PairingSetup
+              incoming={incoming}
+              initialError={linkError}
+              canCancel={profile !== null}
+              onCancel={cancelSetup}
+              onPairingStart={() => {
+                switchOperation.current += 1
+                setCredentialOwnerRevision((value) => value + 1)
+                setHostedReturn(null)
+                setHandoffStatus('')
+                void hostedSignIn.cancel().catch(() => {})
+              }}
+              onComplete={finishSetup}
+              onSaveOffline={saveOfflineProfile}
+            />
+          </>
+        )}
       </LaunchReadyView>
     ) : null
   if (!profile || !config || (setupOpen && (Platform.OS === 'web' || !credentialReleased))) {
@@ -1774,7 +1867,7 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
   // `ready` also lets gate-owned fallback effects run with a saved profile but
   // no activated runtime. Keep readiness, auth and route readers unmounted
   // until that runtime is available, including while switching profiles.
-  if (Platform.OS !== 'web' && !credentialReleased) return null
+  if (Platform.OS !== 'web' && !credentialReleased) return <WorkspaceLoading />
   return (
     <ServerProfileContext.Provider value={context}>
       <View style={styles.fill} key={context?.runtimeKey}>

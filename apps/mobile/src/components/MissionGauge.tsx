@@ -50,9 +50,14 @@ export function DeckVitalsLine({
   const fractionInk = useLiveInk(color.text)
   const needsInk = useLiveInk(deckColor.needsYou)
   const workingInk = useLiveInk(deckColor.working)
-  const needsPrefix = showProgress ? '  ·  ' : ''
-  const workingPrefix = showProgress || vitals.needsYou > 0 ? '  ·  ' : ''
-  const nextPrefix = showProgress || vitals.needsYou > 0 || vitals.working > 0 ? '  ·  ' : ''
+  // The compact summary shares a row with Show Done. Keep a count with
+  // its label when a large deck or larger text forces it to wrap.
+  const compact = !showUpNext && numberOfLines !== 1
+  const separator = compact ? ' · ' : '  ·  '
+  const space = compact ? '\u00a0' : ' '
+  const needsPrefix = showProgress ? separator : ''
+  const workingPrefix = showProgress || vitals.needsYou > 0 ? separator : ''
+  const nextPrefix = showProgress || vitals.needsYou > 0 || vitals.working > 0 ? separator : ''
   return (
     <WorkingWord
       active={vitals.working > 0}
@@ -72,12 +77,12 @@ export function DeckVitalsLine({
             <Text
               maxFontSizeMultiplier={maxFontSizeMultiplier}
               style={styles.clear}
-            >{`${needsPrefix}${vitals.needsYou} needs you`}</Text>
+            >{`${needsPrefix}${vitals.needsYou}${space}needs${space}you`}</Text>
           ) : null}
           <Text maxFontSizeMultiplier={maxFontSizeMultiplier} style={styles.clear}>
             {workingPrefix}
           </Text>
-          {`${vitals.working} working`}
+          {`${vitals.working}${space}working`}
           {showUpNext && vitals.upNext > 0 ? (
             <Text
               maxFontSizeMultiplier={maxFontSizeMultiplier}
@@ -101,7 +106,7 @@ export function DeckVitalsLine({
           style={
             needsInk === deckColor.needsYou ? styles.needs : [styles.needs, { color: needsInk }]
           }
-        >{`${needsPrefix}${vitals.needsYou} needs you`}</Text>
+        >{`${needsPrefix}${vitals.needsYou}${space}needs${space}you`}</Text>
       ) : null}
       {vitals.working > 0 ? (
         <Text
@@ -111,7 +116,7 @@ export function DeckVitalsLine({
               ? styles.working
               : [styles.working, { color: workingInk }]
           }
-        >{`${workingPrefix}${vitals.working} working`}</Text>
+        >{`${workingPrefix}${vitals.working}${space}working`}</Text>
       ) : null}
       {showUpNext && vitals.upNext > 0 ? (
         <Text
