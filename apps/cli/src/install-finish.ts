@@ -201,10 +201,17 @@ export async function runInstallFinish(
   // Setup writes the role before joining any network or setting a password. The saved
   // supervisor choice marks a managed install even when it is stopped. For a foreground
   // server, ask the running instance about its stored login credential.
+  // A machine that belongs to another server is configured as well (POD-9588): setup would open
+  // with "Run the Podium server here" chosen, and Enter would cut it off from that server.
+  const joinedElsewhere =
+    (config.mode === 'daemon' || config.mode === 'client' || config.mode === 'supervisor') &&
+    config.serverUrl !== undefined
   const keepSettings =
     !opts.joinToken &&
-    hostsServer &&
-    (config.persistence !== undefined || (await (deps.passwordIsSet ?? loginPasswordIsSet)()))
+    (joinedElsewhere ||
+      (hostsServer &&
+        (config.persistence !== undefined ||
+          (await (deps.passwordIsSet ?? loginPasswordIsSet)()))))
 
   const supervision = probeSupervision()
   if (!keepSettings && !supervision.systemd) {
@@ -307,7 +314,12 @@ function report(
     if (state.config.publicUrl) io.command(state.config.publicUrl, 'Open your Podium at:')
     io.command(running, runningCaption)
   } else if (state.keepSettings) {
-    io.success('Podium files updated. Existing server settings kept.')
+    io.success(
+      state.config.serverUrl
+        ? `Podium files updated. This machine still belongs to ${state.config.serverUrl}. ` +
+            `To change that, run ${opts.command} setup.`
+        : 'Podium files updated. Existing server settings kept.',
+    )
     if (state.config.publicUrl) io.command(state.config.publicUrl, 'Open your Podium at:')
     io.command(`${opts.command} status`, 'Check this instance:')
   } else if (state.config.mode) {

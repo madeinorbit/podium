@@ -44,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The first start takes longer** (about a minute for a 2 GB database on a small server with an SSD) and needs free disk of about 2.5× `podium.db`; with less, the update stops and 0.4.0 keeps running.
 - **Back up `~/.config/podium/vault-default.key` with the database.** From now on the server does not start without it.
 - **Update every app.** The website updates with the server. Desktop and phone apps from 0.4.0 stop with "Update Podium" until they are updated. Machines on 0.3.1 or 0.4.0 stay connected and can be updated from the update panel.
+- **Update the server and its machines together**, with "Update now". A machine updated alone cannot be used until the server is on 0.5.0 too. A machine that was off is updated under Settings → Updates once it is back.
 - **Let working agents finish first.** This update still interrupts headless Claude chats; later ones no longer do.
 - **Leave machines switched on afterwards** until their older chats are copied to the server; a chat says so while messages are missing. The server's data folder grows, because it now holds your chats.
 - **If you turned off "Keep a copy of every transcript on the server"**, older chats, long outputs and images stay on their machine and open only while it is online. The text of chats you run on 0.5.0 is always stored on the server, because Podium shows them from there.

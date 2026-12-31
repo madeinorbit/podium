@@ -322,6 +322,21 @@ describe('runInstallFinish', () => {
     expect(commands).toContain('https://hub.example')
   })
 
+  it.each([
+    'daemon',
+    'client',
+  ] as const)('asks nothing on a machine of another server (%s) and leaves it there', async (mode) => {
+    const config: PodiumConfig = { mode, serverUrl: 'wss://hub.example', persistence: 'systemd' }
+    saveConfig(config)
+    const d = deps({ applyChannel: undefined, readConfig: undefined })
+    const { io, output, prompts } = scriptedIO([])
+    await runInstallFinish(io, opts({ channel: 'edge' }), d)
+    expect(loadConfig()).toMatchObject({ ...config, updateChannel: 'edge' })
+    expect(d.runCliSetup).not.toHaveBeenCalled()
+    expect(prompts).toEqual([])
+    expect(output.join('\n')).toContain('still belongs to wss://hub.example')
+  })
+
   it('continues setup when an interrupted run only saved a role and URL', async () => {
     const d = deps({
       readConfig: vi.fn(() => ({ mode: 'server', publicUrl: 'https://hub.example' })),
