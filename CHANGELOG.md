@@ -7,8 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.5.0-edge.2] - 2026-12-31
-
 **Chats you can rely on: Podium keeps every conversation itself and tells you correctly what each agent is doing. Also new: a reworked phone web app.**
 
 ### Added
@@ -34,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Large screenshots** no longer cut off a Claude chat without an error.
 - **Messages to Claude** are no longer marked as unconfirmed although they arrived, and are never typed into one of its open questions, which could compact the conversation.
 - **Continue and auto-continue** work again for a terminal session that stopped on an error.
+- **A chat moved to another machine** can always be moved back. Podium 0.4.0 could refuse this for good.
 - **A stopped session whose folder was deleted** starts again, in the task's worktree or the project folder.
 - **Teams:** members can no longer read the questions of another member's private session, or move that session to a task of their own.
 - **"Open in browser"** shows an artifact in any browser without a sign-in. The link works for 12 to 24 hours, for everyone who has it.
@@ -51,6 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Idle headless chats now pause** like terminal sessions and wake with your next message. The limits are under Settings → Machines.
 - **The server now runs as four processes**, still one service on one port. If you set `--roles` or `PODIUM_SERVER_ROLES`, a list that names `sync` with another role no longer starts; most installs set neither.
 - **Going back to 0.4.0.** Restore the pre-update database, clear a few files on every machine, and reinstall with `--version 0.4.0`; changes made on 0.5.0 are lost. Follow the [rollback steps](docs/data-and-upgrades.md#going-back-to-040).
+
+## [0.5.0-edge.2] - 2026-12-31
 
 ## [0.5.0-edge.1] - 2026-12-31
 
