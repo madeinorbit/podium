@@ -43,6 +43,7 @@ import {
   runBackupStepsSync,
 } from './backup'
 import { discardBackupSeed } from './backup-seed'
+import { forgetUpdateInBackup, forgetUpdateInNewestBackup } from './backup-update-state'
 import { DRIZZLE_MIGRATIONS } from './drizzle-manifest.generated'
 import {
   folderMillis,
@@ -265,13 +266,17 @@ export function* drizzleMigrationSteps(
     // A seed the old server wrote for a backup this boot does not take (the
     // release carried no migration, or an earlier boot already applied them) is
     // a database-sized file nothing will read (`backup-seed.ts`).
-    if (filePath !== undefined) discardBackupSeed(filePath)
+    if (filePath !== undefined) {
+      discardBackupSeed(filePath)
+      forgetUpdateInNewestBackup(filePath)
+    }
     if (opts.skipSchemaRepair !== true) reportRepairs(db)
     return []
   }
 
   // Snapshot before schema work. A retry with only retirement deferred keeps
   // the original pre-upgrade snapshot instead of ageing it out of retention.
+  let snapshot: string | undefined
   if (filePath !== undefined && hasAnyDataTable(db)) {
     const backupStarted = performance.now()
     const label = `drizzle-${applied.size}`
@@ -283,7 +288,7 @@ export function* drizzleMigrationSteps(
       previous,
       opts.update?.grantId,
     )
-    const snapshot = previous ?? (yield* backupDatabaseSteps(db, filePath, label))
+    snapshot = previous ?? (yield* backupDatabaseSteps(db, filePath, label))
     if (previous) log.info('reusing identical migration backup', { path: snapshot })
     bootStage('backup', backupStarted)
     if (snapshot && pending.some((m) => m.name === '20261205162356_remove-superagent')) {
@@ -382,6 +387,7 @@ export function* drizzleMigrationSteps(
     throw error
   }
   record?.(pending.map((m) => m.name))
+  if (snapshot !== undefined) forgetUpdateInBackup(snapshot)
   if (pending.some((m) => m.name === '20260917185720_session-delegation-record')) {
     const row = db
       .prepare('SELECT count(*) AS count FROM sessions WHERE delegation IS NULL')
