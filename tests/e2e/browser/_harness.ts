@@ -297,7 +297,9 @@ export async function expectCreated(dialog: Locator): Promise<void> {
       'headers', 'sign in', 'logged', 'operator', 'account', 'session', 'no procedure',
       'not supported', 'request', 'action', 'bad input', 'replica', 'cloud',
     ].filter(word => message.toLowerCase().includes(word))
-    throw new Error('Create dialog still open. Refusal categories ' +
+    const buttons = await dialog.getByRole('button', {name: /Creat/}).all()
+    const disabled = await Promise.all(buttons.map(b => b.isDisabled()))
+    throw new Error(`Create dialog still open. Matched ${await dialog.count()}, submit disabled ${disabled.join(',')}. Refusal categories ` +
       (message ? categories.join(', ') || 'unclassified' : 'no visible refusal'), { cause })
   }
 }

@@ -94,18 +94,19 @@ async function persistedSessionState(
           const rows = tx.objectStore('entities').getAll()
           rows.onerror = () => reject(rows.error ?? new Error('failed to read kernel entities'))
           rows.onsuccess = () => {
-            const row = (
+            const records = (
               rows.result as Array<{
                 principal: string
                 entity: string
                 entityId: string
                 value: { sessionId?: string; snoozedUntil?: string | null }
               }>
-            ).find((candidate) => candidate.entity === 'sessionUserState' && candidate.value.sessionId === wanted)
+            ).filter((candidate) => candidate.entity === 'sessionUserState')
+            const row = records.find(candidate => candidate.value.sessionId === wanted)
             db.close()
             resolve(
               row === undefined
-                ? null
+                ? {stateRows: records.length, snoozes: records.filter(r=>Object.hasOwn(r.value,'snoozedUntil')).length, principal: '', hasSnooze: false, snoozedUntil: null}
                 : {
                     principal: row.principal,
                     hasSnooze: Object.hasOwn(row.value, 'snoozedUntil'),
