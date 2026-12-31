@@ -79,6 +79,17 @@ export function serializeDatabase(db: SqlDatabase): Uint8Array {
   return image
 }
 
+/** Whether `error` is SQLite's "the lock is held" (`SQLITE_BUSY` and its extended codes). */
+export function isSqliteBusy(error: unknown): boolean {
+  for (let at: unknown = error, depth = 0; at instanceof Error && depth < 4; depth++) {
+    const coded = at as Error & { code?: unknown; errno?: unknown }
+    if (typeof coded.code === 'string' && coded.code.startsWith('SQLITE_BUSY')) return true
+    if (typeof coded.errno === 'number' && (coded.errno & 0xff) === 5) return true
+    at = at.cause
+  }
+  return false
+}
+
 function decorate(db: SqlDatabase): SqlDatabase {
   // Returns `db` itself below the `attribution` profile level, so the default
   // path is byte-for-byte what it was. When it does decorate, the raw-handle registration

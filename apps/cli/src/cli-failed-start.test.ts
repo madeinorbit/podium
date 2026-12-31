@@ -52,6 +52,7 @@ describe.skipIf(process.platform === 'win32')('a start that failed', () => {
     ['daemon', 'daemon', 1, 'the daemon fixture cannot start'],
     ['daemon', 'daemon-newer-database', 78, 'the daemon fixture cannot start'],
     ['server', 'server', 78, 'the server fixture cannot start'],
+    ['server', 'server-database-busy', 1, 'database is locked'],
   ] as const)(
     '%s (%s) exits %i and names its reason to the supervisor',
     async (role, failure, code, reason) => {

@@ -38,6 +38,7 @@ import { importInstallationIdentity } from '../installation-identity-import'
 import { importConfigSettings } from '../settings-config-import'
 import {
   createBunStoreExecutor,
+  EXCLUSIVE_BUSY_TIMEOUT_MS,
   SECOND_WRITER_PAUSE_MS,
   SECOND_WRITER_WAL_AUTOCHECKPOINT_PAGES,
   SecondWriterPausedError,
@@ -245,6 +246,9 @@ export async function openSqliteStoreLifecycle(
   if (!memory) mkdirSync(dirname(path), { recursive: true })
   const openStarted = performance.now()
   let database = await openStoreDatabase(path)
+  // Before the first statement: the last process of the stopped server holds the whole file
+  // while it closes, and without a wait this start would fail on it (POD-9632).
+  database.exec(`PRAGMA busy_timeout = ${EXCLUSIVE_BUSY_TIMEOUT_MS}`)
   stage('store open', openStarted)
   let executor = createBunStoreExecutor({ database, startOpen: true, ...sinks })
   let applied: string[]
@@ -449,6 +453,7 @@ export async function openSqliteSecondWriterLifecycle(
   const database = await openStoreDatabase(path)
   let executor: RootStoreExecutor<QueryClient> | undefined
   try {
+    database.exec(`PRAGMA busy_timeout = ${EXCLUSIVE_BUSY_TIMEOUT_MS}`)
     const journal = database.prepare('PRAGMA journal_mode').get() as { journal_mode: string }
     if (journal.journal_mode.toLowerCase() !== 'wal') {
       throw new SecondWriterRefusedError(`the file is in ${journal.journal_mode} mode, not WAL`)
@@ -544,8 +549,8 @@ export async function openSqliteReaderLifecycle(
   const database = openDatabase(path, { readOnly: true })
   let executor: RootStoreExecutor<QueryClient> | undefined
   try {
-    database.exec('PRAGMA query_only = ON')
     database.exec(`PRAGMA busy_timeout = ${READER_BUSY_TIMEOUT_MS}`)
+    database.exec('PRAGMA query_only = ON')
     const guard = secondWriterGuard(database)
     const waitUntil = performance.now() + SECOND_WRITER_OPEN_WAIT_MS
     for (;;) {
@@ -637,8 +642,9 @@ export async function seedBackupFor(
 
 /** Connection setup and migration bracket, owned by the exclusive boot lane. */
 export function configureStoreConnection(db: SqlDatabase): void {
-  db.exec('PRAGMA journal_mode = WAL')
+  // The wait first: a connection starts with none, and reading the journal mode takes a lock.
   db.exec('PRAGMA busy_timeout = 5000')
+  db.exec('PRAGMA journal_mode = WAL')
   db.exec('PRAGMA foreign_keys = ON')
 }
 

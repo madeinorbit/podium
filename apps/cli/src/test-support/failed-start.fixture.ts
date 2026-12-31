@@ -9,6 +9,8 @@ const fail = (message: string): never => {
 // The compiled entry has no catch of its own around `main`; neither has this one.
 await main(async () => ({
   async startServer({ port }) {
+    if (failure === 'server-database-busy')
+      throw Object.assign(new Error('database is locked'), { code: 'SQLITE_BUSY' })
     if (failure === 'server') fail('the server fixture cannot start')
     return { port, recoveryOnly: false, async close() {} }
   },

@@ -15,7 +15,7 @@
  * file, which not every caller has.
  */
 
-import type { SqlDatabase, SqlStatement } from '@podium/runtime/sqlite'
+import { isSqliteBusy, type SqlDatabase, type SqlStatement } from '@podium/runtime/sqlite'
 import { currentStoreContext, rootStatementContext } from './context'
 import type {
   BatchRouter,
@@ -182,17 +182,6 @@ export class SecondWriterPausedError extends Error {
     super(`the second writer waits: ${reason}`)
     this.name = 'SecondWriterPausedError'
   }
-}
-
-/** Whether `error` is SQLite's "the lock is held" (`SQLITE_BUSY` and its extended codes). */
-export function isSqliteBusy(error: unknown): boolean {
-  for (let at: unknown = error, depth = 0; at instanceof Error && depth < 4; depth++) {
-    const coded = at as Error & { code?: unknown; errno?: unknown }
-    if (typeof coded.code === 'string' && coded.code.startsWith('SQLITE_BUSY')) return true
-    if (typeof coded.errno === 'number' && (coded.errno & 0xff) === 5) return true
-    at = at.cause
-  }
-  return false
 }
 
 /**

@@ -1561,7 +1561,9 @@ async function runInProcess(
         // the process safety net keeps an unbound server alive indefinitely.
         const reason = err instanceof Error ? err.message : String(err)
         console.error(`Podium server failed to start: ${reason}`)
-        return await failStart(reason, 78)
+        // A held database passes: the supervisor tries again. Anything else is final (POD-9632).
+        const { isSqliteBusy } = await import('@podium/runtime/sqlite')
+        return await failStart(reason, isSqliteBusy(err) ? 1 : 78)
       }
     }
     serverHandle = server
