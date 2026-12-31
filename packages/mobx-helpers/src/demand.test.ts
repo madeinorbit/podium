@@ -2,32 +2,33 @@ import { autorun, computed, createAtom, runInAction, untracked } from 'mobx'
 import { describe, expect, it, vi } from 'vitest'
 import { createDemandAtoms } from './demand'
 
-vi.mock('mobx', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('mobx')>()
-  return { ...actual, createAtom: vi.fn(actual.createAtom) }
-})
-
 describe('createDemandAtoms', () => {
   it('allocates nothing for imperative probes and preserves another tracked reader', () => {
     const observed = vi.fn(), released = vi.fn()
-    const demand = createDemandAtoms<string>((key) => key, { onObserved: observed, onUnobserved: released })
-    vi.mocked(createAtom).mockClear()
+    // demand.ts calls name(key) only when constructing a fresh atom.
+    // Probe this boundary even if the runner has already imported MobX.
+    const nameAtom = vi.fn((key: string) => key)
+    const demand = createDemandAtoms<string>(nameAtom, {
+      onObserved: observed,
+      onUnobserved: released,
+    })
     expect(demand.observe('absent')).toBe(false)
     runInAction(() => { expect(demand.observe('action')).toBe(false) })
     untracked(() => { expect(demand.observe('untracked')).toBe(false) })
-    expect(createAtom).not.toHaveBeenCalled()
+    expect(nameAtom).not.toHaveBeenCalled()
     expect(demand.size).toBe(0)
     expect(observed).not.toHaveBeenCalled()
     const stop = autorun(() => demand.observe('live'))
     try {
-      expect(createAtom).toHaveBeenCalledTimes(1)
+      expect(nameAtom.mock.calls).toEqual([['live']])
+      expect(observed.mock.calls).toEqual([['live']])
+      nameAtom.mockClear()
       const atom = demand.get('live')
-      vi.mocked(createAtom).mockClear()
       for (let at = 0; at < 100; at++) {
         expect(demand.observe(`missing-${at}`)).toBe(false)
         expect(demand.observe('live')).toBe(false)
       }
-      expect(createAtom).not.toHaveBeenCalled()
+      expect(nameAtom).not.toHaveBeenCalled()
       expect(demand.get('live')).toBe(atom)
       expect([...demand.keys()]).toEqual(['live'])
       expect(released).not.toHaveBeenCalled()
@@ -79,15 +80,15 @@ describe('createDemandAtoms', () => {
 
   it('borrows the owner atom without a duplicate and detaches its release hook on clear', () => {
     const atom = createAtom('owner'), observed = vi.fn(), released = vi.fn()
-    const demand = createDemandAtoms<string>((key) => key, {
+    const nameAtom = vi.fn((key: string) => key)
+    const demand = createDemandAtoms<string>(nameAtom, {
       borrowAtom: () => atom, onObserved: observed, onUnobserved: released,
     })
-    vi.mocked(createAtom).mockClear()
     const owner = autorun(() => atom.reportObserved())
     const reader = autorun(() => demand.observe('field'))
     try {
       expect(demand.get('field')).toBe(atom)
-      expect(createAtom).not.toHaveBeenCalled()
+      expect(nameAtom).not.toHaveBeenCalled()
       reader()
       expect(demand.has('field')).toBe(true)
       owner()
