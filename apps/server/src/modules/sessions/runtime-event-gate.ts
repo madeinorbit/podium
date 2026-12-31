@@ -1,4 +1,8 @@
-import { compareProviderCursor, matchesRelocatedConversation } from '@podium/harness/metadata'
+import {
+  compareAcrossDaemons,
+  compareProviderCursor,
+  matchesRelocatedConversation,
+} from '@podium/harness/metadata'
 import { createLogger, describeError } from '@podium/logger'
 import type { SessionId, TranscriptItem } from '@podium/model'
 import type { InteractionEvent } from '@podium/protocol'
@@ -96,8 +100,8 @@ export type RuntimeEventGateResult =
   | { kind: 'fine-live-only' }
   /**
    * A complete item whose cursor does not advance the session's checkpoint (POD-9053): from an
-   * older observer generation, or from before the checkpoint inside the same generation because a
-   * later item arrived first. Stored in the session's item store, insert-only (an older process
+   * older observer generation, from before the checkpoint inside the same generation because a
+   * later item arrived first, or from a position no link proves (POD-9567). Stored in the session's item store, insert-only (an older process
    * never overwrites what a newer one stored), and nothing else: no event row and no checkpoint
    * move. `publish` is true for the current generation's missed item, whose store position the
    * transcript followers must receive; an older generation's item is stored apart only.
@@ -328,8 +332,9 @@ export function isBatchableRuntimeEvent(event: RuntimeEvent): boolean {
  * acknowledged and deleted from the daemon's outbox. So a complete item passes those rules: it
  * stores its item and moves the cursor, and the checkpoint's turn epoch and generation take the
  * larger of the two (an item never moves either back). Ordering by cursor still decides a
- * duplicate, and the segment and bootstrap rules still apply. (Until then only the closing
- * turn's own last items were admitted in its closed epoch, POD-4641.)
+ * duplicate, and the bootstrap rule still applies. An item whose position proves nothing (another
+ * file, or an earlier place in it) is stored too, and moves nothing (POD-9567). (Until POD-9053
+ * only the closing turn's own last items were admitted in its closed epoch, POD-4641.)
  */
 function isCompleteItem(event: RuntimeEvent): boolean {
   return event.t === 'item' && event.item.kind === 'complete'
@@ -342,6 +347,32 @@ function finishedItemsOf(
   if (event.t === 'item' && event.item.kind === 'complete')
     return { items: [event.item.item], insertOnly: false }
   return undefined
+}
+
+/**
+ * The checkpoint whose turn count an admitted event goes on from, or null when its own count
+ * starts here (POD-9567).
+ *
+ * The count of turns belongs to one daemon process. A process that stored its checkpoint goes on
+ * from it; one that had none to go on from (an update from 0.4.0, or an agent whose turns only
+ * the process itself counts) starts again below the server's number. Its generation already says
+ * that it is the newer one, so its count is taken as it is, and the old closed turn says nothing
+ * about it. A turn that starts under a number that was closed is such a count too: a process that
+ * kept its count never starts a closed turn again. On another machine (a relocation) the count is
+ * always the new observer's.
+ */
+function turnsBefore(
+  current: RuntimeEventCheckpoint | null | undefined,
+  event: RuntimeEvent,
+): RuntimeEventCheckpoint | null {
+  if (!current || current.relocation) return null
+  if (event.observerGeneration <= current.observerGeneration) return current
+  const startsAgain =
+    event.turnEpoch < current.turnEpoch ||
+    (startsTurn(event) &&
+      current.closedTurnEpoch !== null &&
+      event.turnEpoch <= current.closedTurnEpoch)
+  return startsAgain ? null : current
 }
 
 /**
@@ -479,7 +510,7 @@ export class RuntimeEventGate {
       // committed for this one. An item never opens or closes a turn.
       head = itemCheckpoint(
         sessionId,
-        head?.relocation ? null : head,
+        turnsBefore(head, event),
         event,
         new Date(this.ports.now()).toISOString(),
       )
@@ -640,9 +671,8 @@ export class RuntimeEventGate {
     return await this.withSession<RuntimeEventGateResult>(sessionId, async (session) => {
       if (!session) return { kind: 'rejected', reason: 'unknown-session' }
       const updatedAt = new Date(this.ports.now()).toISOString()
-      // On another machine the turn counter and its closed-turn fence both
-      // belong to the new observer. Its first event also consumes the proof.
-      const prior = current?.relocation ? null : current
+      // The first event of a relocated session also consumes the proof.
+      const prior = turnsBefore(current, event)
       const next: RuntimeEventCheckpoint = isCompleteItem(event)
         ? itemCheckpoint(sessionId, prior, event, updatedAt)
         : {
@@ -997,38 +1027,21 @@ export class RuntimeEventGate {
     // several may pass without one accepted event between them. A gap is no lost edge.
     const replacing = event.observerGeneration > current.observerGeneration
 
-    // THE FIRST EVENT OF A NEWER GENERATION RE-SEEDS THE CHECKPOINT. Its
-    // daemon-local sequence may restart at one; provider evidence may not go backwards. Until
-    // POD-7682 only a bootstrap state snapshot could do this, and a replacement stream had to
-    // open with one; state change events no longer reach the server (the daemon owns the
-    // state), so the first event of any arm opens the new generation.
+    // THE FIRST EVENT OF A NEWER GENERATION RE-SEEDS THE CHECKPOINT, whatever its arm (POD-7682:
+    // no bootstrap state snapshot opens it any more, the daemon owns the state). The generation
+    // says which process speaks. Of the position only what the agent wrote is compared: the new
+    // process may count its events, hooks and turns from the start again (POD-9567, see
+    // `compareAcrossDaemons` and `turnsBefore`).
     if (replacing) {
-      const { seq: _oldSequence, ...before } = current.cursor.components
-      const { seq: _newSequence, ...after } = event.cursor.components
-      if (
-        compareProviderCursor(
-          { ...current.cursor, components: before },
-          { ...event.cursor, components: after },
-        ) === 'incomparable' &&
-        !leavesOwnPlaceholder(sessionId, current.cursor, event.cursor)
-      )
-        return { kind: 'rejected', reason: 'unproven-segment-rotation' }
-      // Only the driver's sequence restarts. Provider evidence cannot go backwards
-      // inside the same file/segment under a fresh observer lease.
-      if (
-        current.cursor.segmentId === event.cursor.segmentId &&
-        Object.entries(before).some(([key, value]) => (after[key] ?? 0) < value)
-      ) {
-        return { kind: 'rejected', reason: 'cursor-not-after-checkpoint' }
+      const position = compareAcrossDaemons(current.cursor, event.cursor)
+      if (position === 'goes-on' || leavesOwnPlaceholder(sessionId, current.cursor, event.cursor))
+        return { kind: 'accept' }
+      if (item && this.ports.chatItems) return { kind: 'store-only', publish: true }
+      return {
+        kind: 'rejected',
+        reason:
+          position === 'went-back' ? 'cursor-not-after-checkpoint' : 'unproven-segment-rotation',
       }
-      if (
-        event.turnEpoch < current.turnEpoch &&
-        event.t !== 'workspace' &&
-        event.t !== 'open-url' &&
-        !item
-      )
-        return { kind: 'rejected', reason: 'turn-epoch-regressed' }
-      return { kind: 'accept' }
     }
 
     const order = compareProviderCursor(current.cursor, event.cursor)
@@ -1036,6 +1049,7 @@ export class RuntimeEventGate {
       order === 'incomparable' &&
       !leavesOwnPlaceholder(sessionId, current.cursor, event.cursor)
     ) {
+      if (item && this.ports.chatItems) return { kind: 'store-only', publish: true }
       return { kind: 'rejected', reason: 'unproven-segment-rotation' }
     }
     if (order === 'same_or_before') {

@@ -475,7 +475,7 @@ const liveTurnFailure = prepared((db, t) => {
         sql`${f.type(payload)} = 'turn'`,
         sql`${f.text(payload, ['ev', 'ev'])} = 'failed'`,
         sql`${f.text(payload, ['provenance'])} = 'live'`,
-        sql`${f.number(payload, 'turnEpoch')} >= ${sql.placeholder('turnEpoch')}`,
+        sql`${f.number(payload, 'turnEpoch')} = ${sql.placeholder('turnEpoch')}`,
       ),
     )
     .limit(1)
@@ -1340,7 +1340,8 @@ export class EventsRepository {
    * SCOPED TO THE TURN, not the session's whole history: a failure two turns
    * ago is not evidence about the failure being materialized now, and a session
    * that recovers and fails again through the legacy path must still be able to
-   * ask.
+   * ask. That turn exactly, never a higher number: a daemon that starts its
+   * count of turns again (POD-9567) leaves failures under higher ones behind.
    *
    * LIVE ONLY, because `projectBoard` materializes failures only from live
    * events. A replayed or bootstrap `turn/failed` never minted an ask, so

@@ -1,0 +1,69 @@
+import type { ProviderCursor } from '@podium/protocol'
+import { describe, expect, it } from 'vitest'
+import { claudeTranscriptSegmentId } from '../adapters/claude-code/state-provider'
+import { compareAcrossDaemons } from './daemon-succession'
+
+const claude = (
+  components: Record<string, number>,
+  { inode = '7', path = '/a.jsonl', suffix = '' } = {},
+): ProviderCursor => ({
+  segmentId: claudeTranscriptSegmentId('native', { path, device: '1', inode }) + suffix,
+  components,
+})
+const file = (
+  segmentId: string,
+  components: Record<string, number>,
+  over: Partial<ProviderCursor> = {},
+): ProviderCursor => ({
+  segmentId,
+  device: '1',
+  inode: '7',
+  pathHint: '/rollout.jsonl',
+  components,
+  ...over,
+})
+
+describe('what a new daemon process says about the agent’s file (POD-9567)', () => {
+  it.each([
+    ['Claude', claude({ transcript: 450135, hook: 80, seq: 9 }), claude({ transcript: 499072 })],
+    [
+      'Codex',
+      file('codex-rollout:1:7:after:abc', { file: 100, seq: 9 }),
+      file('codex-rollout:1:7', { file: 100, seq: 1 }),
+    ],
+    [
+      'Grok',
+      file('a successor’s hash', { updates: 50, integrityBytes: 50, hook: 9, transition: 3 }),
+      file('grok:native:1:7:/rollout.jsonl', { updates: 60, integrityBytes: 60 }),
+    ],
+    [
+      'a program that names no file',
+      { segmentId: 'driver:s', components: { seq: 900 } },
+      { segmentId: 'driver:s', components: { seq: 1 } },
+    ],
+  ])('goes on whatever its own counts say: %s', (_name, before, after) => {
+    expect(compareAcrossDaemons(before, after)).toBe('goes-on')
+  })
+
+  it('went back when the offset in the same file is lower, whatever the file is called', () => {
+    const before = claude({ transcript: 100, hook: 1 }, { suffix: ':after:abc' })
+    expect(compareAcrossDaemons(before, claude({ transcript: 99, hook: 9 }))).toBe('went-back')
+    expect(
+      compareAcrossDaemons(before, claude({ transcript: 99, hook: 9 }, { path: '/moved.jsonl' })),
+    ).toBe('went-back')
+  })
+
+  it('another file needs its link', () => {
+    const before = claude({ transcript: 100 })
+    const other = claude({ transcript: 200 }, { inode: '8' })
+    expect(compareAcrossDaemons(before, other)).toBe('unproven')
+    expect(compareAcrossDaemons(before, { ...other, predecessorSegmentId: before.segmentId })).toBe(
+      'goes-on',
+    )
+  })
+
+  it('two files that could not be read are not one file', () => {
+    const gone = (path: string) => claude({ transcript: 0 }, { inode: 'missing', path })
+    expect(compareAcrossDaemons(gone('/a.jsonl'), gone('/b.jsonl'))).toBe('unproven')
+  })
+})

@@ -1,0 +1,58 @@
+/**
+ * WHERE A NEW DAEMON PROCESS GOES ON, COMPARED WITH THE ONE BEFORE IT (POD-9567).
+ *
+ * Inside one process a cursor is a vector whose every component only grows
+ * (`compareProviderCursor`). Between two processes only what the AGENT wrote can be compared. A
+ * process that kept nothing of the one before it counts hooks from one again, and names the
+ * agent's file without the suffix that process had given it. So the file is known by its device
+ * and inode, and the place in it by its byte offset; nothing else is evidence.
+ *
+ * Until 0.5.0 a daemon kept its counts in memory only, so the first one after an update counted
+ * lower than the server's checkpoint and every event of a working session was refused.
+ */
+import type { ProviderCursor } from '@podium/protocol'
+import { parseClaudeTranscriptSegmentId } from '../adapters/claude-code/state-provider'
+import { compareProviderCursor } from '../observer'
+
+/**
+ * The components that are byte offsets in the agent's own file: Claude's, Codex's and Grok's.
+ * Every other one (`seq`, `hook`, `transition`, `event`) counts what one daemon process saw.
+ */
+const FILE_OFFSETS = ['transcript', 'file', 'updates'] as const
+
+/** The file a cursor points into, or undefined when it names none that could be read. */
+function fileOf(cursor: ProviderCursor): string | undefined {
+  const { device, inode } = parseClaudeTranscriptSegmentId(cursor.segmentId) ?? cursor
+  if (!device || !inode || inode === 'missing') return undefined
+  return `${device}:${inode}`
+}
+
+/**
+ * - `goes-on`: the same source, not behind the offset the process before had reached, or a
+ *   source that names the one before as its predecessor;
+ * - `went-back`: the same source, at an earlier offset;
+ * - `unproven`: another source, with no link to the one before.
+ */
+export function compareAcrossDaemons(
+  before: ProviderCursor,
+  after: ProviderCursor,
+): 'goes-on' | 'went-back' | 'unproven' {
+  if (before.segmentId !== after.segmentId && after.predecessorSegmentId === before.segmentId)
+    return 'goes-on'
+  const file = fileOf(before)
+  const sameFile = file !== undefined && file === fileOf(after)
+  if (
+    !sameFile &&
+    compareProviderCursor({ ...before, components: {} }, { ...after, components: {} }) ===
+      'incomparable'
+  )
+    return 'unproven'
+  // An offset only one of the two names says nothing about the other.
+  return FILE_OFFSETS.some((key) => {
+    const was = before.components[key]
+    const is = after.components[key]
+    return was !== undefined && is !== undefined && is < was
+  })
+    ? 'went-back'
+    : 'goes-on'
+}

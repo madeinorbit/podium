@@ -2193,7 +2193,9 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
       (await sessionRecords.byId(sessionId))?.driverFamily,
     causalFailuresOwned: async (sessionId) => {
       const checkpoint = await store.events.runtimeEventCheckpoint(sessionId)
-      if (!checkpoint) return false
+      // A failed turn is a closed one: an open turn owns no failure, though one of the daemon
+      // before it may stand in the log under the same number (POD-9567).
+      if (!checkpoint || checkpoint.closedTurnEpoch !== checkpoint.turnEpoch) return false
       return await store.events.hasCausalTurnFailure(sessionId, checkpoint.turnEpoch)
     },
     // The store's own items, past recorded thinking (POD-9052, POD-9056).
