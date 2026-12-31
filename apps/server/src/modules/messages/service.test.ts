@@ -102,6 +102,7 @@ function fakeIssues(
             (cwd === issue.worktreePath || cwd.startsWith(`${issue.worktreePath}/`)),
         )?.id ?? null)
   return {
+    attention: { recordSent: async () => {} },
     reports: {
       resolveRef: (ref: string) => {
         if (byId.has(asIssueId(ref))) return ref

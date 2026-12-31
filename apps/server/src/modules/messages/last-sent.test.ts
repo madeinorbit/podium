@@ -65,7 +65,7 @@ describe('the last message a person sent to a task', () => {
     const sent = (await state())?.lastSentAt
     const before = await state()
     const mark = async (tuckedAt: string | null) =>
-      await writer.commit({
+      await h.issues.reports.store.serverWriter.commit({
         write: async (scope) =>
           await h.store.issues.setIssueUserState(scope, me, issue.id, {
             tuckedAt,
