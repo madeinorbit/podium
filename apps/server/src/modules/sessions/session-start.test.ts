@@ -159,6 +159,34 @@ describe('SessionStart: creation-owned first prompt', () => {
     expect((await reg.sessionStore.sessions.loadDrafts())[sessionId]).toBeUndefined()
   })
 
+  it('counts a person’s first prompt as their message on the task, argv or queued (POD-9612)', async () => {
+    const { reg } = await makeRegistry()
+    const owner = await firstAdminMemberId(reg.sessionStore)
+    for (const [agentKind, initialPrompt] of [
+      ['opencode', 'hello'],
+      ['cursor', 'hello'],
+      ['shell', undefined],
+    ] as const) {
+      const issue = await reg.issues.crud.create(reg.issues.reports.store.serverWriter, {
+        repoPath: '/r',
+        title: agentKind,
+        startNow: false,
+        ownerUserId: owner,
+      })
+      await reg.live.sessions.createSession({
+        agentKind,
+        cwd: '/proj',
+        issueId: issue.id,
+        ownerUserId: owner,
+        ...(initialPrompt ? { initialPrompt } : {}),
+      })
+      const state = await reg.sessionStore.issues.getIssueUserState(owner, issue.id)
+      expect(state?.lastSentAt ?? null, agentKind).toEqual(
+        initialPrompt ? expect.any(String) : null,
+      )
+    }
+  })
+
   it('queues a non-argv Cursor prompt with an empty composer', async () => {
     const { reg, daemon } = await makeRegistry()
     const { sessionId } = await reg.live.sessions.createSession({

@@ -727,6 +727,13 @@ const DECLARED = defineSchema({
         source: { schema: 'IssueUserStateWire', arrivesOn: 'replica:issueUserStates' },
         note: 'Who assigned the task to the viewer.',
       },
+      lastSentAt: {
+        type: 'isoDate',
+        optional: true,
+        nullable: true,
+        source: { schema: 'IssueUserStateWire', arrivesOn: 'replica:issueUserStates' },
+        note: 'When the viewer last sent a message to the task or to a session on it (POD-9612).',
+      },
       repoId: {
         type: 'id',
         optional: true,
@@ -1168,11 +1175,16 @@ const DECLARED = defineSchema({
         note: 'Creation time until the feed answers, or the final activity of a stopped session.',
       },
       turnFinishedAt: {
-        type: 'isoDate', optional: true, nullable: true, source: meta('finalTurnFinishedAt'),
+        type: 'isoDate',
+        optional: true,
+        nullable: true,
+        source: meta('finalTurnFinishedAt'),
         note: 'Last finished turn at the stop. The model supplies the live value while running.',
       },
       readPending: {
-        type: 'boolean', optional: true, source: sessionValue('readAt'),
+        type: 'boolean',
+        optional: true,
+        source: sessionValue('readAt'),
         note: 'The per-user read cursor has yet to load.',
       },
       messageDraft: {

@@ -74,6 +74,9 @@ export const IssueUserState = perUserKey(IssueIdField).extend({
    *  person, and by whom. Cleared when it is reassigned away or dismissed. */
   assignedAt: z.string().nullable().optional(),
   assignedBy: z.string().nullable().optional(),
+  /** When this person last sent a message to the task or to a session on it
+   *  (POD-9612). The sidebar can sort by it. */
+  lastSentAt: z.string().nullable().optional(),
 })
 export type IssueUserState = z.infer<typeof IssueUserState>
 
@@ -158,6 +161,7 @@ export const issueUserStateToWire = (row: IssueUserState): IssueUserStateWire =>
   ...(row.assignedAt != null
     ? { assignedAt: row.assignedAt, assignedBy: row.assignedBy ?? null }
     : {}),
+  ...(row.lastSentAt != null ? { lastSentAt: row.lastSentAt } : {}),
 })
 
 /** The family's canonical composite encoding, also used for removes/evictions. */

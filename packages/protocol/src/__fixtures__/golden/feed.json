@@ -586,7 +586,8 @@
               "joinedAt": "changes[0].value.joinedAt",
               "joinedVia": "join",
               "assignedAt": "changes[0].value.assignedAt",
-              "assignedBy": "changes[0].value.assignedBy"
+              "assignedBy": "changes[0].value.assignedBy",
+              "lastSentAt": "changes[0].value.lastSentAt"
             },
             "originId": "changes[0].originId",
             "causationId": "changes[0].causationId",
@@ -602,7 +603,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"feedBootstrap\",\"feedId\":\"feedId\",\"epoch\":\"epoch\",\"fromSeq\":8,\"seq\":8,\"minAvailableSeq\":8,\"changes\":[{\"seq\":8,\"entity\":\"issueUserState\",\"entityId\":\"changes[0].entityId\",\"op\":\"evict\",\"value\":{\"userId\":\"changes[0].value.userId\",\"entityId\":\"changes[0].value.entityId\",\"readAt\":\"changes[0].value.readAt\",\"tuckedAt\":\"changes[0].value.tuckedAt\",\"joinedAt\":\"changes[0].value.joinedAt\",\"joinedVia\":\"join\",\"assignedAt\":\"changes[0].value.assignedAt\",\"assignedBy\":\"changes[0].value.assignedBy\"},\"originId\":\"changes[0].originId\",\"causationId\":\"changes[0].causationId\",\"mutationId\":\"changes[0].mutationId\"}],\"last\":false,\"totalRows\":8,\"countsByEntity\":{\"countsByEntity.key\":8}}"
+      "encoded": "{\"type\":\"feedBootstrap\",\"feedId\":\"feedId\",\"epoch\":\"epoch\",\"fromSeq\":8,\"seq\":8,\"minAvailableSeq\":8,\"changes\":[{\"seq\":8,\"entity\":\"issueUserState\",\"entityId\":\"changes[0].entityId\",\"op\":\"evict\",\"value\":{\"userId\":\"changes[0].value.userId\",\"entityId\":\"changes[0].value.entityId\",\"readAt\":\"changes[0].value.readAt\",\"tuckedAt\":\"changes[0].value.tuckedAt\",\"joinedAt\":\"changes[0].value.joinedAt\",\"joinedVia\":\"join\",\"assignedAt\":\"changes[0].value.assignedAt\",\"assignedBy\":\"changes[0].value.assignedBy\",\"lastSentAt\":\"changes[0].value.lastSentAt\"},\"originId\":\"changes[0].originId\",\"causationId\":\"changes[0].causationId\",\"mutationId\":\"changes[0].mutationId\"}],\"last\":false,\"totalRows\":8,\"countsByEntity\":{\"countsByEntity.key\":8}}"
     },
     {
       "schema": "FeedBootstrapMessageLenient",
@@ -1542,7 +1543,8 @@
           "joinedAt": "value.joinedAt",
           "joinedVia": "join",
           "assignedAt": "value.assignedAt",
-          "assignedBy": "value.assignedBy"
+          "assignedBy": "value.assignedBy",
+          "lastSentAt": "value.lastSentAt"
         },
         "originId": "originId",
         "causationId": "causationId",
@@ -1551,7 +1553,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"seq\":8,\"entity\":\"issueUserState\",\"entityId\":\"entityId\",\"op\":\"evict\",\"value\":{\"userId\":\"value.userId\",\"entityId\":\"value.entityId\",\"readAt\":\"value.readAt\",\"tuckedAt\":\"value.tuckedAt\",\"joinedAt\":\"value.joinedAt\",\"joinedVia\":\"join\",\"assignedAt\":\"value.assignedAt\",\"assignedBy\":\"value.assignedBy\"},\"originId\":\"originId\",\"causationId\":\"causationId\",\"mutationId\":\"mutationId\"}"
+      "encoded": "{\"seq\":8,\"entity\":\"issueUserState\",\"entityId\":\"entityId\",\"op\":\"evict\",\"value\":{\"userId\":\"value.userId\",\"entityId\":\"value.entityId\",\"readAt\":\"value.readAt\",\"tuckedAt\":\"value.tuckedAt\",\"joinedAt\":\"value.joinedAt\",\"joinedVia\":\"join\",\"assignedAt\":\"value.assignedAt\",\"assignedBy\":\"value.assignedBy\",\"lastSentAt\":\"value.lastSentAt\"},\"originId\":\"originId\",\"causationId\":\"causationId\",\"mutationId\":\"mutationId\"}"
     },
     {
       "schema": "FeedChangeLenient",
@@ -2481,7 +2483,8 @@
               "joinedAt": "changes[0].value.joinedAt",
               "joinedVia": "join",
               "assignedAt": "changes[0].value.assignedAt",
-              "assignedBy": "changes[0].value.assignedBy"
+              "assignedBy": "changes[0].value.assignedBy",
+              "lastSentAt": "changes[0].value.lastSentAt"
             },
             "originId": "changes[0].originId",
             "causationId": "changes[0].causationId",
@@ -2493,7 +2496,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"feedDelta\",\"feedId\":\"feedId\",\"epoch\":\"epoch\",\"fromSeq\":8,\"seq\":8,\"minAvailableSeq\":8,\"changes\":[{\"seq\":8,\"entity\":\"issueUserState\",\"entityId\":\"changes[0].entityId\",\"op\":\"evict\",\"value\":{\"userId\":\"changes[0].value.userId\",\"entityId\":\"changes[0].value.entityId\",\"readAt\":\"changes[0].value.readAt\",\"tuckedAt\":\"changes[0].value.tuckedAt\",\"joinedAt\":\"changes[0].value.joinedAt\",\"joinedVia\":\"join\",\"assignedAt\":\"changes[0].value.assignedAt\",\"assignedBy\":\"changes[0].value.assignedBy\"},\"originId\":\"changes[0].originId\",\"causationId\":\"changes[0].causationId\",\"mutationId\":\"changes[0].mutationId\"}],\"access\":true}"
+      "encoded": "{\"type\":\"feedDelta\",\"feedId\":\"feedId\",\"epoch\":\"epoch\",\"fromSeq\":8,\"seq\":8,\"minAvailableSeq\":8,\"changes\":[{\"seq\":8,\"entity\":\"issueUserState\",\"entityId\":\"changes[0].entityId\",\"op\":\"evict\",\"value\":{\"userId\":\"changes[0].value.userId\",\"entityId\":\"changes[0].value.entityId\",\"readAt\":\"changes[0].value.readAt\",\"tuckedAt\":\"changes[0].value.tuckedAt\",\"joinedAt\":\"changes[0].value.joinedAt\",\"joinedVia\":\"join\",\"assignedAt\":\"changes[0].value.assignedAt\",\"assignedBy\":\"changes[0].value.assignedBy\",\"lastSentAt\":\"changes[0].value.lastSentAt\"},\"originId\":\"changes[0].originId\",\"causationId\":\"changes[0].causationId\",\"mutationId\":\"changes[0].mutationId\"}],\"access\":true}"
     },
     {
       "schema": "FeedDeltaMessageLenient",

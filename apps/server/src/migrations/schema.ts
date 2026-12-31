@@ -978,6 +978,9 @@ export const issueUserState = sqliteTable(
     joinedVia: text('joined_via').$type<'start' | 'agent' | 'join'>(),
     assignedAt: text('assigned_at'),
     assignedBy: text('assigned_by').$type<UserId>(),
+    // When this member last sent a message to a session of the task, or to the
+    // task itself (POD-9612). The sidebar can sort by it; it grants nothing.
+    lastSentAt: text('last_sent_at'),
     ...workspaceColumn(),
   },
   (table) => [

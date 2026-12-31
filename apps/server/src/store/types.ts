@@ -600,6 +600,8 @@ export interface StoredIssueUserState {
   joinedVia?: IssueJoinVia | null
   assignedAt?: string | null
   assignedBy?: UserId | null
+  /** When this person last sent a message here (POD-9612). Absent reads as null. */
+  lastSentAt?: string | null
 }
 
 /** One "agent mail" message addressed to an ISSUE (issue #103). Status lifecycle:

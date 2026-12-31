@@ -683,6 +683,15 @@ export class SessionStart {
       withStart: async (scope) => {
         await input.withStart?.(scope)
         await queueFirstPrompt()
+        // A person's first prompt is a message of theirs, whichever way it travels (POD-9612).
+        if (taskPrompt !== undefined && issueId && createdBy.actor.kind === 'user') {
+          await this.ports.store.issues.noteIssueSent(
+            scope,
+            createdBy.actor.id,
+            issueId,
+            new Date(this.ports.now()).toISOString(),
+          )
+        }
       },
     })
     // Forcing an unlisted model is a deliberate override — make it durable and

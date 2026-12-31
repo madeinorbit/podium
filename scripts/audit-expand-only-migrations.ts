@@ -1235,6 +1235,14 @@ export const CHAINS: readonly MigrationChain[] = [
           tables: ['changes'],
         },
       ],
+      [
+        'apps/server/src/migrations/drizzle/20261231105727_last-sent-at/migration.sql',
+        {
+          reason:
+            'POD-9612: fills the column the same migration adds, from stored messages. The build before this one neither reads nor writes that column; a row that holds only it reads there as no markers, which it is.',
+          tables: ['issue_user_state'],
+        },
+      ],
     ]),
   },
   {
@@ -1253,6 +1261,14 @@ export const CHAINS: readonly MigrationChain[] = [
           reason:
             'POD-9552: adds the last activity to session records the change log kept from before the final values. The build before this one has written the field into every record since it exists (level 1), so no row it writes is touched, and it reads the field already.',
           tables: ['changes'],
+        },
+      ],
+      [
+        'apps/server/src/migrations/pg/drizzle/20261231105727_last-sent-at/migration.sql',
+        {
+          reason:
+            'POD-9612: fills the column the same migration adds, from stored messages. The build before this one neither reads nor writes that column; a row that holds only it reads there as no markers, which it is.',
+          tables: ['issue_user_state'],
         },
       ],
     ]),

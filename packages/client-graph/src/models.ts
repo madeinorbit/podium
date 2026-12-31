@@ -931,6 +931,10 @@ export class IssueModel extends EntityModel {
   @lazy get updatedMs(): number | null {
     return parseMs(this.readFacts()?.updatedAt)
   }
+  /** When the viewer last sent a message to it or to a session on it (POD-9612). */
+  @lazy get lastSentMs(): number | undefined {
+    return parseMs(this.storedField('lastSentAt') as string | null | undefined) ?? undefined
+  }
   @lazy get finishedMs(): number {
     const row = this.readFacts()
     return parseMs(row?.closedAt ?? row?.updatedAt) ?? 0

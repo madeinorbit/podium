@@ -679,6 +679,7 @@ const NO_STORED_USER_STATE: Required<StoredIssueUserState> = {
   joinedVia: null,
   assignedAt: null,
   assignedBy: null,
+  lastSentAt: null,
 }
 
 /** A stored row's markers and personal records (POD-6290), as the store hands them out. */
@@ -689,6 +690,7 @@ const storedUserStateOf = (r: {
   joinedVia: 'start' | 'agent' | 'join' | null
   assignedAt: string | null
   assignedBy: UserId | null
+  lastSentAt: string | null
 }): Required<StoredIssueUserState> => ({
   readAt: r.readAt,
   tuckedAt: r.tuckedAt,
@@ -696,6 +698,7 @@ const storedUserStateOf = (r: {
   joinedVia: r.joinedVia,
   assignedAt: r.assignedAt,
   assignedBy: r.assignedBy,
+  lastSentAt: r.lastSentAt,
 })
 
 /** One user's markers for a set of issues; one shape per IN-list size. */
@@ -709,6 +712,7 @@ const issueUserStatesOf = preparedFamily((db, t, size: number) =>
       joinedVia: t.issueUserState.joinedVia,
       assignedAt: t.issueUserState.assignedAt,
       assignedBy: t.issueUserState.assignedBy,
+      lastSentAt: t.issueUserState.lastSentAt,
     })
     .from(t.issueUserState)
     .where(
@@ -1311,6 +1315,7 @@ const issueUserStateFeedColumns = (t: StoreTables) => ({
   joinedVia: t.issueUserState.joinedVia,
   assignedAt: t.issueUserState.assignedAt,
   assignedBy: t.issueUserState.assignedBy,
+  lastSentAt: t.issueUserState.lastSentAt,
 })
 
 const allIssueUserStateRows = prepared((db, t) =>
@@ -1343,6 +1348,7 @@ const issueUserStateOne = prepared((db, t) =>
       joinedVia: t.issueUserState.joinedVia,
       assignedAt: t.issueUserState.assignedAt,
       assignedBy: t.issueUserState.assignedBy,
+      lastSentAt: t.issueUserState.lastSentAt,
     })
     .from(t.issueUserState)
     .where(
@@ -1394,6 +1400,25 @@ const upsertIssueUserState = prepared((db, t) =>
           assignedAt: sql.placeholder('assignedAt'),
           assignedBy: sql.placeholder('assignedBy'),
         },
+      }),
+  ).prepare(),
+)
+
+/** The last-sent time alone: a send must not write back markers it read before
+ *  another device moved them, and no marker write carries this field. */
+const upsertIssueLastSent = prepared((db, t) =>
+  captureWrite(
+    db
+      .insert(t.issueUserState)
+      .values({
+        workspaceId: WORKSPACE,
+        userId: sql.placeholder('userId'),
+        issueId: sql.placeholder('issueId'),
+        lastSentAt: sql.placeholder('lastSentAt'),
+      })
+      .onConflictDoUpdate({
+        target: [t.issueUserState.workspaceId, t.issueUserState.userId, t.issueUserState.issueId],
+        set: { lastSentAt: sql.placeholder('lastSentAt') },
       }),
   ).prepare(),
 )
@@ -3518,14 +3543,17 @@ export class IssuesRepository {
    * the stored value alone, so `setIssueUserState(u, i, { readAt: t })` cannot
    * silently un-pin an issue — the failure a whole-row upsert would make easy.
    *
-   * A row whose three markers all end up null is DELETED, so the table holds only
+   * The last-sent time is not a marker: {@link noteIssueSent} writes it, and here
+   * it only keeps its row alive.
+   *
+   * A row whose fields all end up null is DELETED, so the table holds only
    * issues a person has actually touched and "absent" keeps its single meaning.
    */
   async setIssueUserState(
     _scope: WriteScope,
     userId: UserId,
     issueId: IssueId,
-    patch: Partial<StoredIssueUserState>,
+    patch: Partial<Omit<StoredIssueUserState, 'lastSentAt'>>,
     /** The stored row the caller just read in this transaction, so the patch
      *  is applied without reading it again; `null` = no row. */
     known?: StoredIssueUserState | null,
@@ -3545,14 +3573,27 @@ export class IssuesRepository {
       assignedAt: pick('assignedAt'),
       assignedBy: pick('assignedBy'),
     }
-    if (Object.values(next).every((value) => value === null)) {
+    const lastSentAt = current.lastSentAt ?? null
+    if (lastSentAt === null && Object.values(next).every((value) => value === null)) {
       await deleteIssueUserStateOne(this.db).run({ userId, issueId })
       this.userStateWritten()
       return undefined
     }
     await upsertIssueUserState(this.db).run({ userId, issueId, ...next })
     this.userStateWritten()
-    return next
+    return { ...next, lastSentAt }
+  }
+
+  /** This person sent a message to the issue or to a session on it (POD-9612). */
+  async noteIssueSent(
+    _scope: WriteScope,
+    userId: UserId,
+    issueId: IssueId,
+    lastSentAt: string,
+  ): Promise<void> {
+    requireUserId(userId)
+    await upsertIssueLastSent(this.db).run({ userId, issueId, lastSentAt })
+    this.userStateWritten()
   }
 
   /** Drop every user's per-user rows for an issue. Called from the issue's own

@@ -1672,6 +1672,7 @@ export const issueUserState = pgTable(
     joinedVia: textC('joined_via').$type<SqliteRow<'issueUserState'>['joinedVia']>(),
     assignedAt: isoTimestamp('assigned_at').$type<SqliteRow<'issueUserState'>['assignedAt']>(),
     assignedBy: textC('assigned_by').$type<SqliteRow<'issueUserState'>['assignedBy']>(),
+    lastSentAt: isoTimestamp('last_sent_at').$type<SqliteRow<'issueUserState'>['lastSentAt']>(),
     workspaceId: textC('workspace_id')
       .notNull()
       .$type<SqliteRow<'issueUserState'>['workspaceId']>(),
