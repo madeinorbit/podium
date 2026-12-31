@@ -22,9 +22,11 @@ import {
   testStoreEngine,
 } from '../test-support/pg-test-database'
 import {
+  connectionLimitProblem,
   containerAdminUrl,
   containerRunArgs,
   PG_TEST_DEFAULT_PORT,
+  PG_TEST_MAX_CONNECTIONS,
   PG_TEST_PORT_ENV,
   PG_TEST_TMPFS_MIB,
   type PgTemplateSource,
@@ -120,6 +122,21 @@ describe.skipIf(testStoreEngine() !== 'pg')('postgres test databases', () => {
     expect(made).toContain(fileScoped.name)
     await dropPgTestDatabases()
     expect(await existing(made)).toEqual([])
+  })
+})
+
+describe('the test server connection limit (POD-9617)', () => {
+  it("refuses a server at Postgres's default and names the setting", () => {
+    expect(connectionLimitProblem(100)).toMatch(
+      `allows 100 connections and the leg needs ${PG_TEST_MAX_CONNECTIONS}`,
+    )
+    expect(connectionLimitProblem(PG_TEST_MAX_CONNECTIONS)).toBeUndefined()
+  })
+
+  it('starts the container with the limit the leg needs', () => {
+    expect(containerRunArgs(PG_TEST_DEFAULT_PORT)).toContain(
+      `max_connections=${PG_TEST_MAX_CONNECTIONS}`,
+    )
   })
 })
 

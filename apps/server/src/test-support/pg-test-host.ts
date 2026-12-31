@@ -83,11 +83,44 @@ const CONTAINER_GENERATION = '1'
  * conservative when a busy run is near its peak, rather than borrowing its headroom.
  *
  * The size is part of the container's settings generation: a larger one is a new
- * {@link CONTAINER_GENERATION}. CI's service container has no tmpfs and no such limit.
+ * {@link CONTAINER_GENERATION}. CI's service container has the same tmpfs (`ci.yml`, job `store-pg`).
  */
 export const PG_TEST_TMPFS_MIB = 2048
 export const PG_TEST_TMPFS_MIB_PER_WORKER = 320
 const PG_TEST_DATA_DIR = '/var/lib/postgresql/data'
+
+/**
+ * CONNECTIONS THE SERVER MUST ALLOW [POD-9617]. A store a test leaves open keeps its pool until
+ * its file ends (`dropPgTestScopedDatabases`), up to four connections each. Two workers of a
+ * quarter of the leg peaked at 255, far past Postgres's default of 100. A full server refuses
+ * whichever test connects next, in any file, and hundreds of unrelated tests fail. A new host
+ * container is started with this limit (one started earlier keeps its 300); a configured server
+ * is checked for it before any test runs.
+ */
+export const PG_TEST_MAX_CONNECTIONS = 500
+
+/** Why a server allowing `allowed` connections cannot run the leg, or undefined when it can. */
+export function connectionLimitProblem(allowed: number): string | undefined {
+  if (allowed >= PG_TEST_MAX_CONNECTIONS) return undefined
+  return (
+    `postgres test harness: the server in ${PG_TEST_URL_ENV} allows ${allowed} connections and ` +
+    `the leg needs ${PG_TEST_MAX_CONNECTIONS}. Start it with ` +
+    `max_connections=${PG_TEST_MAX_CONNECTIONS}; see docs/agents/testing.md, Postgres store lane.`
+  )
+}
+
+async function checkConnectionLimit(adminUrl: string): Promise<void> {
+  const admin = connectPgTest(adminUrl)
+  try {
+    const [row] = await admin.unsafe<{ allowed: number }>(
+      "SELECT current_setting('max_connections')::int AS allowed",
+    )
+    const problem = connectionLimitProblem(Number(row?.allowed))
+    if (problem !== undefined) throw new Error(problem)
+  } finally {
+    await admin.close({ timeout: 5 })
+  }
+}
 
 /** Why workers do not fit after live runs' reservations, or undefined when they do. */
 export function tmpfsWorkerProblem(
@@ -371,7 +404,7 @@ export function containerRunArgs(port: number): string[] {
     'full_page_writes=off',
     // Lanes in several worktrees, each with its workers' store pools, share this server.
     '-c',
-    'max_connections=300',
+    `max_connections=${PG_TEST_MAX_CONNECTIONS}`,
   ]
 }
 
@@ -611,6 +644,7 @@ export async function preparePgTestServer(
   const configured = env[PG_TEST_URL_ENV]
   if (configured) {
     await waitUntilReady(configured)
+    await checkConnectionLimit(configured)
     return {
       adminUrl: configured,
       template: await ensureTemplate(configured, source),
