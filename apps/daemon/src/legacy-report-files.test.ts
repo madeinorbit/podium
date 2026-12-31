@@ -277,6 +277,71 @@ describe('a crash during the import', () => {
   })
 })
 
+describe('events of kinds this release does not know (POD-9574)', () => {
+  /** As 0.4.0 wrote them for every new session: the title and the model it saw. */
+  const metadata = (deliveryId: string, change: Record<string, unknown>) => ({
+    type: 'runtimeEvent',
+    deliveryId,
+    sessionId,
+    event: {
+      t: 'metadata',
+      change,
+      at: '2026-12-31T07:00:00.000Z',
+      provenance: 'live',
+      cursor: { segmentId: 'segment-1', components: { seq: 9 } },
+      observerGeneration: 1,
+      turnEpoch: 1,
+    },
+  })
+  const gone = [
+    metadata('m-title', { kind: 'title', title: 'A task' }),
+    metadata('m-model', { kind: 'model', model: 'a-model' }),
+  ]
+  const journal = (dir: string) => join(dir, 'runtime-event-outbox.log')
+
+  it.each([
+    ['still waiting', false],
+    ['confirmed long ago', true],
+  ])('leaves the ones in the journal out, %s, and imports the rest in order', (_name, acked) => {
+    const dir = makeDir()
+    writeOldReports(dir)
+    const expected = readByOldDaemon(dir, ROWS)
+    for (const event of gone) {
+      appendFileSync(journal(dir), `${JSON.stringify({ op: 'add', event })}\n`)
+      if (acked)
+        appendFileSync(
+          journal(dir),
+          `${JSON.stringify({ op: 'ack', deliveryId: event.deliveryId })}\n`,
+        )
+    }
+    const { store, result } = start(dir)
+    expect(result.imported).toBe(true)
+    expect(marker(store)).toBeDefined()
+    expect(legacyReportFilesIn(dir)).toEqual([])
+    const after = reopen(dir)
+    expect(after.runtime.pending()).toEqual(expected.events)
+    expect(after.queueDrain.pending()).toEqual(expected.queueDrain)
+    const deliveries = after.runtime.deliveryJournal(sessionId)
+    expect(Object.fromEntries(ROWS.map((rowId) => [rowId, deliveries.read(rowId)]))).toEqual(
+      expected.rows,
+    )
+  })
+
+  it('leaves the ones in the snapshot out', () => {
+    const dir = makeDir()
+    writeFileSync(
+      join(dir, 'runtime-event-outbox.json'),
+      JSON.stringify({ version: 1, events: [event('e-1'), ...gone, event('e-2', 2)] }),
+    )
+    expect(start(dir).result).toMatchObject({ imported: true, events: 2 })
+    expect(
+      reopen(dir)
+        .runtime.pending()
+        .map((waiting) => waiting.deliveryId),
+    ).toEqual(['e-1', 'e-2'])
+  })
+})
+
 describe('an old file that cannot be read', () => {
   it.each([
     ['queue-drain-outbox.json', '{not-json'],

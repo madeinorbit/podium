@@ -25,6 +25,13 @@
  * the file, nothing is imported, and the file stays where it is. A torn record at the end of the
  * journal is what a crash during an append leaves; as before, reading stops there and keeps
  * everything before it, and now says so in the log.
+ *
+ * ONE EVENT THIS RELEASE DOES NOT KNOW IS NOT AN UNREADABLE FILE (POD-9574). The old journal also
+ * holds events that were confirmed long ago, among them kinds that are gone, like the `title` and
+ * `model` metadata (the database drops the same ones: migration `drop-unsendable-metadata-events`).
+ * The server would not take such an event either, so it is left out, and the log names the kinds
+ * of those that were still waiting. Stopping here would keep the machine offline for good: its
+ * database is migrated by then, and the release before cannot come back.
  */
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, renameSync } from 'node:fs'
@@ -79,6 +86,26 @@ const rowKey = (sessionId: SessionId, rowId: string): string => JSON.stringify([
 /** The old store's coverage header carried the sha256 of the snapshot's exact bytes. */
 const hashOf = (body: string): string => createHash('sha256').update(body).digest('hex')
 
+/** `t`, or `t/kind` for metadata: what the log says about an event that was left out. */
+function kindOf(value: unknown): string {
+  const event = (value as { event?: { t?: unknown; change?: { kind?: unknown } } } | null)?.event
+  const kind = event?.change?.kind
+  return `${String(event?.t)}${kind === undefined ? '' : `/${String(kind)}`}`.slice(0, 80)
+}
+
+/** An old event as this release knows it, or undefined with its kind noted in `left`. */
+function parseEvent(value: unknown, left: Map<string, string>): DurableRuntimeEvent | undefined {
+  const parsed = RuntimeEventMessage.safeParse(value)
+  const deliveryId = (value as { deliveryId?: unknown } | null)?.deliveryId
+  if (!parsed.success) {
+    left.set(typeof deliveryId === 'string' ? deliveryId : `unnamed-${left.size}`, kindOf(value))
+    return undefined
+  }
+  return parsed.data.deliveryId
+    ? { ...parsed.data, deliveryId: parsed.data.deliveryId }
+    : undefined
+}
+
 function parseTyping(value: unknown): TypingRecord {
   const entry = value as Partial<TypingRecord> | null
   if (
@@ -108,6 +135,7 @@ function parseTyping(value: unknown): TypingRecord {
 function parseSnapshot(
   raw: string,
   path: string,
+  left: Map<string, string>,
 ): { events: DurableRuntimeEvent[]; typing: TypingRecord[]; typingEpoch?: string } {
   const parsed = JSON.parse(raw) as {
     version?: unknown
@@ -118,10 +146,10 @@ function parseSnapshot(
   if (parsed.version !== FILE_VERSION || !Array.isArray(parsed.events)) {
     throw new Error(`invalid runtime event outbox: ${path}`)
   }
-  const events = parsed.events.map((value) => {
-    const event = RuntimeEventMessage.parse(value)
-    if (!event.deliveryId) throw new Error(`runtime event has no delivery id: ${path}`)
-    return { ...event, deliveryId: event.deliveryId }
+  const events = parsed.events.flatMap((value) => {
+    if (!(value as { deliveryId?: unknown } | null)?.deliveryId)
+      throw new Error(`runtime event has no delivery id: ${path}`)
+    return parseEvent(value, left) ?? []
   })
   if (parsed.typing !== undefined && !Array.isArray(parsed.typing)) {
     throw new Error(`invalid runtime delivery journal: ${path}`)
@@ -150,6 +178,8 @@ function readRuntimeEventFiles(dir: string): {
   const typing = new Map<string, TypingRecord>()
   let typingEpoch: string | undefined
   let snapshotBody: string | undefined
+  /** The events left out that no `ack` has followed, by delivery id, each with its kind. */
+  const left = new Map<string, string>()
   const retainOutcome = (sessionId: SessionId, outcome: TypingRecord['outcome'] & {}): void => {
     const key = rowKey(sessionId, outcome.rowId)
     const next = mergeOutcome(typing.get(key), sessionId, outcome)
@@ -162,6 +192,7 @@ function readRuntimeEventFiles(dir: string): {
   const retire = (deliveryId: string): void => {
     const event = events.get(deliveryId)
     events.delete(deliveryId)
+    left.delete(deliveryId)
     if (event?.event.t !== 'delivery') return
     const key = rowKey(event.sessionId, event.event.rowId)
     if (confirmationSettles(typing.get(key), event.event)) typing.delete(key)
@@ -179,7 +210,7 @@ function readRuntimeEventFiles(dir: string): {
     let recovered: ReturnType<typeof parseSnapshot> | undefined
     try {
       const body = readFileSync(temporary, 'utf8')
-      recovered = parseSnapshot(body, temporary)
+      recovered = parseSnapshot(body, temporary, left)
       snapshotBody = body
     } catch (error) {
       if (!existsSync(path)) throw error
@@ -187,11 +218,11 @@ function readRuntimeEventFiles(dir: string): {
     if (recovered) loadSnapshot(recovered)
     else {
       snapshotBody = readFileSync(path, 'utf8')
-      loadSnapshot(parseSnapshot(snapshotBody, path))
+      loadSnapshot(parseSnapshot(snapshotBody, path, left))
     }
   } else if (existsSync(path)) {
     snapshotBody = readFileSync(path, 'utf8')
-    loadSnapshot(parseSnapshot(snapshotBody, path))
+    loadSnapshot(parseSnapshot(snapshotBody, path, left))
   }
 
   let tornTail = false
@@ -283,14 +314,20 @@ function readRuntimeEventFiles(dir: string): {
         continue
       }
       if (record.op === 'add' && record.event) {
-        const parsed = RuntimeEventMessage.parse(record.event)
-        if (!parsed.deliveryId) continue
-        events.set(parsed.deliveryId, { ...parsed, deliveryId: parsed.deliveryId })
-        track({ ...parsed, deliveryId: parsed.deliveryId })
+        const parsed = parseEvent(record.event, left)
+        if (!parsed) continue
+        events.set(parsed.deliveryId, parsed)
+        track(parsed)
         continue
       }
       coverageTrusted = false
     }
+  }
+
+  if (left.size > 0) {
+    const kinds: Record<string, number> = {}
+    for (const kind of left.values()) kinds[kind] = (kinds[kind] ?? 0) + 1
+    log.warn('old reports of kinds this release does not send are left out', { path, kinds })
   }
 
   // Both files must prove a continuous covered lifetime. Missing/reset files, an interrupted
