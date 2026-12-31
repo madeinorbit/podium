@@ -55,7 +55,7 @@ export interface InstallFinishOptions {
   joinToken?: string
 }
 
-type InstallConfig = Pick<PodiumConfig, 'mode' | 'publicUrl' | 'persistence'>
+type InstallConfig = Pick<PodiumConfig, 'mode' | 'publicUrl' | 'persistence' | 'serverUrl'>
 
 export interface InstallFinishDeps {
   applyChannel?: (channel: string) => void
