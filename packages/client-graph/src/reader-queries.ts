@@ -282,6 +282,19 @@ export class ReaderQueries {
         for (const listener of this.activityListeners) listener(id)
       }),
     )
+    // The feed can hold entries before the pool is bound. Those send no change: file them once.
+    let filedAny = false
+    for (const id of residentIds(this.pool, 'session')) {
+      // untracked-read: reader-startup-activity
+      const row = untracked(() => this.pool.tables.session.get(id)) as
+        | Readonly<Record<string, unknown>>
+        | undefined
+      const filed = this.filedSession(id, row)
+      if (filed === row) continue
+      this.changeSessionFacts(id, (questions) => questions.set(id, filed))
+      filedAny = true
+    }
+    if (filedAny && !this.publishing) this.publishQueries()
   }
   /**
    * A session's activity feed entry changed (POD-8048): a declared query that orders by the

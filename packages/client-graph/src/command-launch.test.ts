@@ -200,7 +200,8 @@ describe('declared command and launch targets', () => {
       await Promise.resolve()
       expect(f.source.counts.repoChanges).toBe(before.repoChanges)
       expect(f.source.counts.windowChanges).toBe(before.windowChanges)
-      expect(f.source.counts.sessionChanges).toBeGreaterThan(before.sessionChanges)
+      // What an agent does comes from the live feed: no session row changes.
+      expect(f.source.counts.sessionChanges).toBe(before.sessionChanges)
       expect(omitGone(f.pool.row('commandWindow', 'window'))).toBe(window)
       f.settled('heartbeat relations')
       const id = f.ctx.targets.phaseSessionId,
