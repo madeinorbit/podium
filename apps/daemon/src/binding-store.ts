@@ -1163,6 +1163,20 @@ function retireExportedReceiptDelivery(binding: SessionBindingRecord): BindingOb
   })
 }
 
+/**
+ * The typed messages of a moved session that are still open HERE (POD-9594). A message typed
+ * before the committed move claimed the session went into the program that move stopped: its watch
+ * is only an unread history, no daemon can close it while the session is away, and a return takes
+ * it along to be read there. Anything typed after the claim, or undated, was typed by something
+ * the move did not stop, and still holds.
+ */
+function openProofWatches(binding: SessionBindingRecord): TerminalProofWatch[] {
+  const watches = binding.terminalProofWatches ?? []
+  if (!committedSourceExport(binding)) return watches
+  const claimedAt = Date.parse(binding.transfer?.claimedAt ?? '')
+  return watches.filter((watch) => !(Date.parse(watch.typingStartedAt) < claimedAt))
+}
+
 export class BindingStore {
   private confirmedMachineId: MachineId | undefined
   private recoveryGeneration = 0
@@ -1467,7 +1481,7 @@ export class BindingStore {
       retireExportedReceiptDelivery(current).some((entry) => entry.pendingServerAck !== undefined)
     )
       return 'receipt-unacknowledged'
-    if ((current.terminalProofWatches?.length ?? 0) > 0) return 'proof-watch-open'
+    if (openProofWatches(current).length > 0) return 'proof-watch-open'
     if ((await spooledReceiptNames(gate.receiptDir, input.sessionId)).length > 0)
       return 'receipt-spooled'
     if (await gate.probe(input.sessionId)) return 'process-alive'
@@ -1571,7 +1585,7 @@ export class BindingStore {
           retireExportedReceiptDelivery(current).some(
             (entry) => entry.pendingServerAck !== undefined,
           ) ||
-          (current.terminalProofWatches?.length ?? 0) > 0 ||
+          openProofWatches(current).length > 0 ||
           (await spooledReceiptNames(receiptDir, id)).length > 0
         )
           return 'heldForEvidence' as const
