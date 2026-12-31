@@ -9,7 +9,7 @@ test.skip(({ isMobile }) => isMobile, 'the status strip is desktop-only')
 
 const PORT = Number(process.env.PORT ?? 8799)
 const HTTP = RELAY.replace(/^ws/, 'http')
-const HOOKS_DIR = join(harnessEnv(PORT).stateDir, 'hooks')
+const HOOKS_DIR = join(harnessEnv(PORT).stateDir, 'hooks', 'session-instructions')
 
 interface HistoryResult {
   buckets: Array<{ count: number }>
@@ -50,7 +50,7 @@ async function hookSettingsFiles(): Promise<Set<string>> {
 async function newHookUrl(existing: Set<string>): Promise<string | undefined> {
   for (const file of await hookSettingsFiles()) {
     if (existing.has(file)) continue
-    const settings = await readFile(join(HOOKS_DIR, file), 'utf8').catch(() => undefined)
+    const settings = await readFile(join(HOOKS_DIR, file, `${file}.json`), 'utf8').catch(() => undefined)
     const url = settings?.match(/"url":\s*"([^"]+\/hooks\/[^"]+)"/)?.[1]
     if (url) return url
   }

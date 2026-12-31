@@ -1,3 +1,5 @@
+import { fileURLToPath } from 'node:url'
+import { execFileSync } from 'node:child_process'
 import { readdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test'
@@ -200,12 +202,17 @@ test('a needs-human failure becomes a card in chat, and answering it clears the 
             sessionId: string
             status?: string
             spawnFailure?: string
-            agentState?: { phase: string }
           }>
         >(request, 'sessions.list', undefined, 'get')
         const found = sessions.find((candidate) => candidate.sessionId === sessionId)
         if (found?.spawnFailure) throw new Error(`session never started: ${found.spawnFailure}`)
-        return found?.agentState?.phase
+        if (!found) return undefined
+        // Playwright runs under Node. Use the same read-only Bun probe as the restart suite.
+        return execFileSync('bun', [
+          '--conditions=@podium/source', '-e',
+          "import { savedAgentState } from './saved-agent-state'; console.log(savedAgentState(process.argv[1], process.argv[2]))",
+          harnessEnv(Number(process.env.PORT ?? 8799)).stateDir, sessionId,
+        ], { cwd: fileURLToPath(new URL('../', import.meta.url)), encoding: 'utf8' }).trim()
       },
       { timeout: 60_000 },
     )
