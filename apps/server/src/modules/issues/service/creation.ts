@@ -72,10 +72,9 @@ export async function createIssueRow(
   if (input.id && (await readIssue(deps.store.issues, input.id)) !== null) {
     throw new IssueRefusal(`refusing to reuse an existing issue id: ${input.id}`)
   }
-  // Allocate the #N off the stable repo_id so all checkouts of one origin share a
-  // single sequence (#140) — resolve the path to its repo_id first, then allocate.
+  // The #N is allocated off the stable repo_id so all checkouts of one origin share a
+  // single sequence (#140): resolve the path to its repo_id here, number it in the write.
   const repoId = await deps.store.repos.resolveIssueRepoId(input.repoPath, input.machineId)
-  const seq = await deps.store.issues.nextIssueSeq(repoId)
   const ts = now()
   const agentProfileId = prepared.agentProfileId
   // What a new issue holds where the input is silent is DECLARED once
@@ -90,7 +89,7 @@ export async function createIssueRow(
   const issue: StoredIssue = {
     id: asIssueId(input.id ?? `iss_${randomUUID()}`),
     repoId: asRepoId(repoId),
-    seq,
+    seq: 0, // numbered inside the write below
     title: input.title,
     description: { value: input.description ?? FIELD.description },
     ...(input.brief != null ? { brief: input.brief } : {}),
@@ -176,6 +175,12 @@ export async function createIssueRow(
   const wire = (
     await writer.commit({
       write: async (scope) => {
+        // THE NUMBER IS TAKEN HERE, under the write lock (POD-9620). Read any earlier, a
+        // create that commits meanwhile, in this process or another, takes the same one and
+        // the unique index refuses this row. A write transaction is the only writer of its
+        // workspace (`BEGIN IMMEDIATE` on SQLite, the `sync_feed` row lock on Postgres), so
+        // the highest number it reads counts every earlier commit and stays the highest.
+        row.seq = await deps.store.issues.nextIssueSeq(repoId)
         await deps.store.issues.upsertIssue(scope, row, { expectedRevision: null })
         await recordIssueTextRevisions(
           deps.store,
