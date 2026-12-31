@@ -149,6 +149,23 @@ grep -F 'could not be run' <<<"$unrunnable" >/dev/null \
 grep -F 'install-finish' <<<"$unrunnable" >/dev/null \
   || { echo "FAIL: the fallback report did not name the command to re-run"; exit 1; }
 
+echo "== installing again keeps the OpenCode conversations in the program folder (POD-9519) =="
+# Releases up to 0.4.0 store them there, and the version just installed moves them out.
+rm -rf "$HOME/.local/share/podium"; run_install >/dev/null
+mkdir "$HOME/.local/share/podium/opencode"
+printf 'chat\n' > "$HOME/.local/share/podium/opencode/a.db"
+run_install >/dev/null
+grep -qx chat "$HOME/.local/share/podium/opencode/a.db" || { echo "FAIL: installing again deleted a conversation"; exit 1; }
+# Going back: 0.4.0 looks in the program folder for what a newer version keeps outside it.
+rm -rf "$HOME/.local/share/podium"
+mkdir -p "$HOME/.local/share/podium-opencode"
+printf 'chat\n' > "$HOME/.local/share/podium-opencode/b.db"
+run_install >/dev/null
+grep -qx chat "$HOME/.local/share/podium/opencode/b.db" || { echo "FAIL: an older version cannot find the conversations"; exit 1; }
+run_install >/dev/null
+grep -qx chat "$HOME/.local/share/podium-opencode/b.db" || { echo "FAIL: installing again followed the link and deleted a conversation"; exit 1; }
+rm -rf "$HOME/.local/share/podium" "$HOME/.local/share/podium-opencode"
+
 echo "== named install has an independent root and bound command =="
 rm -rf "$HOME/.local/share/podium"; run_install >/dev/null
 printf 'keep\n' > "$HOME/.local/share/podium/DEFAULT-SENTINEL"

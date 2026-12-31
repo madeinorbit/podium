@@ -2,7 +2,11 @@ import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
+import { createLogger } from '@podium/logger'
 import { fsyncPath } from './fsync'
+import { rescueOpencodeStores } from './opencode-store-rescue'
+
+const log = createLogger('runtime:update-install')
 
 /** Hard deadlock bound for extracting a downloaded headless bundle. */
 export const BUNDLE_EXTRACT_TIMEOUT_MS = 2 * 60_000
@@ -17,9 +21,19 @@ export function oldBundlePresent(installDir: string): boolean {
 
 /**
  * Drop the retained `.old` sibling once the new parent has declared healthy
- * (spec §8 disposition 4). No-op when absent.
+ * (spec §8 disposition 4). No-op when absent. It stays while OpenCode
+ * conversations in it cannot be moved out.
  */
 export function pruneOldBundle(installDir: string): void {
+  try {
+    rescueOpencodeStores(installDir)
+  } catch (err) {
+    log.error('keeping the previous bundle: its OpenCode conversations could not be moved out', {
+      installDir,
+      err,
+    })
+    return
+  }
   rmSync(oldBundlePath(installDir), { recursive: true, force: true })
 }
 
@@ -32,6 +46,14 @@ export function restoreOldBundle(installDir: string): void {
   if (!existsSync(backup)) {
     throw new Error(`rollback failed: no .old bundle at ${backup}`)
   }
+  let rescued = true
+  try {
+    rescueOpencodeStores(installDir)
+  } catch (err) {
+    // The machine needs its working version back whatever happens to these.
+    rescued = false
+    log.error('OpenCode conversations could not be moved out of the failed bundle', { err })
+  }
   const failed = `${installDir}.failed`
   rmSync(failed, { recursive: true, force: true })
   if (existsSync(installDir)) renameSync(installDir, failed)
@@ -41,7 +63,7 @@ export function restoreOldBundle(installDir: string): void {
     if (existsSync(failed)) renameSync(failed, installDir)
     throw error
   }
-  rmSync(failed, { recursive: true, force: true })
+  if (rescued) rmSync(failed, { recursive: true, force: true })
 }
 
 export interface SwapHeadlessBundleOptions {
@@ -61,6 +83,7 @@ export interface SwapHeadlessBundleOptions {
  */
 export function activatePreparedBundle(replacement: string, installDir: string): void {
   const backup = oldBundlePath(installDir)
+  rescueOpencodeStores(installDir)
   if (existsSync(installDir)) {
     rmSync(backup, { recursive: true, force: true })
     renameSync(installDir, backup)
