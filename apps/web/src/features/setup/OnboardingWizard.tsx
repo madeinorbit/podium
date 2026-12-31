@@ -191,7 +191,7 @@ export function OnboardingWizard({
     <ActivationShell
       eyebrow="Set up Podium"
       title="Where should Podium run?"
-      description="Podium keeps your agents working. Pick the computer it lives on — you can move it later."
+      description="Podium keeps your agents working. Choose where to run it."
       descriptionClassName="max-w-[640px]"
     >
       <div className="grid gap-4 md:grid-cols-2">
@@ -201,12 +201,11 @@ export function OnboardingWizard({
           title="Work locally"
           badge="Simplest"
           badgeLit
-          description="Podium runs on this computer. Point it at a project and start — there is nothing else to set up."
+          description="Podium runs on this computer. Pick a project to get started."
           action="Pick a project"
           note={
             <ActivationChoiceNote>
-              Moving to a VPS later means starting fresh there: your projects, tasks and history
-              can’t move across yet. Carrying them over is coming.
+              You can move your server to a VPS later and keep your projects, tasks and history.
             </ActivationChoiceNote>
           }
           onSelect={() => onRouteChange('local-project')}
@@ -215,7 +214,7 @@ export function OnboardingWizard({
           icon={<Server aria-hidden="true" />}
           title="Work on my VPS"
           badge="Always on"
-          description="Podium runs on your own server. Agents keep going after you shut the laptop, and you can reach them from any device."
+          description="Podium runs on your own server. Agents keep going after you shut the laptop, and you can reach them from any client app."
           action="Continue"
           onSelect={() => onRouteChange('vps-choice')}
         />
