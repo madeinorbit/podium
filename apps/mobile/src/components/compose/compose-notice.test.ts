@@ -9,6 +9,7 @@ const ready: Parameters<typeof composeNotice>[0] = {
   hasProject: true,
   hasCheckout: true,
   machineDenied: false,
+  canSave: true,
   shell: false,
   machineOnline: true,
   ready: true,

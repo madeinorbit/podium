@@ -188,6 +188,7 @@ export function firstTaskMachineDenied(
 /** The desktop compose footnotes, in their existing precedence and wording. */
 export function firstTaskLaunchNote(args: {
   machineDenied: boolean
+  canSave?: boolean
   signInFirst: boolean
   ready: boolean
   hasCheckout: boolean
@@ -200,7 +201,7 @@ export function firstTaskLaunchNote(args: {
     return 'You do not have access to run work on this machine. Ask its owner for access, or pick another machine.'
   if (args.signInFirst) return signInInTerminalCopy(args.readiness, args.agentLabel)
   if (args.hasCheckout && args.readiness.state === 'offline')
-    return offlineTaskNote(args.machineLabel, args.ready)
+    return offlineTaskNote(args.machineLabel, args.canSave)
   if (args.ready) return undefined
   return args.hasCheckout
     ? AGENT_NOT_READY_COPY

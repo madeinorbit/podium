@@ -1102,7 +1102,7 @@ describe('native New Task sheet logic', () => {
     })
   })
 
-  it('queues an offline task with a prompt but refuses a plain session', async () => {
+  it('refuses offline starts even for a signed-in agent and offers saving a written task', async () => {
     const create = vi.fn(async () => ({}))
     await mount({
       machines: [
@@ -1115,19 +1115,15 @@ describe('native New Task sheet logic', () => {
     })
     const start = screen.getByRole('button', { name: 'Start' }) as HTMLButtonElement
     expect(start.disabled).toBe(true)
-    fireEvent.change(prompt(), { target: { value: 'Queue this task' } })
-    await ready()
-    expect(screen.getByText('Studio is offline. The agent starts when it is back.')).toBeTruthy()
+    expect(screen.getByText('Studio is offline. Choose another machine.')).toBeTruthy()
+    fireEvent.change(prompt(), { target: { value: 'File this for later' } })
+    await ready('Save to backlog')
+    expect(start.disabled).toBe(true)
+    expect(
+      screen.getByText('Studio is offline. Choose another machine, or save the task to the backlog.'),
+    ).toBeTruthy()
     fireEvent.click(start)
-    await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
-    expect(create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        machineId: 'host',
-        agentKind: 'claude-code',
-        initialPrompt: 'Queue this task',
-        draftIssue: expect.objectContaining({ repoPath: '/repo/podium' }),
-      }),
-    )
+    expect(create).not.toHaveBeenCalled()
   })
 
   it('refuses an offline shell even with a prompt', async () => {
@@ -1142,7 +1138,9 @@ describe('native New Task sheet logic', () => {
   it('refuses an offline task without a known login and still allows saving', async () => {
     await mount({ machines: [machine({ online: false, inventory: undefined })] })
     fireEvent.change(prompt(), { target: { value: 'File this for later' } })
-    expect(screen.getByText('Studio is offline. Choose another machine.')).toBeTruthy()
+    expect(
+      screen.getByText('Studio is offline. Choose another machine, or save the task to the backlog.'),
+    ).toBeTruthy()
     expect((screen.getByRole('button', { name: 'Start' }) as HTMLButtonElement).disabled).toBe(true)
     await ready('Save to backlog')
   })

@@ -566,7 +566,7 @@ describe('ColdStartComposer', () => {
     ])
   })
 
-  it('queues an offline task with a prompt but refuses a plain session', () => {
+  it('refuses offline starts with or without a prompt even for a signed-in agent', () => {
     const host = store.machines[0]
     if (!host) throw new Error('Missing fixture machine')
     store.machines[0] = {
@@ -581,24 +581,12 @@ describe('ColdStartComposer', () => {
       const prompt = screen.getByLabelText('What do you want to work on?')
       expect(screen.getByRole('button', { name: 'Agent' }).textContent).toContain('Codex')
       expect(start.disabled).toBe(true)
-      fireEvent.change(prompt, { target: { value: 'Queue this task' } })
-      expect(start.disabled).toBe(false)
-      expect(
-        screen.getByText('Studio Mac is offline. The agent starts when it is back.'),
-      ).toBeTruthy()
-      fireEvent.change(prompt, { target: { value: '   ' } })
+      expect(screen.getByText('Studio Mac is offline. Choose another machine.')).toBeTruthy()
+      fireEvent.change(prompt, { target: { value: 'Fix the jump' } })
       expect(start.disabled).toBe(true)
       expect(screen.getByText('Studio Mac is offline. Choose another machine.')).toBeTruthy()
-      fireEvent.change(prompt, { target: { value: 'Queue this task' } })
       fireEvent.click(start)
-      expect(spawnDraftAgent).toHaveBeenCalledWith(
-        expect.objectContaining({
-          issueId: expect.any(String),
-          target: expect.objectContaining({ machineId }),
-          agentKind: 'codex',
-          firstPrompt: 'Queue this task',
-        }),
-      )
+      expect(spawnDraftAgent).not.toHaveBeenCalled()
     } finally {
       store.machines[0] = host
     }
