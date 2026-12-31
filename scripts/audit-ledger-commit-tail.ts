@@ -416,19 +416,67 @@ const COMMIT_SITE_ROSTER: ReadonlyMap<string, RosterEntry> = new Map([
     },
   ],
   [
+    'apps/server/src/modules/cloud/machines.ts',
+    {
+      sites: 1,
+      disposition:
+        'Cancelling a waiting sandbox start withdraws its rows under the workspace lock and returns the machine id; nothing is installed.',
+    },
+  ],
+  [
+    'apps/server/src/modules/cloud/return.ts',
+    {
+      sites: 1,
+      disposition:
+        'The shared system write of a returning sandbox parks or changes session rows; no process keeps a copy.',
+    },
+  ],
+  [
+    'apps/server/src/modules/cloud/sandbox-starts.ts',
+    {
+      sites: 2,
+      disposition:
+        'Failing the starts that wait for a sandbox and repeating the failed ones write session and command rows; a refusal thrown inside undoes the whole retry. Nothing is installed.',
+    },
+  ],
+  [
+    'apps/server/src/modules/sessions/daemon-lifecycle.ts',
+    {
+      sites: 2,
+      disposition:
+        "A late report of a stopped session moves the row's final state or activity time. The announcement is returned to the caller, which runs it after its own commit.",
+    },
+  ],
+  [
+    'apps/server/src/modules/sessions/login-start.ts',
+    {
+      sites: 1,
+      disposition:
+        'The shared system write that releases or fails starts waiting for a login or a setup: session and command rows only.',
+    },
+  ],
+  [
+    'apps/server/src/modules/sessions/session-run.ts',
+    {
+      sites: 2,
+      disposition:
+        'Repeating a first start that never ran, and holding a run for its login, write session and command rows; the broadcast is registered through afterCommit.',
+    },
+  ],
+  [
     'apps/server/src/modules/housekeeping/jobs.ts',
     {
-      sites: 3,
+      sites: 4,
       disposition:
-        'Message expiry, queued-message expiry and connect-scan jobs write their durable rows and events inside commits (the connect scan also records its run key in the outer job commit); they install no process-owned projection.',
+        'Message expiry, queued-message expiry and connect-scan jobs write their durable rows and events inside commits (the connect scan also records its run key in the outer job commit); they install no process-owned projection. The fourth, the expiry of input queued for a session, writes the queue and message rows the same way.',
     },
   ],
   [
     'apps/server/src/modules/issue-session-rows.ts',
     {
-      sites: 2,
+      sites: 3,
       disposition:
-        'MOVED from modules/issue-session-lifecycle.ts [POD-3366]: delete and restore write session rows plus the issue plan in one commit and defer the plan broadcast through afterCommit; no live state is installed on return.',
+        'MOVED from modules/issue-session-lifecycle.ts [POD-3366]: delete and restore write session rows plus the issue plan in one commit and defer the plan broadcast through afterCommit; no live state is installed on return. The third releases input queued for stopped sessions when their issue ends: queue and message rows only.',
     },
   ],
   [
@@ -530,9 +578,9 @@ const COMMIT_SITE_ROSTER: ReadonlyMap<string, RosterEntry> = new Map([
   [
     'apps/server/src/modules/sessions/handoff/move-open.ts',
     {
-      sites: 1,
+      sites: 2,
       disposition:
-        'Opening a handoff commits the session target, cancelled commands, repo ensure and move advance together; no post-commit projection install.',
+        'Opening a handoff commits the session target, cancelled commands, repo ensure and move advance together; no post-commit projection install. The second starts a planned session on another machine, or withdraws it from a waiting sandbox: rows only, and a refusal thrown inside undoes them.',
     },
   ],
   [
@@ -650,9 +698,9 @@ const COMMIT_SITE_ROSTER: ReadonlyMap<string, RosterEntry> = new Map([
   [
     'apps/server/src/modules/sessions/turn-rows.ts',
     {
-      sites: 1,
+      sites: 3,
       disposition:
-        'Clearing snoozes for an inbox send commits the per-user snooze rows before the send writes its own message and event rows; no post-commit projection install.',
+        'Clearing snoozes for an inbox send commits the per-user snooze rows before the send writes its own message and event rows; no post-commit projection install. The two others restart a planned start and hold a run for its sandbox or login: rows only; what the waiting messages learn is sent after the commit.',
     },
   ],
   [
