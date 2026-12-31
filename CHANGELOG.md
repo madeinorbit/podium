@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1-edge.1] - 2026-12-31
+
 **Files on new tasks, and three things that work better: updates, laptops on the move, and finding your tasks.**
 
 - **Attach files to a new task.** Pick, paste or drop them in the New task dialog. Its first agent gets them.
