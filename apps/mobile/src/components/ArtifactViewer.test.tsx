@@ -333,6 +333,8 @@ it('opens a stored artifact at its view address in the phone browser', async () 
   const frame = document.querySelector('iframe')
   expect(frame?.getAttribute('src')).toBe('https://podium.example/files/view/ws/token/index.html')
   expect(frame?.getAttribute('sandbox')).not.toContain('allow-same-origin')
+  // Chrome shows no page in this isolated one without it (POD-9604).
+  expect(frame?.hasAttribute('credentialless')).toBe(true)
 })
 
 it('fetches and contains HTML in the phone browser too', async () => {

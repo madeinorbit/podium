@@ -582,6 +582,10 @@ const HtmlWebView = observer(function HtmlWebView({
         />
       ) : (
         createElement('iframe', {
+          // This page is cross-origin isolated (SQLite needs it), and Chrome shows no other page
+          // in it without this. The frame gets no cookies: its address carries its own credential,
+          // and pages it embeds keep working, as they would not under a COEP header (POD-9604).
+          credentialless: '',
           src: doc.uri,
           title: 'HTML artifact',
           sandbox: isStoredArtifactUrl(url) ? ARTIFACT_SANDBOX : 'allow-scripts',
