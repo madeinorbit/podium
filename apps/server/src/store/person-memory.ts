@@ -193,6 +193,17 @@ const idIs = (t: StoreTables) => eq(t.memoryFacts.id, param(t.memoryFacts.id, 'i
 const ownerIs = (t: StoreTables) =>
   eq(t.memoryFacts.ownerUserId, param(t.memoryFacts.ownerUserId, 'owner'))
 
+/** Navigation needs a yes/no answer even when the device has never opened Memory.
+ * Seek the owner's index, including history, and leave the text on the server. */
+const firstFactOfOwner = prepared((db, t) =>
+  db
+    .select({ id: t.memoryFacts.id })
+    .from(t.memoryFacts)
+    .where(inWorkspace(t.memoryFacts, ownerIs(t)))
+    .limit(1)
+    .prepare(),
+)
+
 /** Facts by id: what the `memoryFact` record builder reads. */
 const factsOfIds = preparedFamily((db, t, size: number) =>
   db
@@ -797,6 +808,10 @@ export class PersonMemoryRepository {
     return (
       await executeRaw(recallFacts(this.db, `substring|${which}`), { ...values, needle })
     ).map(rowOfRaw)
+  }
+
+  async hasFacts(owner: UserId): Promise<boolean> {
+    return (await firstFactOfOwner(this.db).get({ owner })) !== undefined
   }
 
   /** Every fact of `owner`, history included, in no order: the export. */

@@ -91,6 +91,9 @@ vi.mock('@/features/settings/admin-viewer', () => ({
   }),
 }))
 vi.mock('@/lib/use-feature', () => ({
+  useFeaturesState: () => ({
+    flags: Array.from(fixture.enabledFeatures, (id) => ({ id, listed: true, enabled: true })),
+  }),
   useFeature: (id: string) => fixture.enabledFeatures.has(id),
 }))
 vi.mock('@/lib/hooks/use-session-guard', () => ({

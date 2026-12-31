@@ -14,6 +14,7 @@ import { CloudContext } from '@/features/machines/cloud-place'
 const storeState = {
   trpc: {} as import('@/app/trpc').Trpc,
   settingsTab: 'agents',
+  listed: false,
   setSettingsTab: vi.fn(),
   hostMetrics: undefined,
 }
@@ -36,6 +37,9 @@ vi.mock('./readers', async (importOriginal) => ({
 }))
 vi.mock('@/lib/use-feature', () => ({
   useFeature: () => false,
+  useFeaturesState: () => ({
+    flags: [{ id: 'concertmaster', listed: storeState.listed, enabled: false }],
+  }),
   invalidateFeatures: vi.fn(),
 }))
 vi.mock('@/lib/use-model-catalog', () => ({
@@ -49,6 +53,7 @@ vi.mock('@/lib/use-harness-descriptors', () => ({
 import { SettingsView } from './SettingsView'
 
 beforeEach(() => {
+  storeState.listed = false
   storeState.settingsTab = 'agents'
   const settings = normalizeSettings({})
   storeState.trpc = {
@@ -179,6 +184,17 @@ describe('Settings rail — the admin area', () => {
     expect(agents.getAttribute('aria-current')).toBe('page')
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Recently learned' } })
     expect(screen.queryByText('Recently learned')).toBeNull()
+  })
+
+  it('offers Memory on a channel listing the lab even with the preview off', async () => {
+    viewer([])
+    storeState.listed = true
+    render(<SettingsView onClose={vi.fn()} />)
+    await screen.findByRole('button', { name: 'Memory' })
+    fireEvent.change(screen.getByRole('searchbox'), {
+      target: { value: 'What a Concertmaster gets' },
+    })
+    expect(screen.queryByText('What a Concertmaster gets')).toBeNull()
   })
 
   it('keeps saved Memory for a member without the lab and omits its preview', async () => {

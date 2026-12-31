@@ -2414,6 +2414,7 @@ async function bootServer(
     const data = workspaceOf<DataComposition>(request)
     return {
       hasImportGrant: () => hostedMoveCredentials(data.store).hasGrant(),
+      hasMemoryFacts: (owner) => data.store.personMemory.hasFacts(owner),
       users: data.store.users,
       settings: data.store.settings,
       sessions: data.store.sessions,

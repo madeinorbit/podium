@@ -34,6 +34,7 @@ async function fixture(path = ':memory:', hasImportGrant?: () => boolean) {
   registerAdminRoutes(app, () => ({
     mode: 'self-hosted',
     hasImportGrant,
+    hasMemoryFacts: (owner) => store.personMemory.hasFacts(owner),
     users: store.users,
     settings: store.settings,
     sessions: store.sessions,
@@ -209,11 +210,11 @@ describe('setup statement counts', () => {
     },
   })
 
-  it('uses one bounded existence query, skips it after completion, and writes completion once', async () => {
-    await expectConstantStatements(pin(false), 4)
-    await expectConstantStatements(pin(true), 3)
+  it('bounds the owner lookup, skips the session lookup after setup and writes completion once', async () => {
+    await expectConstantStatements(pin(false), 5)
+    await expectConstantStatements(pin(true), 4)
     await expectConstantStatements(pin(false, true), 3)
-    await expectArmed(pin(false), 4, ({ store }) => {
+    await expectArmed(pin(false), 5, ({ store }) => {
       const read = store.sessions.hasAnySession.bind(store.sessions)
       const spy = vi.spyOn(store.sessions, 'hasAnySession').mockImplementation(async () => {
         for (const row of await store.sessions.loadSessions())

@@ -59,6 +59,7 @@ export interface ViewerCapabilities {
   addMachine: boolean
   setUpServer: boolean
   hasImportGrant?: boolean
+  hasMemoryFacts?: boolean
 }
 
 /** How many sign-ins and events one answer carries at most. */
@@ -230,6 +231,7 @@ export function registerAdminRoutes(
     loginRequired: () => Promise<boolean>
     allowedOrigins?: ReadonlySet<string>
     hasImportGrant?: () => boolean
+    hasMemoryFacts?: (owner: UserId) => Promise<boolean>
     mode?: ServerMode
     now?: () => number
   },
@@ -281,6 +283,7 @@ export function registerAdminRoutes(
         // Every enabled member may bring a machine of their own (POD-6883).
         addMachine: true,
         setUpServer: firstAdmin?.id === who.id,
+        ...((await options.hasMemoryFacts?.(who.id)) ? { hasMemoryFacts: true } : {}),
         ...(who.role === 'admin' && options.mode === 'self-hosted' && options.hasImportGrant?.()
           ? { hasImportGrant: true }
           : {}),

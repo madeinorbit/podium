@@ -30,7 +30,7 @@ vi.mock('./stable-access', () => ({
 vi.mock('@/app/store', () => ({
   readFixture: (read: (state: any) => unknown) => read(seam.owner),
 }))
-vi.mock('@/lib/use-feature', () => ({ useFeature: () => false }))
+vi.mock('@/lib/use-feature', () => ({ useFeaturesState: () => null, useFeature: () => false }))
 vi.mock('@/lib/use-model-catalog', () => ({
   useModelCatalog: () => ({}),
   useModelCatalogState: () => ({ catalog: {}, status: 'unavailable' }),
