@@ -7,9 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-**The stability release. We spent 0.5.0 on the things that have to work every time: your chats, your messages, Stop, and knowing what an agent is doing.**
+**The reliability release. We spent 0.5.0 on the things that have to work every time: your chats, your messages, Stop, and knowing what an agent is doing.**
 
-### More reliable
+### What you can rely on
 - **Your chats stay with you.** They now live on your server, with their images and full command output, and open even when the agent's machine is off.
 - **Messages arrive.** Messages that reached Claude are no longer marked as unconfirmed, and none is typed into one of its open questions. Large screenshots no longer cut off a chat.
 - **Stop stops.** Pressing it right after sending could leave the agent working. Continue works again after an error.
