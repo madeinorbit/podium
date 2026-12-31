@@ -481,7 +481,7 @@ describe('a task filed with files', () => {
     // One behind the other on the machine: the start first, or it waits out the message's own
     // wait for an agent (POD-9638).
     const commands = await storeSql(o.store).all<{ kind: string }>(
-      sql`SELECT kind FROM machine_commands WHERE partition = ${`session:${sessionId}`} ORDER BY seq`,
+      sql`SELECT kind FROM machine_commands WHERE partition_key = ${`session:${sessionId}`} ORDER BY seq`,
     )
     expect(commands.map(({ kind }) => kind)).toEqual(['session.run', 'session.deliver'])
   })
