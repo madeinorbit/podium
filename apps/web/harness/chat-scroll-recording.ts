@@ -325,7 +325,11 @@ function shortLastTurnUp(streaming: boolean): Scenario {
         }
         const enteredMs = Date.now() - started
         await sleep(3000)
-        return { enteredMs, entryShift: moved(last, now), movedAfterEntry: moved(now, await place()) }
+        return {
+          enteredMs,
+          entryShift: moved(last, now),
+          movedAfterEntry: moved(now, await place()),
+        }
       }
       if (streaming) {
         await ctx.phase('follow')
