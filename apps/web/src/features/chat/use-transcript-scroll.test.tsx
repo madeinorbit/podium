@@ -853,10 +853,12 @@ describe('transcript scrolling', () => {
       spacer = true
       const last = ['last-prompt', 'last-answer']
       const steps = Array.from({ length: 12 }, (_, index) => `step-${index}`)
+      // The whole turn sits below the line the reader is anchored on.
+      for (const key of last) heights.set(key, 50)
       renderHarness(<Harness keys={last} moreAbove renderStart={20} />)
       expect(scroller().scrollTop).toBe(0)
       const reading = top('last-prompt')
-      expect(reading).toBe(160)
+      expect(reading).toBe(260)
       act(() => scroller().dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true })))
       expect(loadOlder).toHaveBeenCalledTimes(1)
       // The page is in the log. The feed puts the first turn's prompt at the head
