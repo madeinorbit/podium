@@ -195,6 +195,10 @@ export const POLICY_RELATION_READERS: readonly PolicyRelationReader[] = [
   ].flatMap(([name, declaration]) =>
     reader(name!, ['issue.spinOffs'], EDGES, 'worklist/issue.ts', declaration!),
   ),
+  // Whether a row stays for a child below it: the same children `childIds` reads.
+  ...['WorklistIssue@*.keeps', 'WorklistIssue.keeps'].flatMap((name) =>
+    reader(name, ['issue.children'], CHILDREN, 'worklist/issue.ts', 'get keeps(): boolean {'),
+  ),
   ...['WorklistIssue@*.childIds', 'WorklistIssue.childIds'].flatMap((name) =>
     reader(
       name,

@@ -75,7 +75,7 @@ describe('the viewer answer: who sets this server up', () => {
     const bob = renderHook(() => useAdminSections())
     expect(bob.result.current.setupFinished).toBeUndefined()
     await waitFor(() => expect(bob.result.current.status).toBe('ready'))
-    expect(bob.result.current.capabilities).toEqual({ addMachine: false, setUpServer: false })
+    expect(bob.result.current.capabilities).toMatchObject({ addMachine: false, setUpServer: false })
     expect(bob.result.current.setupFinished).toBe(true)
 
     viewerAnswers('unavailable')

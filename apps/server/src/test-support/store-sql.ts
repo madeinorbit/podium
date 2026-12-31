@@ -24,6 +24,9 @@ import { withReadBatch } from '../store/executor/read-batch'
 import type { WorkspaceQueries } from '../store/executor/sync-drizzle'
 import { type TestStoreEngine, testStoreEngine } from './pg-test-database'
 
+/** For tests outside this package, which do not depend on drizzle themselves. */
+export { sql }
+
 /** Raw statements on one test store. */
 export interface StoreSql {
   /** The engine the store runs on. */

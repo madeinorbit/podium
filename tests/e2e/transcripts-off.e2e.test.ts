@@ -25,12 +25,11 @@ import {
   type MachineSupervisorConnection,
   saveSupervisorState,
 } from '@podium/runtime/machine-supervisor'
-import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import { loadIdentity } from '../../apps/daemon/src/identity'
 import { CHAT_COPY_RUNTIME_ITEMS } from '../../apps/server/src/modules/sessions/chat-copy'
 import { seedSessionRow } from '../../apps/server/src/test-support/session-row-seed'
-import { storeSql } from '../../apps/server/src/test-support/store-sql'
+import { sql, storeSql } from '../../apps/server/src/test-support/store-sql'
 import {
   startTwoMemberInstance,
   type TwoMemberInstance,

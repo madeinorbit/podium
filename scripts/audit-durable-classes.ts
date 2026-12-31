@@ -1496,6 +1496,16 @@ export const NON_CLASS_WRITE_SITES: readonly { readonly file: string; readonly r
         'Opens and migrates the container of the already classified database tables; physical database lifecycle owns no second classification of their rows.',
     },
     {
+      file: 'apps/server/src/migrations/backup-update-state.ts',
+      reason:
+        'Edits a published pre-update backup, never the live database: it removes the update the copy was taken in, so an older server that opens it does not take that update up again.',
+    },
+    {
+      file: 'packages/runtime/src/opencode-store-rescue.ts',
+      reason:
+        'Moves the opencode harness’s own conversation store out of the program folder an update replaces. A third-party store; Podium keeps nothing of its own in it.',
+    },
+    {
       file: 'apps/server/src/migrations/superagent-export.ts',
       reason:
         'Exports retired Superagent conversations to user-readable Markdown on upgrade. The server never reads the files back as product state.',
