@@ -1,6 +1,7 @@
 import {
   compareAcrossDaemons,
   compareProviderCursor,
+  leavesFileNotYetWritten,
   matchesRelocatedConversation,
 } from '@podium/harness/metadata'
 import { createLogger, describeError } from '@podium/logger'
@@ -270,13 +271,19 @@ export interface RuntimeEventGatePorts {
  * a provider segment is therefore admitted unproven. Only this session's own
  * placeholder, and only towards a provider segment: provider-to-provider
  * rotations still need their link.
+ *
+ * So is a session's first position in a file that did not exist yet (POD-9567): 0.4.0 left the
+ * checkpoint there for the session's whole life, and the next daemon names the real file.
  */
 function leavesOwnPlaceholder(
   sessionId: SessionId,
   current: { segmentId: string },
   next: { segmentId: string },
 ): boolean {
-  return current.segmentId === `driver:${sessionId}` && !next.segmentId.startsWith('driver:')
+  return (
+    (current.segmentId === `driver:${sessionId}` && !next.segmentId.startsWith('driver:')) ||
+    leavesFileNotYetWritten(current, next)
+  )
 }
 
 function closesTurn(event: RuntimeEvent): boolean {

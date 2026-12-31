@@ -1,7 +1,7 @@
 import type { ProviderCursor } from '@podium/protocol'
 import { describe, expect, it } from 'vitest'
 import { claudeTranscriptSegmentId } from '../adapters/claude-code/state-provider'
-import { compareAcrossDaemons } from './daemon-succession'
+import { compareAcrossDaemons, leavesFileNotYetWritten } from './daemon-succession'
 
 const claude = (
   components: Record<string, number>,
@@ -60,6 +60,15 @@ describe('what a new daemon process says about the agent’s file (POD-9567)', (
     expect(compareAcrossDaemons(before, { ...other, predecessorSegmentId: before.segmentId })).toBe(
       'goes-on',
     )
+  })
+
+  it('a place noted before the file existed gives way to the conversation’s file only', () => {
+    const before = claude({ transcript: 0, hook: 1 }, { inode: 'missing' })
+    const other = claudeTranscriptSegmentId('another', { path: '/a.jsonl', device: '1', inode: '7' })
+    expect(leavesFileNotYetWritten(before, claude({ transcript: 9 }))).toBe(true)
+    expect(leavesFileNotYetWritten(before, { segmentId: other })).toBe(false)
+    expect(leavesFileNotYetWritten(claude({ transcript: 9 }), before)).toBe(false)
+    expect(leavesFileNotYetWritten({ segmentId: 'driver:s' }, before)).toBe(false)
   })
 
   it('two files that could not be read are not one file', () => {

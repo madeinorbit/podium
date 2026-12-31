@@ -20,10 +20,13 @@ import { compareProviderCursor } from '../observer'
  */
 const FILE_OFFSETS = ['transcript', 'file', 'updates'] as const
 
+/** What the capture writes for a file it could not read. */
+const NO_FILE = 'missing'
+
 /** The file a cursor points into, or undefined when it names none that could be read. */
 function fileOf(cursor: ProviderCursor): string | undefined {
   const { device, inode } = parseClaudeTranscriptSegmentId(cursor.segmentId) ?? cursor
-  if (!device || !inode || inode === 'missing') return undefined
+  if (!device || !inode || inode === NO_FILE) return undefined
   return `${device}:${inode}`
 }
 
@@ -55,4 +58,19 @@ export function compareAcrossDaemons(
   })
     ? 'went-back'
     : 'goes-on'
+}
+
+/**
+ * Whether `before` was taken before the agent's file existed, and `after` is a place in that
+ * conversation's file. Claude writes its file at the first prompt, so the first event of a new
+ * session can name a file nobody could read: it holds no position a later one could contradict.
+ */
+export function leavesFileNotYetWritten(
+  before: Pick<ProviderCursor, 'segmentId'>,
+  after: Pick<ProviderCursor, 'segmentId'>,
+): boolean {
+  if (parseClaudeTranscriptSegmentId(before.segmentId)?.inode !== NO_FILE) return false
+  // `claude:<native id>:<file>`: the same conversation.
+  const conversation = before.segmentId.split(':', 2).join(':')
+  return after.segmentId.startsWith(`${conversation}:`)
 }

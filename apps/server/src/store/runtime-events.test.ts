@@ -3572,6 +3572,53 @@ describe('the conversation item store behind the gate (POD-9053)', () => {
       }
     })
 
+    it('goes on from a place noted before the agent’s file existed', async () => {
+      // Real values too: 0.4.0 noted the first hook, and never moved the checkpoint on.
+      const missing = (native: string) =>
+        `claude:${native}:${Buffer.from(
+          JSON.stringify({ path: '/transcript.jsonl', device: 'missing', inode: 'missing' }),
+        ).toString('base64url')}`
+      const f = await updated({
+        segmentId: missing('native'),
+        components: { transcript: 0, hook: 1, seq: 1_798_700_860_370 },
+        turnEpoch: 1,
+        closedTurnEpoch: null,
+      })
+      try {
+        const now = { transcript: 571634, hook: 2, seq: 1_798_700_900_000 }
+        const completed = turnEvent({ at: AT, seq: 0, turnEpoch: 1, ev: 'completed' })
+        // Another conversation's file is still another file.
+        expect(
+          await f.outcome('other', f.of(completed, now, FILE.replace('claude:native:', 'claude:x:'))),
+        ).toBe('unproven-segment-rotation')
+        expect(
+          await f.outcome('item', f.of(itemAt({ key: 'a', seq: 0, turnEpoch: 1 }), now)),
+        ).toBe('committed')
+        expect(
+          await f.outcome('completed', f.of(completed, { ...now, hook: 3, seq: now.seq + 1 })),
+        ).toBe('committed')
+        expect(await f.store.events.runtimeEventCheckpoint(f.sessionId)).toMatchObject({
+          observerGeneration: 2,
+          closedTurnEpoch: 1,
+          cursor: { segmentId: FILE },
+        })
+        // A real file is not given up for one that could not be read.
+        expect(
+          await f.outcome(
+            'unread',
+            f.of(
+              turnEvent({ at: AT, seq: 0, turnEpoch: 2, ev: 'started' }),
+              { transcript: 0, hook: 1, seq: now.seq + 2 },
+              missing('native'),
+              3,
+            ),
+          ),
+        ).toBe('unproven-segment-rotation')
+      } finally {
+        await f.close()
+      }
+    })
+
     it('takes a run of waiting items in one commit, in order', async () => {
       const f = await updated({
         components: { transcript: 450135, hook: 80, seq: 9 },
