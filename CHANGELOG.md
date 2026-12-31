@@ -7,22 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-**Leave your desk. Your work comes with you.**
+**The stability release. We spent 0.5.0 on the things that have to work every time: your chats, your messages, Stop, and knowing what an agent is doing.**
 
-### Close the laptop, keep the conversation
-Your chats now live on your server. Shut the machine an agent ran on, pick up your phone, and the whole conversation is there: every message, every image, the full output of each command.
+### More reliable
+- **Your chats stay with you.** They now live on your server, with their images and full command output, and open even when the agent's machine is off.
+- **Messages arrive.** Messages that reached Claude are no longer marked as unconfirmed, and none is typed into one of its open questions. Large screenshots no longer cut off a chat.
+- **Stop stops.** Pressing it right after sending could leave the agent working. Continue works again after an error.
+- **Status you can trust.** Working, Waiting, Idle, Needs you and Error mean the same on every screen.
+- **Sessions come back.** They start again after their folder was deleted, and can always return from another machine.
+- **Steadier scrolling** in long chats.
+- **Private stays private.** On a shared server, members can no longer read questions from someone else's private session.
+- **Desktop apps.** Downloads work on the Mac, the Linux app starts on Ubuntu 24.04, and Ctrl+C works on Windows.
 
-### Run things from your phone
-We rebuilt the phone web app. Follow an agent, answer its question, stop it, merge its work, or open a shell in the task's folder, all from the sofa or the train.
-
-### Hand out work to a machine that's asleep
-Press "Start work" in the web app on your computer, even if the task's machine is off. The agent starts by itself when the machine is back.
-
-### Know when you're needed
-Working, Waiting and Needs you now mean the same on every screen. Waiting carries on without you. Needs you is the one to open.
-
-### See it instead of reading about it
-Ask an agent for a chart, a prototype or an interactive report. The page now runs right inside Podium, on your phone too.
+### Also new
+- "Start work" in the web app waits for a machine that is off.
+- The phone web app is reworked and can open a shell.
+- HTML artifacts run with their scripts and charts.
 
 ### Before you update
 - You need free disk of 2.5× `podium.db` and a backup of `~/.config/podium/vault-default.key`. The server can't start without that key.
