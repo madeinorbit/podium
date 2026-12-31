@@ -72,6 +72,8 @@ export interface DeviceOptions {
   readonly fetchMs?: number
   /** The server answers what records come with in the same answer, as the real route does (default). */
   readonly serverComesWith?: boolean
+  /** Return before the first download: the test opens its screen, then calls `online()`. */
+  readonly startOffline?: boolean
   /** Wrap the store's unit of work (a held save, a slow disk). */
   readonly unitOfWork?: (inner: SyncUnitOfWork) => SyncUnitOfWork
 }
@@ -177,8 +179,11 @@ export async function openDevice(options: DeviceOptions = {}) {
     return false
   }
   const disposers: (() => void)[] = []
-  kernel.connect()
-  if (!(await settle())) throw new Error('the first download never finished')
+  if (options.startOffline) recorder.offline = true
+  else {
+    kernel.connect()
+    if (!(await settle())) throw new Error('the first download never finished')
+  }
   return {
     server,
     replica: kernel,

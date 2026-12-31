@@ -8,7 +8,7 @@ import type { NavigationProvider, NavigationTopologyDelta } from '../../navigati
 import type { ReplicaAddressedBatch } from '../../replica/contract'
 import type { SessionView } from '../../session-values'
 import type { SocketHub } from '../../socket-transport'
-import { type ScreenState, workspaceWritePatch } from '../../ui/state'
+import { NAVIGATION_LOADING, type ScreenState, workspaceWritePatch } from '../../ui/state'
 import { createMemoryRouterWindow, createRouter } from '../../ui-state'
 import { allTabIds, emptyWorkspace, openTab, splitPane } from '../../values'
 import { DraftResendService } from './draft-resend-service'
@@ -662,6 +662,40 @@ describe('pane-link service', () => {
     f.service.dispose()
     vi.advanceTimersByTime(100)
     expect(f.notices.error).toHaveBeenCalledTimes(1)
+  })
+  it('holds the link until the task it lands in is here too, however long that takes', async () => {
+    vi.useFakeTimers()
+    const f = owner('late-session-id')
+    const taskHere = observable.box(false)
+    const sessionHere = observable.box(false)
+    const { issue: issueOf, session: sessionOf } = f.navigation
+    f.navigation.issue = (id) =>
+      id === destination && !taskHere.get() ? NAVIGATION_LOADING : issueOf(id)
+    f.navigation.session = (id) =>
+      id === 'late-session-id' && !sessionHere.get() ? NAVIGATION_LOADING : sessionOf(id)
+    const pruning = new TabPruningService({
+      ...f,
+      pruneGraceMs: 5,
+      linkedPane: () => f.service.pendingPane,
+    })
+    cleanups.push(() => pruning.dispose())
+    pruning.start()
+    f.service.start()
+    await vi.advanceTimersByTimeAsync(200)
+    expect(f.notices.error).not.toHaveBeenCalled()
+    f.put(asSessionId('late-session-id'), at(3), '/dest', destination)
+    runInAction(() => sessionHere.set(true))
+    await vi.advanceTimersByTimeAsync(200)
+    // The chat is here, its task is not: not opened, not given up, not dropped as foreign.
+    expect(f.navigate).not.toHaveBeenCalled()
+    expect(f.service.pendingPane).toBe('late-session-id')
+    expect(f.ui.paneA).toBe('late-session-id')
+    expect(f.notices.error).not.toHaveBeenCalled()
+    runInAction(() => taskHere.set(true))
+    expect(f.navigate).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ tabId: 'late-session-id', selectedIssueId: destination }),
+    )
+    expect(f.service.pendingPane).toBeNull()
   })
   it('rewrites a resolved short id to the canonical link and removes its provisional tab', async () => {
     const f = owner(

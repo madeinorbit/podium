@@ -21,18 +21,20 @@ export interface TabPruningPorts {
   state(): ScreenState
   publish(patch: Partial<ScreenState>): void
   pruneGraceMs?: number
+  /** The tab a link holds while its task is on the way: never foreign yet (POD-9586). */
+  linkedPane?(): string | null
   /** A rehome must open its destination before the origin can drop the tab. */
   ready?(): boolean
 }
 
-function pruningState(state: ScreenState): PruningState {
+function pruningState(state: ScreenState, linkedPane?: string | null): PruningState {
   const ids = referencedTabIds(state)
   for (const id of visibleTabIds(state)) ids.add(id)
   for (const tab of state.fileTabs) {
     if (tab.scope.kind === 'session') ids.add(tab.scope.sessionId)
   }
   const sessions: SessionView[] = []
-  const pending = new Set<string>()
+  const pending = new Set<string>(linkedPane ? [linkedPane] : [])
   const loading = new Set<string>()
   for (const id of ids) {
     if (id.startsWith('file:')) continue
@@ -90,7 +92,7 @@ export class TabPruningService {
       this.stopTopology = provider.onTopology?.(() => this.queuePrune())
     }
     const read = () => {
-      const state = pruningState(this.ports.state())
+      const state = pruningState(this.ports.state(), this.ports.linkedPane?.())
       return [
         state.sessions.map((session) => [session.sessionId, session.cwd, session.issueId]),
         [...state.pendingSpawnIds],
@@ -135,7 +137,7 @@ export class TabPruningService {
   }
   @actionBound pruneWorkspaces(): void {
     if (this.ports.ready?.() === false) return
-    const st = pruningState(this.ports.state())
+    const st = pruningState(this.ports.state(), this.ports.linkedPane?.())
     const referenced = referencedTabIds(st)
     const globallyKnown = knownTabIds(st)
     // A session-scoped file RECORD with no workspace tab naming it is still a

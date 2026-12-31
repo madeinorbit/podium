@@ -1067,7 +1067,9 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
         {!startup && <DockShellLifecycle />}
         <div className="desktop-shell">
           <TopBar revealing={revealingChrome} />
-          <div className="desktop-shell-row">
+          {/* Inert under a sheet: a terminal or composer that becomes ready behind
+              Settings would otherwise take the keyboard from it (POD-9571). */}
+          <div className="desktop-shell-row" inert={overlay}>
             <ResizableAside>
               <SidebarUnified />
             </ResizableAside>

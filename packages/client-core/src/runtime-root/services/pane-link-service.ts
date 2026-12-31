@@ -1,4 +1,4 @@
-import type { CheckoutRepository } from '@podium/model'
+import type { CheckoutRepository, IssueId } from '@podium/model'
 import { isShortSessionIdentifier, type SessionIdentifierResolution } from '@podium/protocol'
 import type { NoticeSink } from '../../notices'
 import type { NavigationIntent } from '../../ui/navigation'
@@ -7,6 +7,7 @@ import {
   NAVIGATION_LOADING,
   navigationSession,
   overlayState,
+  resolvedWorkspaceKey,
   type ScreenState,
   type WorkspacePatch,
   workspaceFor,
@@ -34,7 +35,9 @@ export interface PaneLinkPorts {
 }
 
 /** Resolves ?pane= links once, keeps cold full ids provisional and cancels
- * requests/timers when navigation or this user's lifetime supersedes them. */
+ * requests/timers when navigation or this user's lifetime supersedes them.
+ * A link stays pending, and holds the pane and the address, until BOTH its
+ * session and the task it lands in are here (POD-9586). */
 export class PaneLinkService {
   private readonly lifetime = new ServiceLifetime()
   private request = 0
@@ -67,10 +70,21 @@ export class PaneLinkService {
       () => this.ports.state().navigation,
       () => {
         if (!this.pendingFull) return []
-        const session = this.ports.state().navigation.session(this.pendingFull.sessionId)
-        return session && session !== NAVIGATION_LOADING
-          ? [session.sessionId, session.issueId, session.cwd]
-          : [session]
+        const state = this.ports.state()
+        // The workspace on screen may still be loading; it takes the link's tab once it is here.
+        const shown = resolvedWorkspaceKey(state)
+        const session = state.navigation.session(this.pendingFull.sessionId)
+        if (!session || session === NAVIGATION_LOADING) return [shown, session]
+        const landing = overlayState(state, {
+          selectedIssueId: (session.issueId ?? null) as IssueId | null,
+        })
+        return [
+          shown,
+          session.sessionId,
+          session.issueId,
+          session.cwd,
+          resolvedWorkspaceKey(landing),
+        ]
       },
       () => this.retry(),
     )
@@ -148,34 +162,46 @@ export class PaneLinkService {
     // the mirror would otherwise erase it on the next layout write.
     this.ports.publish(this.ports.openWorkspaceTab(pane))
     if (short || pane.startsWith('file:') || !this.lifetime.active) return
-    const timer = setTimeout(() => {
-      if (this.pendingFull?.sessionId !== pane) return
-      this.cancel()
-      if (!this.lifetime.active || navigationSession(this.ports.state(), pane)) return
-      this.ports.notices.error(sessionLinkProblem(pane, { kind: 'absent' }))
-      // The held worktree may name nothing now; let the fallback settle it.
-      this.ports.fallback()
-    }, this.graceMs)
-    this.pendingFull = { sessionId: pane, worktree: route.worktree ?? null, timer }
+    this.pendingFull = {
+      sessionId: pane,
+      worktree: route.worktree ?? null,
+      timer: setTimeout(() => this.expire(pane), this.graceMs),
+    }
     this.refreshWatch()
   }
 
-  /** Open a linked session this replica holds; false when it holds none. */
+  private expire(pane: string): void {
+    if (this.pendingFull?.sessionId !== pane) return
+    // Still on its way, or waiting for its task: a slow download is no missing chat.
+    if (this.lifetime.active && this.ports.state().navigation.session(pane)) {
+      this.pendingFull.timer = setTimeout(() => this.expire(pane), this.graceMs)
+      return
+    }
+    this.cancel()
+    if (!this.lifetime.active) return
+    this.ports.notices.error(sessionLinkProblem(pane, { kind: 'absent' }))
+    // The held worktree may name nothing now; let the fallback settle it.
+    this.ports.fallback()
+  }
+
+  /** Open a linked session once it and the task it lands in are here; false while they are not. */
   private openLinkedSession(sessionId: string, worktree: string | null): boolean {
     const meta = navigationSession(this.ports.state(), sessionId)
     if (!meta) return false
-    this.cancel()
     const selection = sessionLinkSelection(
       this.ports.state(),
       this.ports.repositories(),
       meta,
       worktree,
     )
+    const landing = resolvedWorkspaceKey(overlayState(this.ports.state(), selection))
+    if (landing === NAVIGATION_LOADING) return false
+    this.cancel()
     // Already the active tab of the workspace it lands in (a plain reload):
     // nothing to move, and a split's focus stays where it was.
     const key = workspaceKeyForState(this.ports.state())
     if (
-      key === workspaceKeyForState(overlayState(this.ports.state(), selection)) &&
+      key === landing &&
       workspaceMirrorPatch(workspaceFor(this.ports.state(), key)).paneA === sessionId
     )
       return true
