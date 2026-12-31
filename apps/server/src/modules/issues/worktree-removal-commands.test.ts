@@ -436,6 +436,65 @@ describe('stops and frees on rows', () => {
       await runner.close(0)
     }
   })
+  it('a clean-up that runs months late still asks for nothing in use, reopened or taken over (POD-9534)', async () => {
+    const settings = async (mode: 'auto' | 'propose' | 'off') =>
+      await seedRows(
+        store,
+        async () =>
+          await store.settings.setSettings(
+            normalizeSettings({ worktreeGc: { mode, afterDays: 14 } }),
+          ),
+      )
+    const kinds = createJobKinds()
+    const late = Date.parse(AT) + 200 * 86400000
+    defineHousekeepingJobs(kinds, () => late)
+    const kind = housekeepingJob('worktree-gc').kind
+    const runner = new JobRunner({
+      database: store.database,
+      kinds,
+      lane: 'worker',
+      workspaceStore: testRecordWritingStores(store.database).workspaceStore,
+    })
+    const run = async () => {
+      await scheduleHousekeeping(store.database, store.workspaceId, 'worktree-gc', I)
+      expect((await runner.runNow(kind, store.workspaceId, I))?.error).toBeUndefined()
+      return await commands('worktree.free')
+    }
+    try {
+      // The default setting only proposes, however late.
+      await settings('propose')
+      expect(await run()).toEqual([])
+      await settings('off')
+      expect(await run()).toEqual([])
+      await settings('auto')
+      // A session of another task works in the folder now.
+      await session(S, { status: 'live', issueId: null })
+      expect(await run()).toEqual([])
+      await seedRows(
+        store,
+        async () =>
+          await store.sessions.updateColumns(fixtureWriteScope(), S, { status: 'hibernated' }),
+      )
+      // Reopened since it was closed.
+      await updateIssue({ stage: 'in_progress', closedAt: null, closedReason: null })
+      expect(await run()).toEqual([])
+      // Closed again a week ago: the wait counts from the last close.
+      const again = new Date(late - 7 * 86400000).toISOString()
+      await updateIssue({ stage: 'done', closedAt: again })
+      expect(await run()).toEqual([])
+      await updateIssue({ closedAt: AT })
+      // Nothing uses it: one ask, never forced. The machine then checks for unsaved changes and
+      // stranded commits itself (worktree-free-command.test.ts in the daemon).
+      const [free, ...more] = await run()
+      expect(more).toEqual([])
+      const body = JSON.parse(free!.bodyJson)
+      expect(body).toMatchObject({ issueId: I, worktreePath: WT, sessionIds: [S] })
+      expect(body).not.toHaveProperty('forced')
+    } finally {
+      await runner.close(0)
+    }
+  })
+
   it('parks an open issue first, then asks for its free; hibernated siblings do not block it', async () => {
     await updateIssue({ stage: 'in_progress', closedAt: null })
     await session()
