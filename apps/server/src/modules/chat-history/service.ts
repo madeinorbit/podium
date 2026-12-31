@@ -10,7 +10,9 @@
  *   of its lowest stored item. A session that is running and has no stored item yet is left out
  *   until its first item is stored: the upload and the live path could both carry the same item.
  *   While the copy of the event log's items (`chat.copy-runtime-items`, POD-9054) has not
- *   finished, no page is served: a history range numbered now could meet the rows it copies;
+ *   finished, no page is served: a history range numbered now could meet the rows it copies.
+ *   While the person keeps transcripts off the server (`copies.ts`), no session is named: what is
+ *   not handled stays on its machine and is read from there (`older-on-machine.ts`);
  * - what became of one session (`chatHistoryResult`), written to `sessions.history_state` once,
  *   only for a session of that machine. The column is part of the synced session record, so the
  *   write is a ledger commit on the daemon's writer (`sessions.daemon`): the commit drains the
@@ -47,6 +49,7 @@ import type { SessionStore } from '../../store'
 import type { ChatHistoryCandidate, ChatHistoryCursor } from '../../store/chat-history'
 import { scheduleJob } from '../jobs/schedule'
 import { CHAT_COPY_RUNTIME_ITEMS } from '../sessions/chat-copy'
+import { keepsTranscriptCopies } from './copies'
 import { CHAT_HISTORY_FROM_COPY } from './from-copy'
 import { mintMachineUploadToken } from './upload-token'
 
@@ -64,7 +67,7 @@ const RUNNING = new Set(['starting', 'live'])
 export interface ChatHistoryServiceDeps {
   readonly store: Pick<
     SessionStore,
-    'chatHistory' | 'conversations' | 'database' | 'secrets' | 'workspaceId'
+    'chatHistory' | 'conversations' | 'database' | 'secrets' | 'settings' | 'workspaceId'
   >
   /**
    * The writer of a daemon's reports about its sessions (`sessions.daemon`): the result's row
@@ -113,6 +116,41 @@ function decodeCursor(text: string | undefined): ChatHistoryCursor | undefined |
   }
 }
 
+/**
+ * The session's lowest stored item: its lowest row, or the first item of its lowest pack of
+ * rows when that is lower (a session packed before its machine came back).
+ */
+export async function historyJoinOf(
+  files: Pick<BlobStore, 'get'>,
+  candidate: Pick<ChatHistoryCandidate, 'sessionId' | 'lowestRow' | 'lowestPack'>,
+): Promise<ChatHistoryJoin | undefined | 'unreadable'> {
+  const { lowestRow, lowestPack } = candidate
+  if (
+    lowestPack === undefined ||
+    (lowestRow !== undefined && lowestRow.seq < lowestPack.firstSeq)
+  ) {
+    if (!lowestRow) return undefined
+    return { key: lowestRow.key, seq: lowestRow.seq, ...contentOf(parsedItem(lowestRow.body)) }
+  }
+  try {
+    const found = await files.get(lowestPack.fileKey as BlobKey)
+    if (!found) throw new Error('the pack file is missing')
+    const bytes = new Uint8Array(await new Response(found.body).arrayBuffer())
+    if (chatPackSha256(bytes) !== lowestPack.sha256)
+      throw new Error('the pack file does not match its row')
+    const first = (await decodeChatPackWithHeader(bytes)).items[0]
+    if (!first) throw new Error('the pack file holds no item')
+    return { key: first.key, seq: first.seq, ...contentOf(first.item) }
+  } catch (err) {
+    log.warn('the lowest pack of a session could not be read; its history waits', {
+      sessionId: candidate.sessionId,
+      fileKey: lowestPack.fileKey,
+      err,
+    })
+    return 'unreadable'
+  }
+}
+
 export class ChatHistoryService {
   private readonly now: () => number
   constructor(private readonly deps: ChatHistoryServiceDeps) {
@@ -144,6 +182,8 @@ export class ChatHistoryService {
     const after = decodeCursor(msg.after)
     if (after === 'bad') return answer({ ok: false, sessions: [], reason: 'bad cursor' })
     const store = this.deps.store
+    if (!(await keepsTranscriptCopies(store)))
+      return answer({ ok: true, sessions: [], reason: 'transcripts stay on their machines' })
     const copying = await store.database.jobs.get(
       store.workspaceId,
       CHAT_COPY_RUNTIME_ITEMS.kind,
@@ -184,7 +224,7 @@ export class ChatHistoryService {
   ): Promise<ChatHistorySession | undefined> {
     const agentKind = AgentKind.safeParse(candidate.agentKind)
     if (!agentKind.success || candidate.cwd === '') return undefined
-    const join = await this.joinOf(candidate)
+    const join = await historyJoinOf(this.deps.files, candidate)
     if (join === 'unreadable') return undefined
     if (join === undefined && RUNNING.has(candidate.status)) return undefined
     const resume: ResumeRef | undefined =
@@ -199,40 +239,6 @@ export class ChatHistoryService {
       ...(resume ? { resume } : {}),
       ...(pathHint ? { pathHint } : {}),
       ...(join ? { join } : {}),
-    }
-  }
-
-  /**
-   * The session's lowest stored item: its lowest row, or the first item of its lowest pack of
-   * rows when that is lower (a session packed before its machine came back).
-   */
-  private async joinOf(
-    candidate: ChatHistoryCandidate,
-  ): Promise<ChatHistoryJoin | undefined | 'unreadable'> {
-    const { lowestRow, lowestPack } = candidate
-    if (
-      lowestPack === undefined ||
-      (lowestRow !== undefined && lowestRow.seq < lowestPack.firstSeq)
-    ) {
-      if (!lowestRow) return undefined
-      return { key: lowestRow.key, seq: lowestRow.seq, ...contentOf(parsedItem(lowestRow.body)) }
-    }
-    try {
-      const found = await this.deps.files.get(lowestPack.fileKey as BlobKey)
-      if (!found) throw new Error('the pack file is missing')
-      const bytes = new Uint8Array(await new Response(found.body).arrayBuffer())
-      if (chatPackSha256(bytes) !== lowestPack.sha256)
-        throw new Error('the pack file does not match its row')
-      const first = (await decodeChatPackWithHeader(bytes)).items[0]
-      if (!first) throw new Error('the pack file holds no item')
-      return { key: first.key, seq: first.seq, ...contentOf(first.item) }
-    } catch (err) {
-      log.warn('the lowest pack of a session could not be read; its history waits', {
-        sessionId: candidate.sessionId,
-        fileKey: lowestPack.fileKey,
-        err,
-      })
-      return 'unreadable'
     }
   }
 

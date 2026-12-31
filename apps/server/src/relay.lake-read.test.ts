@@ -210,6 +210,57 @@ describe.each(
     expect((await lake.read(asMachineId('m1'), nativeId, 2)).equals(source)).toBe(true)
   })
 
+  it('mirrors nothing while the switch is off, and goes on once it is on, without a restart (POD-9520)', async () => {
+    const { store, registry } = await setup()
+    const m1 = asMachineId('m1')
+    const source = Buffer.from(LAKE_LINES)
+    await store.conversations.registry.ensure({
+      machineId: m1,
+      nativeId: 'native-switch',
+      providerId: 'claude-code-jsonl',
+      path: '/home/u/.claude/projects/-proj/native-switch.jsonl',
+      sizeBytes: source.length,
+    })
+    const mirror = async (on: boolean) =>
+      await registry.services.settings.setSettingsFor(firstAdminMemberId(), {
+        ...(await registry.services.settings.getSettings()),
+        transcripts: { mirror: on },
+      })
+    await mirror(false)
+    const asked: ControlMessage[] = []
+    await registry.gateway.attachDaemon(
+      'm1',
+      answering(
+        registry,
+        {
+          mirror: (request) => ({
+            data: source
+              .subarray(request.offset, request.offset + request.maxBytes)
+              .toString('base64'),
+            fileSize: source.length,
+            eof: true,
+          }),
+        },
+        asked,
+      ),
+      [CAP_MACHINE_QUERIES_V1],
+    )
+    await registry.live.transcriptLake.triggerSweep(m1)
+    const reads = () =>
+      asked.filter((m) => m.type === 'machineQuery' && m.kind === 'transcript.mirror-read')
+    expect(reads()).toEqual([])
+    expect(await store.conversations.mirror.mirrorCursor(m1, 'native-switch')).toBe(0)
+    await mirror(true)
+    // The change itself starts the sweep.
+    await vi.waitFor(
+      async () =>
+        expect(await store.conversations.mirror.mirrorCursor(m1, 'native-switch')).toBe(
+          source.length,
+        ),
+      { timeout: 8_000 },
+    )
+  })
+
   it('daemon attach backfills the FTS index for segments mirrored before this deploy', async () => {
     const { lake, store, registry } = await setup()
     // Pre-P5 state: lake bytes + mirrored_bytes > 0, indexed_bytes 0, and NO

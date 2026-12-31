@@ -144,6 +144,13 @@ describe('chat history service', () => {
         join: { key: 'r1', seq: 1, ...content('r1', at(60)) },
       }),
     ])
+
+    // One of them by its id (POD-9520): the same facts as in the page, on both engines.
+    const inPage = await store.chatHistory.candidates(MACHINE, undefined, 50)
+    expect(inPage).toHaveLength(5)
+    for (const candidate of inPage)
+      expect(await store.chatHistory.candidate(candidate.sessionId)).toEqual(candidate)
+    expect(inPage[0]).toMatchObject({ machineId: MACHINE })
   })
 
   it('leaves out only the sessions whose lowest pack is missing or changed, until it is back', async () => {
@@ -218,6 +225,25 @@ describe('chat history service', () => {
     })
     const page = await service.list(MACHINE, { type: 'chatHistoryListRequest', requestId: 'q' })
     expect(page).toMatchObject({ ok: true, sessions: [], waitMs: CHAT_HISTORY_COPY_WAIT_MS })
+  })
+
+  it('names no session while copies of transcripts are off, and all of them once they are on (POD-9520)', async () => {
+    const { store, service } = await fixture()
+    await session(store, 'old', 1)
+    const list = async () =>
+      (await service.list(MACHINE, { type: 'chatHistoryListRequest', requestId: 'q' })).sessions.map(
+        (s) => s.sessionId,
+      )
+    const mirror = async (on: boolean) =>
+      await store.settings.setSettings({
+        ...(await store.settings.getSettings()),
+        transcripts: { mirror: on },
+      })
+    expect(await list()).toEqual(['old'])
+    await mirror(false)
+    expect(await list()).toEqual([])
+    await mirror(true)
+    expect(await list()).toEqual(['old'])
   })
 
   it('mints a token for the machine of the link, good for 15 minutes', async () => {

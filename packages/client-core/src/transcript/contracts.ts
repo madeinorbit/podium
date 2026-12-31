@@ -25,7 +25,12 @@ export interface TranscriptPage {
   /** What became of the session's history from before the store (POD-9060); null while its
    *  machine has not copied it up. */
   historyState?: 'done' | 'none' | 'cannot-join' | null
+  /** Transcripts are kept off the server and the older messages are on the session's machine
+   *  (POD-9520): how reading them there went. Absent everywhere else. */
+  onMachine?: TranscriptOnMachine
 }
+
+export type TranscriptOnMachine = 'more' | 'end' | 'offline' | 'lost' | 'unreadable' | 'failed'
 
 export interface TranscriptReadRequest {
   sessionId: SessionId
@@ -143,6 +148,8 @@ export interface TranscriptState {
   initialLoaded: boolean
   /** The server's newest page was read (POD-9195). */
   pageRead: boolean
+  /** Where the messages above stand when they are only on the session's machine (POD-9520). */
+  onMachine: TranscriptOnMachine | undefined
   /** A non-empty authority read established the current stream, and no reset has broken it. */
   subscriptionHealthy: boolean
   freshness: TranscriptFreshness

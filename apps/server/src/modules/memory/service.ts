@@ -12,6 +12,7 @@ import { CLIENT_REFUSAL, type RefusalCode } from '../../client-refusal'
 import { transcriptRecordMapperFor } from '../../harness-manifest'
 import type { SessionStore } from '../../store'
 import type { ConversationPageCursor } from '../../store/conversations/index'
+import { keepsTranscriptCopies } from '../chat-history/copies'
 import type { MachineQueryService } from '../machine-queries'
 import {
   type LakeReadSession,
@@ -101,6 +102,7 @@ export function transcriptLakeOf(
       store: deps.store.conversations,
       now: deps.now,
       queries: deps.queries,
+      mirrors: async () => await keepsTranscriptCopies(deps.store),
     },
     options,
   )

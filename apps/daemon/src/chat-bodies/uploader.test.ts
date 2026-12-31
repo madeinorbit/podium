@@ -57,6 +57,8 @@ class FakeServer {
   readonly mediaTypes = new Map<string, string>()
   stores = 0
   requests: string[] = []
+  /** The person keeps transcripts off this server (POD-9520). */
+  copiesOff = false
   /** Throw a network error on the request with this number (1-based). */
   breakAt: number | undefined
 
@@ -71,6 +73,8 @@ class FakeServer {
       return Response.json({ ok: false }, { status: 401 })
     if (this.stored.has(key)) return Response.json({ ok: true, state: 'stored' })
     if (this.lost.has(key)) return Response.json({ ok: true, state: 'lost' })
+    if (this.copiesOff && part !== 'lost')
+      return Response.json({ ok: false, reason: 'copies-off' }, { status: 403 })
     if (init?.method === 'GET')
       return Response.json({
         ok: true,
@@ -150,6 +154,29 @@ describe('chat body uploads', () => {
     const sha = item.toolExecution?.output?.body?.sha256
     expect(server.stored.get(`${SESSION}/${sha}`)?.toString()).toBe(text)
     expect(server.requests.filter((r) => r.startsWith('PUT'))).toHaveLength(3)
+    expect(spool.list()).toEqual([])
+  })
+
+  it.each([
+    'the machine knows',
+    'only the server knows',
+  ])('copies off (%s): sends no byte of a waiting body and reports it lost (POD-9520)', async (who) => {
+    const { spool, item } = spoolWith(big(50_000))
+    const server = new FakeServer()
+    server.copiesOff = true
+    const run = new ChatBodyUploader({
+      spool,
+      calls: { uploadToken: token },
+      outboxPending: () => 0,
+      uploadUrl: (path) => `https://podium.test${path}`,
+      linked: () => false,
+      fetch: server.fetch,
+      ...(who === 'the machine knows' ? { copies: () => false } : {}),
+    })
+    await run.start()
+    const sha = item.toolExecution?.output?.body?.sha256
+    expect([...server.lost]).toEqual([[`${SESSION}/${sha}`, 'copies-off']])
+    expect(server.requests.filter((r) => r.startsWith('PUT') && !r.endsWith('/lost'))).toEqual([])
     expect(spool.list()).toEqual([])
   })
 

@@ -35,6 +35,10 @@
  * runtime-event outbox is empty: a live item waiting to leave always goes first. Reads yield to
  * the event loop between pages.
  *
+ * WHILE COPIES ARE OFF (POD-9520) nothing is asked and nothing goes: {@link ChatHistoryBackfill.stop}
+ * ends a pass between two requests, and the next link or the setting's end starts one. The server
+ * names no session then either, and refuses a file that was already on its way.
+ *
  * A session this daemon holds running with no stored item is left out, here and by the server:
  * its live path and the upload could carry the same item. Once its first item is stored, the
  * server lists it with that item as its join.
@@ -86,6 +90,8 @@ export interface ChatHistoryBackfillDeps {
   outboxPending(): number
   /** Whether this daemon holds the session with a process. */
   holdsRunning(sessionId: SessionId): boolean
+  /** Whether chats may be copied up (POD-9520); absent: they may. */
+  copies?(): boolean
   /** The upload URL for a path, or undefined while there is no server to send to. */
   uploadUrl(path: string): string | undefined
   /** The folder history files are spooled in, one sub-folder a session. */
@@ -156,7 +162,7 @@ export class ChatHistoryBackfill {
 
   /** A link is established: start a pass unless one runs. Answers the pass. */
   linkUp(): Promise<void> | undefined {
-    if (this.run) return undefined
+    if (this.run || this.deps.copies?.() === false) return undefined
     this.cancelLook?.()
     this.cancelLook = undefined
     const run = new AbortController()
@@ -181,6 +187,11 @@ export class ChatHistoryBackfill {
       this.lookIn(BUSY_LOOK_MS)
       return undefined
     }, ms)
+  }
+
+  /** Copies were turned off: stop the pass and look no more until the next {@link linkUp}. */
+  stop(): void {
+    this.close()
   }
 
   /** The daemon closes: stop the pass. */

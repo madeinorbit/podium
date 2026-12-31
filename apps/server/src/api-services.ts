@@ -81,6 +81,7 @@ import type { SignInStatesOf } from './modules/assistant-connections/sign-ins'
 import { placeAutomation } from './modules/automations/placement'
 import { automationPromptSender, recordAutomationLaunchPrompt } from './modules/automations/prompt'
 import { AutomationsService } from './modules/automations/service'
+import { OlderOnMachineReads } from './modules/chat-history/older-on-machine'
 import { scanCheckouts } from './modules/checkouts/query'
 import { CloudMachineService } from './modules/cloud/machines'
 import { SandboxPlacement } from './modules/cloud/placement'
@@ -907,6 +908,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
   const transcripts = new SessionTranscripts({
     store,
     canReadSession: async (reader, sessionId) => await memory.canReadSession(reader, sessionId),
+    older: new OlderOnMachineReads({ store, files: parts.files, queries: machineQueries }),
   })
   const transcriptReads = new SessionTranscriptReads({
     sessions: store.sessions,

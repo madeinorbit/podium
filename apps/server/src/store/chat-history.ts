@@ -66,6 +66,7 @@ export type ChatHistoryProblem = 'unreadable' | 'not-sent'
 /** A session whose history is not handled, with its lowest stored item's place. */
 export interface ChatHistoryCandidate {
   readonly sessionId: SessionId
+  readonly machineId: MachineId
   readonly createdAt: string
   readonly agentKind: string
   readonly cwd: string
@@ -98,6 +99,38 @@ const FIRST_PAGE: ChatHistoryCursor = { createdAt: '9999-12-31T23:59:59.999Z', i
  */
 const candidatesPage = prepared((db, t) => {
   const s = t.sessions
+  const createdAt = param(s.createdAt, 'createdAt')
+  return selectCandidates(
+    db,
+    t,
+    inWorkspace(
+      s,
+      eq(s.machineId, param(s.machineId, 'machineId')),
+      isNull(s.historyState),
+      isNull(s.deletedAt),
+      or(
+        sql`${s.createdAt} < ${createdAt}`,
+        and(eq(s.createdAt, createdAt), sql`${s.id} < ${param(s.id, 'id')}`),
+      ),
+    ),
+  )
+    .orderBy(desc(s.createdAt), desc(s.id))
+    .limit(sql.placeholder('limit'))
+    .prepare()
+})
+
+/** One such session, by its id (POD-9520): its messages are read on its machine. */
+const candidateById = prepared((db, t) => {
+  const s = t.sessions
+  return selectCandidates(
+    db,
+    t,
+    inWorkspace(s, eq(s.id, param(s.id, 'sessionId')), isNull(s.historyState), isNull(s.deletedAt)),
+  ).prepare()
+})
+
+function selectCandidates(db: StoreDrizzle, t: StoreTables, where: SQL | undefined) {
+  const s = t.sessions
   const c = t.chatItems
   const p = t.chatPacks
   const ofSession = (table: typeof c | typeof p) =>
@@ -113,10 +146,10 @@ const candidatesPage = prepared((db, t) => {
       .where(and(ofSession(p), gt(p.maxRev, 0)))
       .orderBy(asc(p.firstSeq))
       .limit(1)
-  const createdAt = param(s.createdAt, 'createdAt')
   return db
     .select({
       id: s.id,
+      machineId: s.machineId,
       createdAt: s.createdAt,
       agentKind: s.agentKind,
       cwd: s.cwd,
@@ -134,22 +167,49 @@ const candidatesPage = prepared((db, t) => {
       packSha: sql<string | null>`(${lowestPack(p.sha256)})`.as('pack_sha'),
     })
     .from(s)
-    .where(
-      inWorkspace(
-        s,
-        eq(s.machineId, param(s.machineId, 'machineId')),
-        isNull(s.historyState),
-        isNull(s.deletedAt),
-        or(
-          sql`${s.createdAt} < ${createdAt}`,
-          and(eq(s.createdAt, createdAt), sql`${s.id} < ${param(s.id, 'id')}`),
-        ),
-      ),
-    )
-    .orderBy(desc(s.createdAt), desc(s.id))
-    .limit(sql.placeholder('limit'))
-    .prepare()
-})
+    .where(where)
+}
+
+/** A candidate as a row reads it, numbers and all. */
+interface CandidateRow {
+  id: SessionId
+  machineId: MachineId
+  createdAt: string
+  agentKind: string
+  cwd: string
+  resumeKind: string | null
+  resumeValue: string | null
+  status: string
+  rowSeq: number | string | null
+  rowKey: string | null
+  rowBody: string | null
+  packSeq: number | string | null
+  packFile: string | null
+  packSha: string | null
+}
+
+function candidateOf(row: CandidateRow): ChatHistoryCandidate {
+  const rowSeq = num(row.rowSeq)
+  const packSeq = num(row.packSeq)
+  return {
+    sessionId: row.id,
+    machineId: row.machineId,
+    createdAt: String(row.createdAt),
+    agentKind: row.agentKind,
+    cwd: row.cwd,
+    resumeKind: row.resumeKind,
+    resumeValue: row.resumeValue,
+    status: row.status,
+    lowestRow:
+      rowSeq !== undefined && row.rowKey !== null
+        ? { seq: rowSeq, key: row.rowKey, body: row.rowBody ?? undefined }
+        : undefined,
+    lowestPack:
+      packSeq !== undefined && row.packFile !== null && row.packSha !== null
+        ? { firstSeq: packSeq, fileKey: row.packFile, sha256: row.packSha }
+        : undefined,
+  }
+}
 
 /** The machine's report, once: only a session of that machine whose history is not handled. */
 const setState = prepared((db, t) =>
@@ -592,42 +652,14 @@ export class ChatHistoryRepository {
       createdAt: cursor.createdAt,
       id: cursor.id,
       limit,
-    })) as {
-      id: SessionId
-      createdAt: string
-      agentKind: string
-      cwd: string
-      resumeKind: string | null
-      resumeValue: string | null
-      status: string
-      rowSeq: number | string | null
-      rowKey: string | null
-      rowBody: string | null
-      packSeq: number | string | null
-      packFile: string | null
-      packSha: string | null
-    }[]
-    return rows.map((row) => {
-      const rowSeq = num(row.rowSeq)
-      const packSeq = num(row.packSeq)
-      return {
-        sessionId: row.id,
-        createdAt: String(row.createdAt),
-        agentKind: row.agentKind,
-        cwd: row.cwd,
-        resumeKind: row.resumeKind,
-        resumeValue: row.resumeValue,
-        status: row.status,
-        lowestRow:
-          rowSeq !== undefined && row.rowKey !== null
-            ? { seq: rowSeq, key: row.rowKey, body: row.rowBody ?? undefined }
-            : undefined,
-        lowestPack:
-          packSeq !== undefined && row.packFile !== null && row.packSha !== null
-            ? { firstSeq: packSeq, fileKey: row.packFile, sha256: row.packSha }
-            : undefined,
-      }
-    })
+    })) as CandidateRow[]
+    return rows.map(candidateOf)
+  }
+
+  /** One session whose history is not handled; undefined for one that is, or is gone. */
+  async candidate(sessionId: SessionId): Promise<ChatHistoryCandidate | undefined> {
+    const row = (await candidateById(this.db).get({ sessionId })) as CandidateRow | undefined
+    return row && candidateOf(row)
   }
 
   /**

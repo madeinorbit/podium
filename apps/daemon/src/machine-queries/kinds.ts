@@ -26,6 +26,7 @@ import type {
   QueryAnswer,
   QueryParsedRequest,
 } from '@podium/protocol'
+import type { OlderPages } from '../chat-history/older-pages'
 import type { DaemonContext } from '../control/context'
 import type { TranscriptArchiveContext } from '../control/transcripts'
 import type { HarnessManagementContext, ManagementAccount } from '../harness-management.js'
@@ -61,6 +62,8 @@ export interface QueryRunContext {
   readonly managementAccount?: () => Promise<ManagementAccount | undefined>
   /** The accounts and homes a transcript is read in, for the transcript kinds (POD-8163). */
   readonly archive?: TranscriptArchiveContext
+  /** The older messages of chats that stay on this machine, for `transcript.older` (POD-9520). */
+  readonly olderPages?: OlderPages
   /** The usage memo and the account its walk reads, for `usage.read` (POD-8163). */
   readonly usage?: HarnessManagementContext
 }

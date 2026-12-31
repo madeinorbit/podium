@@ -14,6 +14,10 @@
  * a `preview-only` report with its true size. A pass that stops makes the preview again: the
  * same bytes give the same preview, which the server answers as stored.
  *
+ * WHILE COPIES ARE OFF (POD-9520) no body goes: what waits is reported lost (`copies-off`), here or
+ * when the server says so in its answer to the first question about a body, which carries none of
+ * its bytes. So a reader learns that the rest stays on the machine.
+ *
  * IT KEEPS NOTHING OF ITS OWN: the spool is on disk. A link break stops the pass; the next link
  * starts another, which asks again and sends what is missing, so a body ends stored once. A new
  * body starts a pass while the link is up.
@@ -28,6 +32,7 @@ import {
   CHAT_BODY_MEDIA_TYPE_HEADER,
   CHAT_BODY_PREVIEW_HEADER,
   ChatBodyUploadAnswer,
+  COPIES_OFF_REASON,
   chatBodyUploadPath,
 } from '@podium/protocol'
 import { MACHINE_UPLOAD_SHA256_HEADER } from '@podium/protocol/daemon'
@@ -50,6 +55,8 @@ export interface ChatBodyUploaderDeps {
   uploadUrl(path: string): string | undefined
   /** Whether the link is up. */
   linked(): boolean
+  /** Whether bodies may be copied up (POD-9520); absent: they may. */
+  copies?(): boolean
   fetch?: typeof fetch
   /** Makes an image's preview from the file holding its bytes (tests stand in for it). */
   makePreview?: MakeImagePreview
@@ -57,6 +64,8 @@ export interface ChatBodyUploaderDeps {
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>
 }
 
+/** The server keeps no copies now: the body is reported lost instead. */
+class CopiesOff extends Error {}
 /** This body cannot go now; the next pass tries again. */
 class Stopped extends Error {}
 /** The server cannot be reached: the pass ends; the next link starts another. */
@@ -115,13 +124,24 @@ export class ChatBodyUploader {
         signal.throwIfAborted()
         await this.outboxEmpty(signal)
         try {
-          if (await this.send(entry, signal)) this.deps.spool.remove(entry)
+          if (await this.sendOrGiveUp(entry, signal)) this.deps.spool.remove(entry)
         } catch (err) {
           if (err instanceof Stopped) continue
           throw err
         }
       }
     } while (this.again && !signal.aborted)
+  }
+
+  private async sendOrGiveUp(entry: ChatBodyEntry, signal: AbortSignal): Promise<boolean> {
+    if (!entry.lost && this.deps.copies?.() === false)
+      return await this.reportLost(entry, COPIES_OFF_REASON, signal)
+    try {
+      return await this.send(entry, signal)
+    } catch (err) {
+      if (err instanceof CopiesOff) return await this.reportLost(entry, COPIES_OFF_REASON, signal)
+      throw err
+    }
   }
 
   /** One body (or its lost report). True when the server holds what it should. */
@@ -299,6 +319,7 @@ export class ChatBodyUploader {
         continue
       }
       const reason = parsed.success && !parsed.data.ok ? parsed.data.reason : undefined
+      if (response.status === 403 && reason === COPIES_OFF_REASON) throw new CopiesOff()
       log.warn('tool output body refused', { ...about, status: response.status, reason })
       // Refused for good: the session is gone, or not this machine's, or the bytes are wrong.
       if (response.status === 400 || response.status === 403 || response.status === 404)

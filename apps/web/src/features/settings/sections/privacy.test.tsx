@@ -84,6 +84,7 @@ it('names cloud storage for the workspace transcript preference', async () => {
   })
   expect(view.getByTestId('transcript-mirror').getAttribute('aria-label')).toContain('Podium Cloud')
   expect(view.queryByText(/every transcript on the server/)).toBeNull()
+  expect(view.queryByText(/stored on the server either way/)).toBeNull()
 })
 
 const renderSection = async (patch: (p: Partial<PodiumSettings>) => void = () => {}) => {
@@ -229,6 +230,13 @@ describe('mirror transcripts to this server', () => {
   it('is on when nobody has chosen — absent is not off', async () => {
     const view = await renderSection()
     expect(view.getByTestId('transcript-mirror').getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('says what is stored on the server even with the switch off (POD-9520)', async () => {
+    const view = await renderSection()
+    expect(
+      view.getByText(/The text of chats you run now is stored on the server either way/),
+    ).toBeTruthy()
   })
 
   it('passes the transcript change to the existing settings writer', async () => {

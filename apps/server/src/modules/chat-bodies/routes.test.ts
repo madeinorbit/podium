@@ -232,6 +232,35 @@ describe('chat body upload', () => {
     expect(await w.store.chatBodies.get(id, 'f'.repeat(64))).toBeUndefined()
   })
 
+  it('takes no output while copies of transcripts are off, only the report that says so (POD-9520)', async () => {
+    const w = await workspace()
+    const id = await w.session('s1')
+    const kept = output(9000)
+    await w.upload(id, kept)
+    await w.store.settings.setSettings({
+      ...(await w.store.settings.getSettings()),
+      transcripts: { mirror: false },
+    })
+    const body = output(10_000)
+    const url = (part?: 'lost') =>
+      `http://server.test${chatBodyUploadPath(id, sha(body), part)}`
+    const authorization = `Bearer ${w.token()}`
+    // The daemon asks before it sends a byte, and is told here.
+    const asked = await w.app.request(url(), { headers: { authorization } })
+    expect(asked.status).toBe(403)
+    expect(await asked.json()).toEqual({ ok: false, reason: 'copies-off' })
+    expect((await w.putPart(id, body, 0)).status).toBe(403)
+    expect(await w.store.chatBodies.get(id, sha(body))).toBeUndefined()
+    const lost = await w.app.request(url('lost'), {
+      method: 'PUT',
+      headers: { authorization, 'x-podium-lost-reason': 'copies-off' },
+    })
+    expect(lost.status).toBe(200)
+    expect((await w.get(id, sha(body))).response.status).toBe(410)
+    // What was stored before stays.
+    expect((await w.get(id, sha(kept))).response.status).toBe(200)
+  })
+
   it('takes a lost report, and the read says lost', async () => {
     const w = await workspace()
     const id = await w.session('s1')
