@@ -1,11 +1,4 @@
 import { MemoryBlobStorage } from '@podium/blob-store/memory'
-import {
-  type AgentSessionHandle,
-  ReadOnGate,
-  type ReadOnOutcome,
-  type ReadOnStart,
-  readOnOnce,
-} from '@podium/harness/driver/host'
 import { asSessionId, firstAdminMemberId, type SessionId, type TranscriptItem } from '@podium/model'
 import {
   CAP_MACHINE_QUERIES_V1,
@@ -21,6 +14,7 @@ import { sql as drizzleSql } from 'drizzle-orm'
 import { describe, expect, it, vi } from 'vitest'
 import { ChatHold } from '../../../daemon/src/chat-hold'
 import { createSessionItemFlow } from '../../../daemon/src/runtime/session-item-flow'
+import { readOnDriver } from '../../../daemon/src/test-support/read-on-driver'
 import { knownPathsFor } from '../file-relay-policy'
 import { SessionRegistry } from '../live/relay'
 import { ChatHistoryService } from '../modules/chat-history/service'
@@ -3811,8 +3805,7 @@ describe('the conversation item store behind the gate (POD-9053)', () => {
             ),
         })
         hold.linkUp()
-        const emit = (item: TranscriptItem) => {
-          if (holder.readOnGate.hold(item)) return
+        const leave = (item: TranscriptItem) => {
           stored.at = item
           const event = {
             ...f.of(itemAt({ key: item.id, seq: 0, turnEpoch: 0 }), {
@@ -3831,9 +3824,7 @@ describe('the conversation item store behind the gate (POD-9053)', () => {
           outbox.push(row)
           send(row)
         }
-        const holder: { readOnGate: ReadOnGate; readingOn?: Promise<ReadOnOutcome> } = {
-          readOnGate: new ReadOnGate(),
-        }
+        const { handle, emit } = readOnDriver({ sessionId: f.sessionId, file, send: leave })
         const flow = createSessionItemFlow(
           {
             startFor: () =>
@@ -3863,16 +3854,6 @@ describe('the conversation item store behind the gate (POD-9053)', () => {
             },
           },
         )
-        const handle = {
-          binding: { sessionId: f.sessionId, driver: 'claude-terminal', family: 'terminal' },
-          readOn: (start: ReadOnStart) =>
-            readOnOnce(holder, {
-              start,
-              history: async () => ({ items: [...file], hasMore: false }),
-              emit,
-              current: () => true,
-            }),
-        } as unknown as AgentSessionHandle
         return {
           /** The agent writes an item; with a daemon watching it is also a live one. */
           writes: (n: number, watched: boolean) => {
