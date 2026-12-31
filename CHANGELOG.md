@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0-edge.4] - 2026-12-31
+
 **Chats you can rely on: Podium keeps every conversation itself and tells you correctly what each agent is doing. Also new: a reworked phone web app.**
 
 ### Added
