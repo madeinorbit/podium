@@ -4,8 +4,9 @@ test('built app lets the user reload after one deferred chunk request fails', as
   let chunkRequests = 0
   let mainFrameNavigations = 0
 
-  page.on('framenavigated', (frame) => {
-    if (frame === page.mainFrame()) mainFrameNavigations += 1
+  // History API changes also emit framenavigated. Count full document loads.
+    page.on('request', (request) => {
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) mainFrameNavigations += 1
   })
   await page.route('**/assets/MotionDemo-*.js', async (route) => {
     chunkRequests += 1

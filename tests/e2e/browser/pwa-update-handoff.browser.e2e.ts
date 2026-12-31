@@ -196,8 +196,9 @@ test('one Reload waits for the real replacement worker and opens the new shell',
     ).toBe('installed')
 
     let navigations = 0
-    page.on('framenavigated', (frame) => {
-      if (frame === page.mainFrame()) navigations += 1
+    // History API changes also emit framenavigated. Count full document loads.
+    page.on('request', (request) => {
+      if (request.isNavigationRequest() && request.frame() === page.mainFrame()) navigations += 1
     })
     const firstDocument = page.waitForResponse(
       (response) =>
