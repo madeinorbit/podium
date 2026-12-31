@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-**The reliability release. We spent 0.5.0 on the things that have to work every time.**
+**0.5.0 is about reliability: the things that have to work every time.**
 
 - **Your chats stay with you.** They now live on your server, with images and full command output, and open even when the agent's machine is off.
 - **Agents do what the screen says.** Working, Waiting, Idle, Needs you and Error mean the same everywhere, and messages, Stop and Continue work as they should.
