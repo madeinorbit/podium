@@ -112,9 +112,7 @@ describe('OnboardingWizard setup routes', () => {
 
     expect(screen.getByRole('heading', { name: 'Where should Podium run?' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: /Explore Podium/ })).toBeNull()
-    // The local answer says what it costs before it is taken — and what it costs
-    // is starting over on the VPS, not a migration that does not exist yet.
-    expect(screen.getByText(/can’t move across yet/i)).toBeTruthy()
+    expect(screen.getByText(/You can move your server to a VPS later/)).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: 'Pick a project' }))
     expect(onRouteChange).toHaveBeenCalledWith('local-project')

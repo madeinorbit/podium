@@ -3,6 +3,7 @@ import { machinePathKey, preferredMachineChoices } from '@podium/model/browser'
 import {
   type ActivationAgentReadiness,
   AGENT_NOT_READY_COPY,
+  offlineTaskNote,
   signInInTerminalCopy,
 } from './values/agent-readiness'
 import { machineViewsFromWire, usableMachines } from './values/compose/machines/authority'
@@ -198,6 +199,8 @@ export function firstTaskLaunchNote(args: {
   if (args.machineDenied)
     return 'You do not have access to run work on this machine. Ask its owner for access, or pick another machine.'
   if (args.signInFirst) return signInInTerminalCopy(args.readiness, args.agentLabel)
+  if (args.hasCheckout && args.readiness.state === 'offline')
+    return offlineTaskNote(args.machineLabel, args.ready)
   if (args.ready) return undefined
   return args.hasCheckout
     ? AGENT_NOT_READY_COPY

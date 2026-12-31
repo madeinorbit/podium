@@ -2,6 +2,7 @@ import { asMachineId, asUserId, type Capability, firstAdminMemberId } from '@pod
 import { hashPassword } from '@podium/runtime/auth-store'
 import { TRPCError } from '@trpc/server'
 import { describe, expect, it, vi } from 'vitest'
+import { userCommandPrincipal } from './command-principal'
 import { PairingManager } from './hub/pairing'
 import { SessionRegistry } from './live/relay'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
@@ -11,8 +12,15 @@ import { attachDaemonWithInventory, fixtureInventory } from './test-support/daem
 import { followingCaller } from './test-support/following-caller'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { renameMachine } from './test-support/machine-records'
+import { addMachine, addMember } from './test-support/member-machine-fixture'
 import { openTestStore } from './test-support/open-test-store'
 import { requestPartsOf } from './test-support/request-parts'
+import { seedRows } from './test-support/seed-rows'
+import {
+  expectConstantStatements,
+  quietBackgroundWork,
+  settlePostCommitWork,
+} from './test-support/statement-count'
 import { SERVER_BEING_MOVED } from './trpc'
 
 async function machineCaller() {
@@ -63,6 +71,63 @@ describe('machines router', () => {
     expect(m1?.hostname).toBe('host-one')
     // m1 daemon not attached, so online = false
     expect(m1?.online).toBe(false)
+  })
+
+  it.each([
+    'admin',
+    'member',
+  ] as const)('lists the same machines as Settings for a signed-in %s and scopes checkout paths', async (role) => {
+    const { registry } = await machineCaller()
+    const store = registry.sessionStore
+    const member = asUserId('machine-list-member')
+    await addMember(store, member, 'member')
+    await addMachine(store, asMachineId('m2'), member)
+    await store.repos.addRepo('/admin/project', asMachineId('m1'))
+    await store.repos.addRepo('/member/project', asMachineId('m2'))
+    const principal = userCommandPrincipal(
+      store.workspaceId,
+      role === 'admin' ? firstAdminMemberId() : member,
+      role,
+    )
+    const call = followingCaller(registry, {
+      ...requestPartsOf(registry),
+      repos: registry.services.repos,
+      principal,
+      capability: principal.capability,
+    })
+    const fleet = await call.machines.listWithRepos()
+    expect(fleet.machines).toEqual(await call.machines.list())
+    expect(fleet.repos).toEqual([
+      { machineId: role === 'admin' ? 'm1' : 'm2', path: `/${role}/project` },
+    ])
+    if (role === 'member') expect(fleet.machines.some((m) => m.id === 'm1')).toBe(false)
+  })
+
+  it('reads the CLI fleet in a fixed number of statements', async () => {
+    await expectConstantStatements(
+      {
+        name: 'machines.listWithRepos',
+        sizes: [2, 20],
+        setup: async (size) => {
+          const fixture = await machineCaller()
+          const store = fixture.registry.sessionStore
+          await quietBackgroundWork(fixture.registry)
+          await seedRows(store, async () => {
+            for (let i = 0; i < size; i++) {
+              const id = asMachineId(`extra-${i}`)
+              await addMachine(store, id, firstAdminMemberId())
+              await store.repos.addRepo(`/project/${i}`, id)
+            }
+          })
+          await settlePostCommitWork(store)
+          return fixture
+        },
+        target: ({ registry }) => registry.sessionStore,
+        run: ({ call }) => call.machines.listWithRepos(),
+        check: (fleet, _, size) => expect(fleet).toMatchObject({ repos: { length: size } }),
+      },
+      11,
+    )
   })
 
   it('records.machine.edit renames it, and machines.list serves the new name', async () => {

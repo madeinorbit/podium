@@ -573,6 +573,7 @@ describe('sessions.create is an adapter onto the effect', () => {
     // take it. A reader shows the wait from the machine's saved online value.
     const o = await makeOracle()
     const host = o.reg.sessionStore.hostMachine!
+    await o.store.repos.addRepo('/p', host.id)
     o.reg.gateway.detachDaemon(host.id)
     await waitFor(
       async () => (await o.store.machines.getMachine(host.id))?.availability?.daemon === false,
@@ -586,6 +587,8 @@ describe('sessions.create is an adapter onto the effect', () => {
         cwd: '/p',
         sessionId,
         machineId: host.id,
+        draftIssue: { repoPath: '/p' },
+        initialPrompt: 'Queue this task',
       }),
     )
     expect(answer).toEqual({ sessionId, effectId: expect.any(String) })
@@ -612,5 +615,6 @@ describe('sessions.create is an adapter onto the effect', () => {
     await reattach(o)
     expect((await settled(o, answer.effectId))?.status).toBe('succeeded')
     expect(await started(o, sessionId)).toHaveLength(1)
+    expect((await o.reg.issues.reports.list('/p')).filter((issue) => issue.draft)).toHaveLength(1)
   })
 })

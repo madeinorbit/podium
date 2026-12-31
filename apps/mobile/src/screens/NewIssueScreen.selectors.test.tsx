@@ -1102,6 +1102,51 @@ describe('native New Task sheet logic', () => {
     })
   })
 
+  it('queues an offline task with a prompt but refuses a plain session', async () => {
+    const create = vi.fn(async () => ({}))
+    await mount({
+      machines: [
+        machine({
+          online: false,
+          availability: { epoch: 'boot', server: false, daemon: false, supervisor: false },
+        }),
+      ],
+      api: { sync: launchApi(create) },
+    })
+    const start = screen.getByRole('button', { name: 'Start' }) as HTMLButtonElement
+    expect(start.disabled).toBe(true)
+    fireEvent.change(prompt(), { target: { value: 'Queue this task' } })
+    await ready()
+    expect(screen.getByText('Studio is offline. The agent starts when it is back.')).toBeTruthy()
+    fireEvent.click(start)
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        machineId: 'host',
+        agentKind: 'claude-code',
+        initialPrompt: 'Queue this task',
+        draftIssue: expect.objectContaining({ repoPath: '/repo/podium' }),
+      }),
+    )
+  })
+
+  it('refuses an offline shell even with a prompt', async () => {
+    await mount({ machines: [machine({ online: false })] })
+    fireEvent.change(prompt(), { target: { value: 'File this for later' } })
+    fireEvent.click(screen.getByRole('button', { name: /Agent, Claude Code/ }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Shell' }))
+    const shell = await screen.findByRole('button', { name: 'Open shell' })
+    expect((shell as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('refuses an offline task without a known login and still allows saving', async () => {
+    await mount({ machines: [machine({ online: false, inventory: undefined })] })
+    fireEvent.change(prompt(), { target: { value: 'File this for later' } })
+    expect(screen.getByText('Studio is offline. Choose another machine.')).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'Start' }) as HTMLButtonElement).disabled).toBe(true)
+    await ready('Save to backlog')
+  })
+
   it('names the machine it may not use and permits Save while Start is blocked', async () => {
     await mount({ machines: [machine({ use: 'denied' })] })
     fireEvent.change(prompt(), { target: { value: 'File this for later' } })

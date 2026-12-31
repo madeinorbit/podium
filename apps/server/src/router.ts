@@ -75,7 +75,7 @@ import type { AnyCommandContract } from '@podium/commands'
  */
 import { discoveryReadProcedures, fleetProcedures } from './modules/fleet/trpc'
 import { MAIL_COMMANDS, type MailProcName } from './modules/messages/registry'
-import { machinesForPrincipal } from './modules/sessions/command-ctx'
+import { machinesForPrincipal, usableRepos } from './modules/sessions/command-ctx'
 import { sessionFamilyProcedures } from './modules/sessions/trpc'
 import { workflowFamilyProcedures } from './modules/workflows/trpc'
 import { syncRoute } from './modules/write-routes/sync'
@@ -221,6 +221,16 @@ const fleet = fleetProcedures({
       : null
   },
 })
+
+// Settings and the CLI must see the same machines, link status and use grants.
+async function visibleMachines(ctx: Context) {
+  const services = familyState(ctx).services
+  await services.machines.confirmLinks()
+  return machinesForPrincipal(
+    services,
+    await services.sessionPrincipals.principalFor(ctx.capability),
+  )
+}
 
 export const appRouter = t.router({
   workspace: t.router({
@@ -381,29 +391,12 @@ export const appRouter = t.router({
     ...discoveryReadProcedures(),
   }),
   machines: t.router({
-    /**
-     * THE ONE READ LEFT HAND-WRITTEN IN THIS FILE, and the reason is worth
-     * stating because everything else moved. `visibleMachinesFor` is an
-     * AUTHORIZATION PROJECTION: it scopes the list to what this principal may
-     * see and attaches each machine's `use` decision, so that one it cannot
-     * execute on is never OFFERED (readiness §3.1.4 M5) and one it cannot see is
-     * simply absent. It therefore needs the CAPABILITY, which the derived state
-     * bundle deliberately withholds — a handler that could read the capability
-     * could make an authorization decision, which is precisely what
-     * modules/derived-family.ts exists to prevent. Widening the bundle for this
-     * single read would trade that property away; leaving one procedure here
-     * costs four lines. When POD-1075 lands a real principal this is where it
-     * belongs.
-     */
-    list: t.procedure.query(async ({ ctx }) => {
-      // Rows (POD-8162): who is connected is `machine_links`, after one check of each other
-      // link holder, so a killed holder's machines show offline.
-      const services = familyState(ctx).services
-      await services.machines.confirmLinks()
-      return await machinesForPrincipal(
-        services,
-        await services.sessionPrincipals.principalFor(ctx.capability),
-      )
+    list: t.procedure.query(({ ctx }) => visibleMachines(ctx)),
+    // The operator CLI uses HTTP. Match the agent relay's checkout visibility.
+    listWithRepos: t.procedure.query(async ({ ctx }) => {
+      const machines = await visibleMachines(ctx)
+      const repos = usableRepos(machines, await familyState(ctx).store.repos.listRepos())
+      return { machines, repos }
     }),
     /**
      * Served harness descriptors for one machine (POD-4475): the ones its

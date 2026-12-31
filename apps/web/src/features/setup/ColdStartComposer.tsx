@@ -35,6 +35,7 @@ import {
   activationAgentReadiness,
   agentCanLaunch,
   agentControlHelp,
+  canQueueOfflineTask,
   launchAgentKind,
   machineViewsFromWire,
 } from '@podium/client-core/values'
@@ -324,7 +325,15 @@ export function ColdStartComposer({
    * headless driver has no screen to sign in on, so it stays refused; the
    * headless driver list already drops signed-out drivers.
    */
-  const ready = agentCanLaunch(readiness, { headed: headedLaunch })
+  const hasPrompt = draft.title.trim().length > 0
+  const canWait =
+    hasPrompt &&
+    !draft.pendingIssueId &&
+    (!draft.createIssueId || draft.launchKind === 'draft') &&
+    !runMode.unavailable
+  const ready =
+    agentCanLaunch(readiness, { headed: headedLaunch }) ||
+    (canWait && canQueueOfflineTask(readiness, agent))
   const signInFirst = ready && readiness.state === 'logged-out'
   // Omitting the override lets the daemon bind the harness's terminal driver.
   const requestedDriverId = runMode.driverId
@@ -375,12 +384,15 @@ export function ColdStartComposer({
         icon: issueAgentIcon(kind, 13),
         status: cloud
           ? picker.status(kind)
-          : hosts.length > 0
-            ? agentFleetStatus(candidates, label)
-            : {},
+          : !selectedMachine ||
+              (canWait &&
+                !machineDenied &&
+                canQueueOfflineTask(activationAgentReadiness(selectedCheckout, hosts, kind), kind))
+            ? {}
+            : agentFleetStatus(candidates, label),
       }
     })
-  }, [authorized, selectedMachine, cloud, picker])
+  }, [authorized, selectedMachine, selectedCheckout, cloud, picker, canWait, machineDenied])
 
   /** The home composer has no issue yet. Picked files are held on the server
    *  (POD-2148); `sessions.create` claims them into the new draft, and its
@@ -787,7 +799,6 @@ export function ColdStartComposer({
     }
   }
 
-  const hasPrompt = draft.title.trim().length > 0
   const launchBlocked =
     busy ||
     draftLoading ||

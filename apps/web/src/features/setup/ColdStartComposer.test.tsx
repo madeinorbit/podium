@@ -566,6 +566,44 @@ describe('ColdStartComposer', () => {
     ])
   })
 
+  it('queues an offline task with a prompt but refuses a plain session', () => {
+    const host = store.machines[0]
+    if (!host) throw new Error('Missing fixture machine')
+    store.machines[0] = {
+      ...host,
+      online: false,
+      availability: { ...host.availability, daemon: false, supervisor: false },
+    }
+    uiValues.set('podium.firstTaskActivation.draft', JSON.stringify({ agent: 'codex' }))
+    try {
+      render(<ColdStartComposer first={false} />)
+      const start = screen.getByRole('button', { name: 'Start task' }) as HTMLButtonElement
+      const prompt = screen.getByLabelText('What do you want to work on?')
+      expect(screen.getByRole('button', { name: 'Agent' }).textContent).toContain('Codex')
+      expect(start.disabled).toBe(true)
+      fireEvent.change(prompt, { target: { value: 'Queue this task' } })
+      expect(start.disabled).toBe(false)
+      expect(
+        screen.getByText('Studio Mac is offline. The agent starts when it is back.'),
+      ).toBeTruthy()
+      fireEvent.change(prompt, { target: { value: '   ' } })
+      expect(start.disabled).toBe(true)
+      expect(screen.getByText('Studio Mac is offline. Choose another machine.')).toBeTruthy()
+      fireEvent.change(prompt, { target: { value: 'Queue this task' } })
+      fireEvent.click(start)
+      expect(spawnDraftAgent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          issueId: expect.any(String),
+          target: expect.objectContaining({ machineId }),
+          agentKind: 'codex',
+          firstPrompt: 'Queue this task',
+        }),
+      )
+    } finally {
+      store.machines[0] = host
+    }
+  })
+
   /* POD-1582. Both dead ends reported `unavailable`, and the single message
    * sent this one to Settings → Agents, where nothing changes the outcome. The
    * agent is fine; there is no checkout on the machine that got selected — a

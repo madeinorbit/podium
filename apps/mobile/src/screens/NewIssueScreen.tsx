@@ -45,6 +45,7 @@ import { FIRST_TASK_ACTIVATION_DRAFT_KEY, LAST_LAUNCH_PICK_KEY } from '@podium/c
 import {
   activationAgentReadiness,
   agentCanLaunch,
+  canQueueOfflineTask,
   launchAgentKind,
 } from '@podium/client-core/values'
 import { LOADING } from '@podium/client-graph/loading'
@@ -209,11 +210,13 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
       })
   const readiness = activationAgentReadiness(checkout, machine ? [machine] : machines, agent)
   const machineDenied = firstTaskMachineDenied(machine, machines)
+  const hasPrompt = !!draft.title.trim()
   const ready = cloud
     ? picker.supports(shell ? 'shell' : agent)
     : shell
       ? !!machine?.online && !machineDenied
-      : agentCanLaunch(readiness, { headed: true })
+      : agentCanLaunch(readiness, { headed: true }) ||
+        (hasPrompt && canQueueOfflineTask(readiness, agent))
   const signInFirst = !cloud && !shell && ready && readiness.state === 'logged-out'
   const catalog = useModelCatalog(machine?.id, cloud ? agent : undefined)
   const descriptors = useHarnessDescriptors<MobileTrpc>(machine?.id)
@@ -339,11 +342,11 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
         machineOnline: cloud || machine?.online === true,
         ready: cloud || ready,
         signInFirst,
-        readiness,
+        readiness: cloud ? { state: 'ready' } : readiness,
         agentLabel: issueAgentLabel(agent, served),
         projectLabel: selectedRepo?.name ?? 'This project',
         machineLabel: machine?.name ?? 'this machine',
-        hasPrompt: !!draft.title.trim(),
+        hasPrompt,
         attachmentCount: attachments.attachments.length,
       })
     : undefined
@@ -399,6 +402,7 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
     if (!promptReady || attachments.uploading) return
     const current = readFirstTaskDraft(uiState.get(FIRST_TASK_ACTIVATION_DRAFT_KEY))
     if (!status.canStart || starting.current || !selectedRepo || !checkout || !placeId) return
+    if (!cloud && readiness.state === 'offline' && !current.title.trim()) return
     starting.current = true
     setBusy(true)
     setError(null)
@@ -512,7 +516,11 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
     const kind = issueAgentKind(row.kind)
     if (!kind || (cloud && !picker.supports(kind))) return []
     const state = activationAgentReadiness(checkout, machine ? [machine] : [], kind)
-    const canRun = cloud || (!machineDenied && agentCanLaunch(state, { headed: true }))
+    const canRun =
+      cloud ||
+      (!machineDenied &&
+        (agentCanLaunch(state, { headed: true }) ||
+          (hasPrompt && canQueueOfflineTask(state, kind))))
     return {
       id: kind,
       label: row.label,
@@ -689,7 +697,7 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
   }
   const headerProps = {
     ...status,
-    hasPrompt: !!draft.title.trim(),
+    hasPrompt,
     busy,
     onCancel: close,
     onStart: start,
