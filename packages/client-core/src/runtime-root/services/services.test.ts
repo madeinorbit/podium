@@ -697,6 +697,27 @@ describe('pane-link service', () => {
     )
     expect(f.service.pendingPane).toBeNull()
   })
+  it('still opens the link when nothing was selected and a worktree is chosen meanwhile', async () => {
+    const f = owner('late-session-id')
+    const taskHere = observable.box(false)
+    const { issue: issueOf } = f.navigation
+    f.navigation.issue = (id) =>
+      id === destination && !taskHere.get() ? NAVIGATION_LOADING : issueOf(id)
+    f.ui.patch({ selectedIssueId: null, selectedWorktree: null })
+    f.service.start()
+    expect(f.ui.paneA).toBe('late-session-id')
+    f.put(asSessionId('late-session-id'), at(3), '/dest', destination)
+    await settle()
+    expect(f.navigate).not.toHaveBeenCalled()
+    // FollowService picks the first worktree once the checkouts are known.
+    f.ui.patch({ selectedWorktree: '/repo' })
+    await settle()
+    runInAction(() => taskHere.set(true))
+    await settle()
+    expect(f.navigate).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ tabId: 'late-session-id', selectedIssueId: destination }),
+    )
+  })
   it('rewrites a resolved short id to the canonical link and removes its provisional tab', async () => {
     const f = owner(
       'abc1234',
