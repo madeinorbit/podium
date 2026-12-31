@@ -403,16 +403,17 @@ DELIVERED_AGENT_MAIL must not replace the operator prompt
   await expect(deliveredMail).toHaveCount(1)
   await expect(deliveredMail).not.toHaveAttribute('data-operator-prompt', 'true')
   await expect(deliveredMail).toHaveAttribute('data-internal-message', 'true')
-  await expect(deliveredMail).toContainText('1 note from Podium')
+  await expect(deliveredMail).toContainText('POD-16')
   const mailToggle = deliveredMail.getByTestId('message-envelope-toggle')
-  await expect(mailToggle).toHaveAttribute('aria-label', 'Unfold these notes')
+  await expect(mailToggle).toHaveAttribute('aria-expanded', 'false')
   await mailToggle.click()
+  await expect(mailToggle).toHaveAttribute('aria-expanded', 'true')
   await expect(deliveredMail).toContainText(
     'DELIVERED_AGENT_MAIL must not replace the operator prompt',
   )
   await expect(deliveredMail).not.toHaveAttribute('data-operator-prompt', 'true')
   await mailToggle.click()
-  await expect(mailToggle).toHaveAttribute('aria-label', 'Unfold these notes')
+  await expect(mailToggle).toHaveAttribute('aria-expanded', 'false')
 
   // A real click unfolds and refolds the settled tool run. The batch stays one
   // transcript/minimap row while its detail is disclosed in place.
@@ -668,18 +669,28 @@ test('(c) scroll-to-top pages older history off disk with no gaps or duplicates'
     )
     .toBe(true)
 
-  // No gaps / no duplicates across the paging seam: every marker that is currently
-  // rendered must be unique, and the rendered markers must be a CONTIGUOUS ascending
-  // run (no skipped ordinals between the lowest and highest visible marker). This
-  // catches both a gap (a missing ordinal in the run) and a duplicate (a repeated one).
-  const rendered: number[] = await renderedOrdinals()
+  // The preceding pinned prompt may stay mounted beyond the contiguous
+  // window. Check the intervening shells too, via their native Find text.
+  // Read only one representation per row to avoid counting the Find proxy
+  // twice while it transitions back to a mounted prompt.
+  const rendered = await scroller.locator('[data-transcript-row]').evaluateAll((rows) =>
+    rows.flatMap((row) => {
+      const selector = row.hasAttribute('data-transcript-placeholder')
+        ? '[data-transcript-find-proxy]'
+        : '.chat-md:not(.brief-shelf-text)'
+      return Array.from(row.querySelectorAll(selector)).flatMap((node) => {
+        const match = node.textContent?.match(/MARK-(\d{4}) prompt number/)
+        return match ? [Number(match[1])] : []
+      })
+    }),
+  )
   expect(rendered.length, 'some markers rendered').toBeGreaterThan(0)
   const unique = new Set(rendered)
   expect(unique.size, 'no duplicate markers across the paging seam').toBe(rendered.length)
   const sorted = [...unique].sort((a, b) => a - b)
   const lo = Math.min(...sorted)
   const hi = Math.max(...sorted)
-  // The visible markers must form a contiguous ascending run lo..hi — any missing
+  // The loaded markers must form a contiguous ascending run lo..hi — any missing
   // ordinal in between is a gap introduced by paging.
   expect(sorted, `markers ${lo}..${hi} contiguous (no gap)`).toEqual(
     Array.from({ length: hi - lo + 1 }, (_, k) => lo + k),
