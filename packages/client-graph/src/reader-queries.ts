@@ -285,12 +285,8 @@ export class ReaderQueries {
     // The feed can hold entries before the pool is bound. Those send no change: file them once.
     let filedAny = false
     for (const id of residentIds(this.pool, 'session')) {
-      // untracked-read: reader-startup-activity
-      const row = untracked(() => this.pool.tables.session.get(id)) as
-        | Readonly<Record<string, unknown>>
-        | undefined
-      const filed = this.filedSession(id, row)
-      if (filed === row) continue
+      const filed = this.startupActivity(id)
+      if (!filed) continue
       this.changeSessionFacts(id, (questions) => questions.set(id, filed))
       filedAny = true
     }
@@ -320,6 +316,15 @@ export class ReaderQueries {
       typeof row.machineId === 'string' ? live.onlineOf(row.machineId) : undefined
     const now = withAgentNow(row as unknown as SliceSession, entry)
     return now !== (row as unknown) || machineOnline !== undefined ? { ...now, machineOnline } : row
+  }
+  /** The session as the feed already dates it, when that differs from its row. */
+  private startupActivity(id: string): Readonly<Record<string, unknown>> | undefined {
+    // untracked-read: reader-startup-activity
+    const row = untracked(() => this.pool.tables.session.get(id)) as
+      | Readonly<Record<string, unknown>>
+      | undefined
+    const filed = this.filedSession(id, row)
+    return filed === row ? undefined : filed
   }
   private changeWorktree(id: string, row: Readonly<Record<string, unknown>> | undefined): void {
     const before = this.worktrees.first()
@@ -1493,12 +1498,8 @@ export class ReaderQueries {
         if (initialReplacement) {
           // The fork already contains every resident session. A saved/live
           // activity reading can rank one differently; file only that override.
-          // untracked-read: reader-startup-activity
-          const row = untracked(() => this.pool.tables.session.get(id)) as
-            | Readonly<Record<string, unknown>>
-            | undefined
-          const filed = this.filedSession(id, row)
-          if (filed !== row) this.effectiveSessions.set(id, filed)
+          const filed = this.startupActivity(id)
+          if (filed) this.effectiveSessions.set(id, filed)
         } else this.updateResident('session', id)
       }
       for (const entity of ['issue', 'session'] as const) {
