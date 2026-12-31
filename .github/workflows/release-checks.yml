@@ -1,7 +1,7 @@
 name: Focused 0.5.0 release checks
 on:
   push:
-    branches: [checks/0.5.0-browser-focus]
+    branches: [checks/0.5.0-dialogs]
 
 permissions:
   contents: read
@@ -21,14 +21,9 @@ jobs:
           - chromium-desktop-3
           - chromium-desktop-4
           - chromium-desktop-5
-          - chromium-desktop-6
-          - chromium-desktop-7
+          - webkit-iphone-6
+          - chromium-pixel-7
           - chromium-desktop-8
-          - chromium-desktop-9
-          - chromium-desktop-10
-          - chromium-desktop-11
-          - webkit-iphone-1
-          - chromium-pixel-1
           - typecheck
     env:
       PODIUM_DEVELOPMENT: "1"
@@ -79,69 +74,35 @@ jobs:
           }
           case "$LANE" in
             chromium-desktop-1)
-              check env CI=false bun run test:browser -- --project=chromium-desktop --suite automations \
-                --suite harness-scoped-session-defaults \
-                --suite motion-primitives \
-                --suite session-rename-skeleton \
-                --suite desktop-session-shortcuts ;;
+              check env CI=false bun run test:browser -- --project=chromium-desktop --suite issues-hierarchy \
+                --suite automations \
+                --suite kanban-drag-boundary ;;
             chromium-desktop-2)
-              check env CI=false bun run test:browser -- --project=chromium-desktop --suite awaiting-merge-sidebar \
-                --suite interaction-feedback \
-                --suite native-pane \
-                --suite setup-reachability-port \
-                --suite grok-transcript ;;
+              check env CI=false bun run test:browser -- --project=chromium-desktop --suite issues-view-pod406 \
+                --suite palette-ctxmenu \
+                --suite issues ;;
             chromium-desktop-3)
               check env CI=false bun run test:browser -- --project=chromium-desktop --suite blocked-session-bar \
-                --suite issue-reference \
-                --suite native-view-latency \
-                --suite sidebar-error-state ;;
-            chromium-desktop-4)
-              check env CI=false bun run test:browser -- --project=chromium-desktop --suite capability-screens \
                 --suite issue-session-delete \
-                --suite optimistic-spawn-attach \
-                --suite sidebar-order-geometry ;;
-            chromium-desktop-5)
-              check env CI=false bun run test:browser -- --project=chromium-desktop --suite clickable-files \
-                --suite issues-hierarchy \
                 --suite optimistic-spawn \
-                --suite static-html-file-viewer ;;
-            chromium-desktop-6)
-              check env CI=false bun run test:browser -- --project=chromium-desktop --suite clipboard \
-                --suite issues-view-pod406 \
-                --suite palette-ctxmenu \
-                --suite status-strip-history ;;
-            chromium-desktop-7)
-              check env CI=false bun run test:browser -- --project=chromium-desktop --suite closed-issue-fold \
-                --suite issues \
-                --suite preload-error-recovery \
-                --suite topbar-newtask-overlap ;;
-            chromium-desktop-8)
-              check env CI=false bun run test:browser -- --project=chromium-desktop --suite closed-issue-task-panel \
-                --suite kanban-drag-boundary \
-                --suite pwa-update-handoff \
-                --suite transcript-loading ;;
-            chromium-desktop-9)
-              check env CI=false bun run test:browser -- --project=chromium-desktop --suite daemon-restart \
-                --suite kernel-replica \
-                --suite quarter-size \
-                --suite transport-compression ;;
-            chromium-desktop-10)
-              check env CI=false bun run test:browser -- --project=chromium-desktop --suite design-foundation \
-                --suite login-password-ux \
-                --suite queued-chat \
-                --suite worklist-slice-consumers ;;
-            chromium-desktop-11)
+                --suite optimistic-spawn-attach ;;
+            chromium-desktop-4)
               check env CI=false bun run test:browser -- --project=chromium-desktop --suite group-by-repo \
                 --suite message-ledger \
-                --suite richer-file-browser \
-                --suite attachment-driver-contract ;;
-            webkit-iphone-1)
-              check env CI=false bun run test:browser -- --project=webkit-iphone --suite harness-scoped-session-defaults \
-                --suite quarter-size \
-                --suite preload-error-recovery ;;
-            chromium-pixel-1)
-              check env CI=false bun run test:browser -- --project=chromium-pixel --suite harness-scoped-session-defaults \
-                --suite preload-error-recovery ;;
+                --suite sidebar-error-state \
+                --suite sidebar-order-geometry \
+                --suite worklist-slice-consumers \
+                --suite native-pane ;;
+            chromium-desktop-5)
+              check env CI=false bun run test:browser -- --project=chromium-desktop --suite kernel-replica --grep "cold offline" ;;
+            webkit-iphone-6)
+              check env CI=false bun run test:browser -- --project=webkit-iphone --suite snooze \
+                --suite capability-screens ;;
+            chromium-pixel-7)
+              check env CI=false bun run test:browser -- --project=chromium-pixel --suite snooze \
+                --suite capability-screens ;;
+            chromium-desktop-8)
+              check env CI=false bun run test:browser -- --project=chromium-desktop --suite capability-screens ;;
             typecheck)
               check bun run typecheck ;;
             *) exit 2 ;;
