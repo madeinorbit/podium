@@ -228,8 +228,10 @@ esac
 SH
 chmod +x "$AUTHBIN/curl"
 rm -rf "$HOME/.local/share/podium" "$HOME/.local/bin/podium" "$PODIUM_STATE_DIR" "$WORK/curl.log"
-env PATH="$AUTHBIN:$PATH" GITHUB_TOKEN= GH_TOKEN="gh_testtoken" PODIUM_CURL_LOG="$WORK/curl.log" sh "$ROOT/install.sh" --channel edge
+HANDOFF_TMP="$WORK/handoff-tmp"; mkdir -p "$HANDOFF_TMP"
+env TMPDIR="$HANDOFF_TMP" PATH="$AUTHBIN:$PATH" GITHUB_TOKEN= GH_TOKEN="gh_testtoken" PODIUM_CURL_LOG="$WORK/curl.log" sh "$ROOT/install.sh" --channel edge
 grep -F 'Authorization: Bearer gh_testtoken' "$WORK/curl.log" >/dev/null || { echo "FAIL: authenticated install did not send GitHub token"; exit 1; }
+[ -z "$(ls -A "$HANDOFF_TMP")" ] || { echo "FAIL: the install left its download or token behind"; ls -A "$HANDOFF_TMP"; exit 1; }
 
 echo "== primary outage fetches the artifact/signature pair from the mirror =="
 MIRRORBIN="$WORK/mirrorbin"; mkdir -p "$MIRRORBIN"

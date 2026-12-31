@@ -345,6 +345,10 @@ if [ -n "$JOIN" ]; then
   PODIUM_JOIN_TOKEN="$JOIN"; export PODIUM_JOIN_TOKEN
 fi
 
+# `exec` replaces this shell, so its EXIT trap never runs: remove the downloaded release, and the
+# curl config that can hold a GitHub token, before the hand-off.
+rm -rf "$TMP"
+
 # Under `curl … | sh` stdin is the PIPE, but /dev/tty is still the controlling terminal — so
 # reconnecting it is what lets one paste run the real interactive setup. rustup and
 # determinate-nix use the same redirect for exactly this. When there is no terminal to
