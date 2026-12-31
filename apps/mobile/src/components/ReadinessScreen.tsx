@@ -28,7 +28,7 @@ const COPY: Record<ReadinessDisplayState, { label: string; heading: string; body
   degraded: {
     label: 'LIMITED AVAILABILITY',
     heading: 'Server online; no agent machine available',
-    body: 'You can queue tasks for agents already set up. They start when their machines are back online.',
+    body: 'You can review existing work, but starting agents is unavailable until a machine reconnects.',
   },
   configuration_invalid: {
     label: 'SERVER DEGRADED',

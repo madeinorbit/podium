@@ -162,7 +162,11 @@ describe('mobile server readiness gate', () => {
     )
     expect(await screen.findByText('Server online; no agent machine available')).toBeTruthy()
     expect(screen.queryByText('OPERATOR PRODUCT')).toBeNull()
-    expect(screen.getByText(/queue tasks.*back online/i)).toBeTruthy()
+    expect(
+      screen.getByText(
+        'You can review existing work, but starting agents is unavailable until a machine reconnects.',
+      ),
+    ).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Review work' }))
     expect(await screen.findByText('OPERATOR PRODUCT')).toBeTruthy()
   })

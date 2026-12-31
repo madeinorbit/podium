@@ -32,6 +32,7 @@ export function composeNotice(args: {
   hasProject: boolean
   hasCheckout: boolean
   machineDenied: boolean
+  canSave: boolean
   shell: boolean
   machineOnline: boolean
   ready: boolean
@@ -68,13 +69,13 @@ export function composeNotice(args: {
     return {
       text: `${project} is not checked out on ${machine}. Pick another machine, or clone it there first.`,
     }
+  if (args.shell ? !args.machineOnline : args.readiness.state === 'offline')
+    return { text: offlineTaskNote(machine, args.canSave) }
   if (args.shell) {
-    if (!args.machineOnline) return { text: offlineTaskNote(machine, false) }
     if (args.attachmentCount)
       return { text: 'A shell cannot take files. Remove them, or pick an agent.' }
     return undefined
   }
-  if (args.readiness.state === 'offline') return { text: offlineTaskNote(machine, args.ready) }
   if (args.signInFirst) return { text: signInInTerminalCopy(args.readiness, agent) }
   if (!args.ready)
     switch (args.readiness.state) {
