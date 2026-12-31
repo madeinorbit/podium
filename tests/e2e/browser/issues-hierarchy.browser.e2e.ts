@@ -80,7 +80,7 @@ test('issues hierarchy: nested children, epic badge + fraction, flatten toggle, 
   await createBacklogIssue(page, parentTitle)
 
   const backlogColumn = board
-    .locator('div.w-\\[280px\\]')
+    .getByTestId('issue-column')
     .filter({ has: page.getByRole('heading', { name: 'Backlog', exact: true }) })
     .first()
   const parentCard = backlogColumn.getByText(parentTitle, { exact: false })
