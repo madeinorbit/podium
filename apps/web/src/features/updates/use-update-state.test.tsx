@@ -1784,19 +1784,22 @@ describe('installOnceUpdaterAnswers', () => {
     expect(install).toHaveBeenCalledTimes(asked)
   })
 
-  it('never repeats another failure, nor one that came after work was done', async () => {
+  it('asks again after a slow refusal, and never repeats another failure', async () => {
     vi.useFakeTimers()
+    const slow = vi
+      .fn<() => Promise<void>>()
+      .mockImplementationOnce(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20_000))
+        throw refusal('updater-unavailable')
+      })
+      .mockResolvedValue(undefined)
+    const done = installOnceUpdaterAnswers(slow)
+    await vi.advanceTimersByTimeAsync(30_000)
+    await done
+    expect(slow).toHaveBeenCalledTimes(2)
+
     const invalid = vi.fn(async () => Promise.reject(refusal('signature-invalid')))
     await expect(installOnceUpdaterAnswers(invalid)).rejects.toEqual(refusal('signature-invalid'))
     expect(invalid).toHaveBeenCalledTimes(1)
-
-    const late = vi.fn(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 20_000))
-      throw refusal('updater-unavailable')
-    })
-    const done = installOnceUpdaterAnswers(late).catch((error: unknown) => error)
-    await vi.advanceTimersByTimeAsync(30_000)
-    expect(await done).toEqual(refusal('updater-unavailable'))
-    expect(late).toHaveBeenCalledTimes(1)
   })
 })
