@@ -7,8 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-- **Files on a new task.** The New task dialog takes files: pick, paste or drop them. They are kept with the task, and its first agent gets them whenever it starts. The phone's "Save to backlog" takes files too.
+**Files on new tasks, and three things that work better: updates, laptops on the move, and finding your tasks.**
+
+- **Attach files to a new task.** Pick, paste or drop them in the New task dialog. Its first agent gets them.
+- **Machines come back quickly after a network change.** A laptop on another Wi-Fi could show as offline for up to 15 minutes.
+- **Updates no longer fail now and then** because the old version was still closing its database.
+- **Sort the tasks in the sidebar** by your own order, your last message or the last activity.
 
 ## [0.5.0] - 2026-12-31
 
