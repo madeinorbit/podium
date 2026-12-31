@@ -5,7 +5,7 @@
  * never pass: a created automation SURVIVES A RELOAD.
  */
 import { expect, test } from '@playwright/test'
-import { RELAY } from './_harness'
+import { expectCreated, RELAY } from './_harness'
 
 test.skip(({ isMobile }) => isMobile, 'desktop automation-library test')
 
@@ -72,7 +72,7 @@ test('desktop header links + a scheduled automation that persists', async ({ pag
   await page.getByRole('option', { name: 'Global (home directory)' }).click()
 
   await dialog.getByRole('button', { name: 'Create automation' }).click()
-  await expect(page.getByRole('dialog')).toBeHidden()
+  await expectCreated(dialog)
 
   // The card is real: name, human schedule, global target, enabled.
   const card = view.getByText('Nightly test sweep', { exact: true })
@@ -159,7 +159,7 @@ test('a one-off automation persists its exact future run', async ({ page }) => {
   await page.getByRole('option', { name: 'Global (home directory)' }).click()
   await dialog.getByRole('button', { name: 'Create automation' }).click()
 
-  await expect(dialog).toBeHidden()
+  await expectCreated(dialog)
   await expect(view.getByText('Quota wakeup', { exact: true })).toBeVisible()
   await expect(view.getByText('One-off', { exact: true })).toBeVisible()
   await expect(view.getByText('One time at', { exact: false })).toBeVisible()

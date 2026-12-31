@@ -1,5 +1,5 @@
 import { expect, type Page, test } from '@playwright/test'
-import { RELAY } from './_harness'
+import { expectCreated, RELAY } from './_harness'
 
 /**
  * THROWAWAY verification spec for issue #49: command palette (Ctrl+K) and the
@@ -8,7 +8,7 @@ import { RELAY } from './_harness'
  */
 test.skip(({ isMobile }) => isMobile, 'desktop-only verification')
 
-const SHOT = '/home/user/src/other/podium/.worktrees/issue-49-command-palette/.e2e-verify'
+const SHOT = 'test-results/palette'
 
 async function openShell(page: Page): Promise<void> {
   await page.goto(`/?server=${RELAY}&e2e=1`)
@@ -35,7 +35,7 @@ async function createBacklogIssue(page: Page, title: string): Promise<void> {
   const createBtn = dialog.getByRole('button', { name: /^Create$/ })
   await expect(createBtn).toBeEnabled({ timeout: 15_000 })
   await createBtn.click()
-  await expect(dialog).toBeHidden({ timeout: 15_000 })
+  await expectCreated(dialog)
 }
 
 test('command palette: open, search, arrow, enter-to-issue, fallback row, two-stage escape', async ({

@@ -6,7 +6,7 @@
  * The casts below are type-only and erased at build time, so the functions passed to
  * page.evaluate() run as plain `window.__podium.…()` in the browser.
  */
-import { expect, type Page } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
 import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { loginTestClient } from '../../../apps/server/src/test-support/client-auth'
 import { CodexReadinessBoundary } from '../codex-readiness'
@@ -272,4 +272,27 @@ export const podium = {
       prev,
       { timeout: 10_000 },
     ),
+}
+
+/** Classify a dialog refusal without including its user-supplied values in CI. */
+export async function expectCreated(dialog: Locator): Promise<void> {
+  try {
+    await expect(dialog).toBeHidden({ timeout: 15_000 })
+  } catch (cause) {
+    const message = (await dialog.locator('.text-destructive, .text-red-500, [role=alert]').allTextContents()).join(' ')
+    const categories = [
+      'unavailable', 'failed to fetch', 'unknown', 'not found', 'invalid', 'expected',
+      'not allowed', 'permission', 'forbidden', 'unauthorized', 'unsupported', 'cannot',
+      'undefined', 'not a function', 'network', 'unrecognized', 'version',
+      'workspace', 'machine', 'placement', 'project', 'repo', 'branch', 'missing', 'required',
+      'duplicate', 'previous', 'load failed', 'failed to parse', 'command', 'submit',
+      'revision', 'conflict', 'method', 'origin', 'policy', 'offline', 'fetch',
+      'mutation', 'database', 'constraint', 'key', 'read only', 'read-only', 'denied',
+      'unhandled', 'serialization', 'too long', 'must', 'at least', 'maximum', 'limit',
+      'headers', 'sign in', 'logged', 'operator', 'account', 'session', 'no procedure',
+      'not supported', 'request', 'action', 'bad input', 'replica', 'cloud',
+    ].filter(word => message.toLowerCase().includes(word))
+    throw new Error('Create dialog still open. Refusal categories ' +
+      (message ? categories.join(', ') || 'unclassified' : 'no visible refusal'), { cause })
+  }
 }

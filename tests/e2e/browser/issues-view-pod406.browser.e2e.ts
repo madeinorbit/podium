@@ -1,6 +1,6 @@
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test'
 import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
-import { RELAY } from './_harness'
+import { expectCreated, RELAY } from './_harness'
 
 const HTTP = RELAY.replace(/^ws/, 'http')
 const ARTIFACT = 'artifacts/pod406-issues-runtime.png'
@@ -105,7 +105,7 @@ test('POD-406: real kanban drag, create-more property menu, context menu, and pa
   await dialog.getByLabel('Title').fill(createdTitle)
   await dialog.getByRole('checkbox', { name: 'Start work now' }).uncheck()
   await dialog.getByRole('button', { name: 'Create', exact: true }).click()
-  await expect(dialog).toBeHidden({ timeout: 15_000 })
+  await expectCreated(dialog)
   await expect(backlog.getByText(createdTitle, { exact: false })).toBeVisible({ timeout: 15_000 })
 
   // Real context-menu click: the same stage tree moves the dragged issue to Review.

@@ -1,6 +1,6 @@
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test'
 import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
-import { RELAY } from './_harness'
+import { expectCreated, RELAY } from './_harness'
 
 /**
  * Runtime verification of the hierarchical issue tracker view (#85) against the
@@ -55,7 +55,7 @@ async function createBacklogIssue(page: Page, title: string): Promise<void> {
   const createBtn = dialog.getByRole('button', { name: /^Create$/ })
   await expect(createBtn).toBeEnabled({ timeout: 15_000 })
   await createBtn.click()
-  await expect(dialog).toBeHidden({ timeout: 15_000 })
+  await expectCreated(dialog)
 }
 
 test('issues hierarchy: nested children, epic badge + fraction, flatten toggle, sidebar nesting', async ({

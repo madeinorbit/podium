@@ -74,7 +74,11 @@ test('windowed Kanban keeps keyboard focus and pointer drag routing across its m
   for (let step = 0; step < 25; step++) await page.keyboard.press('j')
   await expect(page.getByText('1 selected')).toBeVisible()
   await page.keyboard.press('Escape')
-  await expect(page.getByText('1 selected')).toHaveCount(0)
+  const blocker = await page.evaluate(() => ({
+    overlay: document.querySelector('[role=dialog], [role=menu]')?.getAttribute('role'),
+    focused: document.activeElement?.tagName,
+  }))
+  await expect(page.getByText('1 selected'), 'Escape with ' + JSON.stringify(blocker)).toHaveCount(0)
 
   const source = backlog.locator('[data-issue-id].ring-2')
   const target = board.locator('[data-kanban-column="in_progress"]')

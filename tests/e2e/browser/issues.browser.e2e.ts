@@ -1,6 +1,6 @@
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test'
 import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
-import { RELAY } from './_harness'
+import { expectCreated, RELAY } from './_harness'
 
 /**
  * Runtime verification of the Issues board against the REAL Live UI on the harness
@@ -190,7 +190,7 @@ test('issues board: renders the stage columns, creates a Backlog issue, and move
   await createBtn.click()
 
   // The dialog closes on success...
-  await expect(dialog).toBeHidden({ timeout: 15_000 })
+  await expectCreated(dialog)
 
   // ...and the new card appears under Backlog (live via the normalized issue feed).
   // Scope to the actual column container (each is a fixed-width column) rather
@@ -322,7 +322,7 @@ test('issues composer: set a property pill, Create more keeps the dialog open fo
   await dialog.getByLabel('Title').fill(title2)
   await expect(createBtn).toBeEnabled({ timeout: 15_000 })
   await createBtn.click()
-  await expect(dialog).toBeHidden({ timeout: 15_000 })
+  await expectCreated(dialog)
 
   // Both issues landed on the board under Backlog (live via the broadcast).
   await expect(
@@ -379,7 +379,7 @@ test('issues composer: deferred issue keeps the default agent, composer pick is 
   const createBtn = dialog.getByRole('button', { name: /^Create$/ })
   await expect(createBtn).toBeEnabled({ timeout: 15_000 })
   await createBtn.click()
-  await expect(dialog).toBeHidden({ timeout: 15_000 })
+  await expectCreated(dialog)
 
   const backlogColumn = board
     .getByTestId('issue-column')
@@ -427,7 +427,7 @@ test('issues board: flag an issue for human, badge appears live, then resolve', 
   const createBtn = dialog.getByRole('button', { name: /^Create$/ })
   await expect(createBtn).toBeEnabled({ timeout: 15_000 })
   await createBtn.click()
-  await expect(dialog).toBeHidden({ timeout: 15_000 })
+  await expectCreated(dialog)
 
   const backlogColumn = board
     .getByTestId('issue-column')
@@ -501,7 +501,7 @@ test('issue page: add a comment and it appears in the activity feed', async ({ p
   const createBtn = dialog.getByRole('button', { name: /^Create$/ })
   await expect(createBtn).toBeEnabled({ timeout: 15_000 })
   await createBtn.click()
-  await expect(dialog).toBeHidden({ timeout: 15_000 })
+  await expectCreated(dialog)
 
   const backlogColumn = board
     .getByTestId('issue-column')
@@ -551,7 +551,7 @@ test('issue page: add a sub-issue inline and the child row appears with a 0/1 co
   const createBtn = dialog.getByRole('button', { name: /^Create$/ })
   await expect(createBtn).toBeEnabled({ timeout: 15_000 })
   await createBtn.click()
-  await expect(dialog).toBeHidden({ timeout: 15_000 })
+  await expectCreated(dialog)
 
   const backlogColumn = board
     .getByTestId('issue-column')
@@ -599,7 +599,7 @@ async function createBacklogIssue(page: Page, title: string): Promise<void> {
   const createBtn = dialog.getByRole('button', { name: /^Create$/ })
   await expect(createBtn).toBeEnabled({ timeout: 15_000 })
   await createBtn.click()
-  await expect(dialog).toBeHidden({ timeout: 15_000 })
+  await expectCreated(dialog)
 }
 
 test('issues keyboard: j / j / Enter opens the second issue in board order', async ({ page }) => {
