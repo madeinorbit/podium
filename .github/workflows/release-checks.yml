@@ -1,0 +1,146 @@
+name: Candidate process checks
+on:
+  push:
+    branches: [checks/0.5.1-full]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: ${{ matrix.lane }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        lane:
+          - types
+          - focus-chat
+          - server-store
+          - server-services-1
+          - server-services-2
+          - server-services-3
+          - server-boundary-1
+          - server-boundary-2
+          - server-boundary-3
+          - web-1
+          - web-2
+          - integration-1
+          - integration-2
+          - integration-3
+          - integration-4
+          - rollout-050
+          - rollout-040
+          - rollout-031
+          - multi-instance
+          - node-1
+          - node-2
+          - node-3
+          - node-4
+          - mobile
+          - server-contracts
+          - lean
+          - budget
+          - scripts
+    env:
+      LANE: ${{ matrix.lane }}
+      PODIUM_DEVELOPMENT: "1"
+      TURBO_ENV_MODE: loose
+      PODIUM_TEST_WORKERS: "1"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
+        with:
+          install_args: bun
+      - name: Prepare clients, browsers and PTY host
+        run: |
+          df -h .
+          bun --version
+          bun run setup:worktree
+          bunx playwright install --with-deps chromium webkit
+          pin=$(awk -F'"' '/^channel =/{print $2}' packages/pty/vendor/podium-host/rust-toolchain.toml)
+          rustup toolchain install "$pin" --profile minimal
+          case "$LANE" in
+            multi-instance|rollout-*)
+              mise install
+              mise trust packages/pty/vendor/podium-host/mise.toml
+              mise -C packages/pty/vendor/podium-host install rust ;;
+          esac
+          bun --conditions=@podium/source -e 'import { resolveHostBin } from "./packages/pty/src/host-bin.ts"; if (!resolveHostBin()) process.exit(1)'
+      - name: Prepare historical recovery fixtures
+        if: matrix.lane == 'machine-updates'
+        run: |
+          for version in 0.2.0 0.3.0; do
+            root="$RUNNER_TEMP/legacy-$version"
+            git worktree add --detach "$root" "refs/tags/v$version"
+            (cd "$root" && bun install --ignore-scripts --frozen-lockfile)
+            echo "PODIUM_LEGACY_${version//./}_ROOT=$root" >> "$GITHUB_ENV"
+          done
+      - name: Run lane
+        id: check
+        run: |
+          exec > "$RUNNER_TEMP/check.log" 2>&1
+          case "$LANE" in
+            rollout-050) bun run test:release-rollout -- --from 6eaaca3aa039f912f88bd63edb192e6419ea2b62 ;;
+            rollout-040) bun run test:release-rollout -- --from f37c0ae3897a62a3a6d9a7fdb136a4058e0b6e04 ;;
+            rollout-031) bun run test:release-rollout -- --from 33af45509cbcf32b5eb4553966386f67290c7063 ;;
+            integration-*) env CI=false bun run test:lane -- integration --shard="${LANE#integration-}/4" --retry=0 ;;
+            acceptance)
+              bun run build
+              bun run test:acceptance ;;
+            machine-updates) bun run test:machine-updates ;;
+            multi-instance) mise exec -- env NODE_ENV=production bun run test:multi-instance ;;
+            chromium-*|webkit-*) env CI=false bun run test:browser -- --project="$LANE" --reporter=list ;;
+            types) bun run typecheck ;;
+            lean) bun run test && bash scripts/install-sh.test.sh ;;
+            budget) bun run test:file -- apps/server/src/gateway/daemon-link-budget.test.ts scripts/audit-durable-classes.test.ts packages/harness/src/daemon-succession.test.ts apps/server/src/migrations/applier.test.ts apps/server/src/migrations/carried-state.test.ts apps/server/src/migrations/session-log-final-activity.test.ts ;;
+            focus-chat) env PODIUM_TEST_WORKERS=3 bun run test:file -- packages/runtime/src/link-heartbeat.test.ts packages/runtime/src/machine-supervisor.test.ts packages/runtime/src/machine-supervisor.live-directory.test.ts apps/daemon/src/connection-state.test.ts apps/daemon/src/connection-state.live-directory.test.ts apps/server/src/migrations/store-lifecycle.test.ts apps/cli/src/cli-failed-start.test.ts apps/server/src/server.port-in-use.test.ts apps/mobile/src/lib/new-task.test.ts apps/mobile/src/screens/NewIssueScreen.selectors.test.tsx apps/server/src/modules/issues/commands-field-drift.test.ts apps/server/src/modules/issues/start-effect.test.ts apps/web/src/features/issues/NewIssueDialog.agent-start.test.tsx apps/web/src/features/worklist/SidebarUnified.pinned.test.tsx ;;
+            server-services-*|server-boundary-*) env PODIUM_TEST_WORKERS=3 bun run test:lane -- "${LANE%-*}" --shard="${LANE##*-}/3" ;;
+            server-contracts|server-store|mobile|scripts|worklist) env PODIUM_TEST_WORKERS=3 bun run test:lane -- "$LANE" ;;
+            web-*) env PODIUM_TEST_WORKERS=3 bun run test:lane -- web --shard="${LANE##*-}/2" ;;
+            node-*) env PODIUM_TEST_WORKERS=3 bun run test:lane -- node --shard="${LANE##*-}/4" ;;
+            *) exit 2 ;;
+          esac
+      - name: Collect counts and failing test paths only
+        if: always()
+        env:
+          RESULT: ${{ steps.check.outcome }}
+        run: |
+          # Raw logs and browser traces may contain live session data.
+          python3 - <<'PY' | tee "$RUNNER_TEMP/summary.txt"
+          import os, pathlib, re
+          print(os.environ['GITHUB_SHA'], os.environ['LANE'], os.environ['RESULT'])
+          log = pathlib.Path(os.environ['RUNNER_TEMP']) / 'check.log'
+          paths = set()
+          if log.exists():
+              with log.open(errors='replace') as lines:
+                  for line in lines:
+                      line = re.sub(r'\x1b\[[0-9;]*m', '', line).strip()
+                      if re.match(r'^(Tests |Test Files |\d+ (?:pass|fail|skip))', line):
+                          totals = re.findall(r'\b\d+ (?:pass(?:ed)?|fail(?:ed)?|skip(?:ped)?|flaky|todo)\b', line)
+                          if totals:
+                              print('files' if line.startswith('Test Files') else 'tests', *totals)
+                      if re.search(r'\bFAIL\b|\d+ failed|^\d+\) \[', line):
+                          paths.update(re.findall(r'[\w./-]+\.(?:test|spec|browser\.e2e)\.tsx?\b', line))
+          for path in sorted(paths):
+              if '..' not in path and not path.startswith('/') and pathlib.Path(path).is_file():
+                  print('failed file', path)
+          PY
+          sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/check.log" | grep -E '^ *FAIL |^\(fail\)|^AssertionError|error TS' | cut -c1-260 | sort -u | head -60 | tee -a "$RUNNER_TEMP/summary.txt" || true
+      - name: What a rollout or an instance test said
+        if: failure() && (startsWith(matrix.lane, 'rollout') || matrix.lane == 'multi-instance')
+        run: sed -E 's/\x1b\[[0-9;]*m//g; s/[A-Za-z0-9_-]{40,}/<long>/g' "$RUNNER_TEMP/check.log" | cut -c1-400 | tail -n 150
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: checks-${{ matrix.lane }}
+          path: ${{ runner.temp }}/summary.txt
+          if-no-files-found: error
+          retention-days: 7
