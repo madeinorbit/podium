@@ -33,29 +33,20 @@ test('sidebar issue delete removes its sessions and the tracker can restore the 
   const targetTitle = await target.locator('button.flex-1').getAttribute('title')
 
   await target.locator('button.flex-1').click({ button: 'right' })
-  const issueMenu = page.locator('[role="menu"][aria-label="Issue actions"]')
+  const issueMenu = page.locator('[role="menu"][aria-label="Task actions"]')
   await expect(issueMenu).toBeVisible({ timeout: 10_000 })
 
-  page.once('dialog', (dialog) => {
-    expect(dialog.message()).toContain('Issues and sessions can be restored')
-    void dialog.accept()
-  })
   await issueMenu.getByRole('menuitem', { name: 'Delete', exact: true }).click()
+  const confirmation = page.getByRole('alertdialog', { name: 'Delete this task?' })
+  await expect(confirmation).toContainText('Tasks and sessions can be restored')
+  await confirmation.getByRole('button', { name: 'Delete', exact: true }).click()
 
   await expect.poll(async () => rows.count(), { timeout: 20_000 }).toBe(before - 1)
   await expect(aside.getByTestId('unified-worktree-row')).toHaveCount(0)
-  // The empty state only shows when the deleted row was the LAST one — earlier
-  // specs sharing the harness may have seeded other rows.
-  if (before === 1) {
-    // The ghost-preview empty state (POD-1058). Its live copy is the assertion
-    // rather than the ghost rows: the rows are aria-hidden decoration and
-    // deliberately unreachable to anything reading the accessible tree.
-    await expect(aside.getByText('One row per task, newest first.', { exact: true })).toBeVisible()
-  }
-
-  // The app nav lives in the top bar since the shell relayout (#40/#41).
-  await page.getByRole('button', { name: 'Issues', exact: true }).click({ timeout: 15_000 })
-  const board = page.getByRole('region', { name: 'Issues' })
+  // The caption left the empty state in POD-1225. The task count above
+  // checks that the last row disappeared even when the repo band remains.
+  await page.getByTestId('topbar-nav-issues').click({ timeout: 15_000 })
+  const board = page.getByRole('region', { name: 'Tasks' })
   await expect(board).toBeVisible({ timeout: 10_000 })
   await board.getByRole('button', { name: 'Filter', exact: true }).click()
   await page.getByRole('menuitemcheckbox', { name: 'Show deleted' }).click()

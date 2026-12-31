@@ -3,7 +3,7 @@
  * panel shows the active session's delivery ledger — sender → recipient,
  * status chip, urgency/lifecycle, message id — fed by `messages.ledger`.
  * Sends ride the real gate (operator capability via /trpc), so this drives
- * send → deliver/queue → ledger end-to-end in a real browser.
+ * send → dispatch → ledger end-to-end in a real browser.
  */
 import { expect, test } from '@playwright/test'
 import { serverCall } from './_phone-terminal'
@@ -58,7 +58,10 @@ test('Messages dock tab lists ledger rows for the active session', async ({ page
   const row = ledger.getByTestId('ledger-row').first()
   await expect(row).toBeVisible({ timeout: 15_000 })
   await expect(row).toContainText('operator')
-  await expect(row).toContainText(/queued|delivered/)
+  // The status chip follows the delivery machine, from dispatch to confirmation.
+  await expect(row.locator('.uppercase').first()).toHaveText(
+    /^(dispatched|reached-machine|typing|typed|accepted|confirmed)$/,
+  )
   await expect(row).toContainText('fyi')
   // Expanding a row reveals the delivery story + body.
   await row.getByRole('button').first().click()
