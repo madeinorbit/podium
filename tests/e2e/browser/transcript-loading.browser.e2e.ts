@@ -384,6 +384,10 @@ DELIVERED_AGENT_MAIL must not replace the operator prompt
   const secondPrompt = scroller
     .locator('.transcript-row')
     .filter({ hasText: 'STICKY_SECOND_PROMPT push the first away' })
+  // Earlier prompts outside the mounted window have only a placeholder.
+  // Reader input also releases follow-tail before the geometry checks below.
+  await scroller.hover({ timeout: 15_000 })
+  await page.mouse.wheel(0, -10000)
   await expect(firstPrompt).toBeAttached({ timeout: 15_000 })
   await expect(secondPrompt).toBeAttached()
   await expect(firstPrompt).toHaveAttribute('data-operator-prompt', 'true')
@@ -508,6 +512,10 @@ DELIVERED_AGENT_MAIL must not replace the operator prompt
   await settings.getByRole('button', { name: 'Close settings' }).click()
   await expect(settings).toBeHidden()
   await gotoWorkspace(page)
+  // Earlier prompts outside the mounted window have only a placeholder.
+  // Reader input also releases follow-tail before the geometry checks below.
+  await scroller.hover({ timeout: 15_000 })
+  await page.mouse.wheel(0, -10000)
   await expect(firstPrompt).toBeAttached({ timeout: 15_000 })
   // With the preference off there is no shelf: the same scroll that parked the
   // first brief above leaves nothing behind, and the row itself scrolls away
@@ -627,27 +635,19 @@ test('(c) scroll-to-top pages older history off disk with no gaps or duplicates'
   // Scope the scroller to the VISIBLE chat panel — the keep-mounted hidden panels
   // from earlier tests also have an overflow-y-auto scroller, and scrolling a hidden
   // one does nothing (this was a real flake: `.first()` grabbed a hidden scroller).
-  // The park ALTERNATES between 0 and 2: a set-to-0 when already at 0 fires no
-  // scroll event, so a prepend that leaves scrollTop at 0 would silence every
-  // later pass. Alternating always moves, so every pass reaches the onScroll
-  // trigger regardless of what the prepend restore left behind.
+  // The scroll controller ignores programmatic jumps when following the
+  // tail. Wheel upward as a reader would, including at a clamped top edge.
   const scroller = page
     .locator('div.overflow-y-auto')
     .filter({ has: page.locator('.transcript-row') })
     .locator('visible=true')
     .first()
-  await scroller.evaluate((el) => {
-    el.scrollTop = 0
-  })
+  await scroller.hover()
   let iters = 0
   await expect
     .poll(
       async () => {
-        // Scroll the visible scroller to the top; the onScroll handler reveals more
-        // local rows then autoloads + prepends an older disk page.
-        await scroller.evaluate((el, i) => {
-          el.scrollTop = i % 2 === 0 ? 0 : 2
-        }, iters)
+        await page.mouse.wheel(0, -10000)
         // A back-page costs tens of seconds on the loaded host (disk + worker
         // recompute + hundreds of new rows); a 1s cadence polls the outcome
         // without taxing the very render it waits for. Progress is logged, so a
