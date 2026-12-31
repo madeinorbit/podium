@@ -425,11 +425,12 @@ it('marks work on a machine without a link as stale, and only work', async () =>
       starts: ['waiting', undefined, undefined],
     },
     tasks: {
-      Mission: ['working', true],
+      // A start that will happen outranks a last report.
+      Mission: ['waiting', undefined],
       Task: ['working', true],
       'Queued start': ['waiting', undefined],
     },
     working: 0,
-    idle: 2,
+    idle: 1,
   })
 })
