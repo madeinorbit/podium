@@ -213,7 +213,9 @@ What the server stores of a chat:
 
 With `off`, an older chat opens while its machine is online. While it is
 offline, the chat says so, and the messages appear once it is back. If the
-machine was removed from Podium, they can't be shown.
+machine was removed from Podium, or the agent has deleted its own file (Claude
+Code does so after 30 days by default), they can't be shown, and the chat says
+that too.
 
 A change counts at once, in both directions:
 

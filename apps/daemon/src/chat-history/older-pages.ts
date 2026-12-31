@@ -8,6 +8,10 @@
  * the same join and number with `HistoryNumbers`. So a page may continue one the server served
  * from its store, and the other way round.
  *
+ * A CHAT WHOSE FILE IS GONE IS NOT AN EMPTY ONE. A harness deletes its own files (Claude Code after
+ * 30 days). A session that names a conversation, has nothing stored and nothing in its source is
+ * answered `unreadable`, so its chat says so instead of looking as if nothing was ever written.
+ *
  * A READ GOES ON WHERE THE LAST PAGE ENDED. A page needs everything above it read first (the
  * numbers count down from the join), so the open read is kept between two pages of one chat:
  * at most {@link OPEN_READS_MAX}, each for {@link OPEN_READ_MS} after its last page. It holds the
@@ -96,7 +100,13 @@ export class OlderPages {
       read.ahead = undefined
       while (!row) {
         const item = await read.items.next()
-        if (item.done) return { answer: ending(item.value, rows), ended: true }
+        if (item.done) {
+          const { taken, skipped } = read.numbers
+          const gone = !request.join && request.resume !== undefined && taken + skipped === 0
+          if (item.value.kind === 'end' && gone)
+            return { answer: { state: 'unreadable', items: [], hasMore: false }, ended: true }
+          return { answer: ending(item.value, rows), ended: true }
+        }
         row = read.numbers.take(item.value)
       }
       if (row.seq >= before) {

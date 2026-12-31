@@ -98,6 +98,20 @@ describe('older messages from this machine', () => {
     expect(answer).toEqual({ state: 'read', items: [], hasMore: false })
   })
 
+  test('a conversation whose file is gone is unreadable; a session that never had one is empty', async () => {
+    const resume = { kind: 'claude-session', value: 'native-1' } as const
+    expect(await pagesOf(sliceSource([])).page(request({ resume }), never)).toEqual({
+      state: 'unreadable',
+      items: [],
+      hasMore: false,
+    })
+    expect(await pagesOf(sliceSource([])).page(request(), never)).toEqual({
+      state: 'read',
+      items: [],
+      hasMore: false,
+    })
+  })
+
   test('a join found by content only is read below; one that is not there is lost', async () => {
     const ts = (n: number) => new Date(Date.UTC(2026, 11, 1) + n * 10_000).toISOString()
     const rollout = Array.from({ length: 30 }, (_, n) => item(n, { id: '', ts: ts(n) }))

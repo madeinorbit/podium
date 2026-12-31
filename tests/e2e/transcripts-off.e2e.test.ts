@@ -190,7 +190,8 @@ beforeAll(async () => {
       PODIUM_DEVELOPMENT: '1',
       HOME: home,
       PODIUM_STATE_DIR: state,
-      PODIUM_AGENT_HOME: join(dir, 'agent-home'),
+      // Where the daemon reads the harnesses' files.
+      PODIUM_AGENT_HOME: home,
       PODIUM_INSTANCE: 'transcripts-off',
       PODIUM_NO_RELAY: '1',
       XDG_CONFIG_HOME: join(dir, 'xdg-config'),
@@ -227,11 +228,11 @@ it('off: read from the machine and not copied; on: copied, the same messages; of
   // The daemon has the setting, and has had its look at what to copy.
   await vi.waitFor(async () => expect((await heldOff())?.sentRevision).toBe(1), { timeout: 20_000 })
   const one = asSessionId('session-native-one')
+  expect(await page(one)).toMatchObject({ onMachine: 'more', hasMore: true })
   const read = await whole(one)
   expect(read).toHaveLength(MESSAGES)
   expect(read[0]?.text).toBe('native-one says 0')
   expect(read.at(-1)).toEqual({ text: `native-one says ${MESSAGES - 1}`, seq: 0 })
-  expect((await page(one)).onMachine).toBe('more')
   expect(await stored(one)).toBe(0)
 
   await mirror(true)
@@ -244,6 +245,11 @@ it('off: read from the machine and not copied; on: copied, the same messages; of
 
   await mirror(false)
   await vi.waitFor(async () => expect((await heldOff())?.sentRevision).toBe(1), { timeout: 20_000 })
+  // A chat whose file the harness deleted says so.
+  expect(await page(await older('native-deleted'))).toMatchObject({
+    items: [],
+    onMachine: 'unreadable',
+  })
   const two = await older('native-two')
   await child?.stop()
   child = undefined
