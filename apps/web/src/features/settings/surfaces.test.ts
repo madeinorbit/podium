@@ -92,10 +92,11 @@ describe('page visibility comes from the admin viewer', () => {
   }))
   const rail = (sections: readonly string[], server: { assistantAddress?: string } = {}) =>
     Object.fromEntries(
-      visibleSettingsGroups(groups, sections, server, true).map((group) => [
-        group.surface,
-        group.tabs.map((page) => page.key),
-      ]),
+      visibleSettingsGroups(groups, sections, server, {
+        cloud: true,
+        memory: true,
+        concertmaster: false,
+      }).map((group) => [group.surface, group.tabs.map((page) => page.key)]),
     )
   it('offers all pages to an admin', () => {
     expect(rail(['people', 'access', 'machines', 'instance', 'audit'])).toEqual({

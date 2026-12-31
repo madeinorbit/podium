@@ -14,6 +14,7 @@ export interface ViewerCapabilities {
    */
   setUpServer?: boolean
   hasImportGrant?: boolean
+  hasMemoryFacts?: boolean
 }
 const PENDING: ViewerCapabilities = { addMachine: false }
 
@@ -23,6 +24,7 @@ function readCapabilities(raw: unknown): ViewerCapabilities {
     addMachine: answer.addMachine === true,
     setUpServer: answer.setUpServer === true,
     hasImportGrant: answer.hasImportGrant === true,
+    hasMemoryFacts: answer.hasMemoryFacts === true,
   }
 }
 

@@ -135,14 +135,21 @@ export function adminSectionOf(page: SettingsPage): AdminSection | undefined {
   }
 }
 
+export interface SettingsAvailability {
+  cloud: boolean
+  memory: boolean
+  concertmaster: boolean
+}
+
 /** Whether this server has the page at all. Connections needs a sign-in for assistants, which
  * only a server that names an address for them has. */
 export function pageServed(
   page: SettingsPage,
   server: Pick<ClientServerCapabilities, 'assistantAddress'>,
-  cloud: boolean,
+  availability: SettingsAvailability,
 ): boolean {
-  if (page === 'cloud') return cloud
+  if (page === 'cloud') return availability.cloud
+  if (page === 'memory') return availability.memory
   return page !== 'connections' || server.assistantAddress !== undefined
 }
 
@@ -152,7 +159,7 @@ export function visibleSettingsGroups<
   groups: readonly G[],
   sections: readonly string[],
   server: Pick<ClientServerCapabilities, 'assistantAddress'>,
-  cloud: boolean,
+  availability: SettingsAvailability,
 ): G[] {
   return groups
     .map((group) => ({
@@ -161,7 +168,7 @@ export function visibleSettingsGroups<
         const section = adminSectionOf(page.key)
         return (
           (section === undefined || sections.includes(section)) &&
-          pageServed(page.key, server, cloud)
+          pageServed(page.key, server, availability)
         )
       }),
     }))

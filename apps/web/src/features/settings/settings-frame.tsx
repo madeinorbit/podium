@@ -28,7 +28,7 @@ import {
   settingsSectionId,
 } from './page-definitions'
 import { SettingsControlsContext, type SettingsControlsState } from './settings-controls'
-import { adminSectionOf, visibleSettingsGroups } from './surfaces'
+import { adminSectionOf, type SettingsAvailability, visibleSettingsGroups } from './surfaces'
 
 interface Takeover {
   title: string
@@ -134,8 +134,7 @@ function ControlsBoundary({
 
 export function SettingsFrame({
   page,
-  cloud = false,
-  concertmaster = false,
+  availability = { cloud: false, memory: false, concertmaster: false },
   selectedPage,
   onPageChange,
   onClose,
@@ -146,8 +145,7 @@ export function SettingsFrame({
   children,
 }: {
   page: SettingsPage
-  cloud?: boolean
-  concertmaster?: boolean
+  availability?: SettingsAvailability
   selectedPage?: boolean
   onPageChange: (page: SettingsPage | null) => void
   onClose: () => void
@@ -163,17 +161,17 @@ export function SettingsFrame({
 }) {
   const capabilities = useServerCapabilities()
   const workspace = capabilities.hosted ? currentWorkspaceSlug() : undefined
-  const definition = pageForServer(settingsPage(page), capabilities, { cloud, concertmaster })
+  const definition = pageForServer(settingsPage(page), capabilities, availability)
   const description =
     page === 'members' && !viewer.sections.includes('people')
       ? 'People who can sign in to this workspace.'
       : page === 'machines' && !viewer.sections.includes('machines')
         ? 'The computers you look after or may run agents on.'
         : definition.description
-  const groups = visibleSettingsGroups(SETTINGS_GROUPS, viewer.sections, capabilities, cloud)
+  const groups = visibleSettingsGroups(SETTINGS_GROUPS, viewer.sections, capabilities, availability)
   const pages = groups
     .flatMap((group) => group.tabs)
-    .map((entry) => pageForServer(entry, capabilities, { cloud, concertmaster }))
+    .map((entry) => pageForServer(entry, capabilities, availability))
   const requiredSection = adminSectionOf(page)
   const pageOffered = requiredSection === undefined || viewer.sections.includes(requiredSection)
   const [query, setQuery] = useState('')

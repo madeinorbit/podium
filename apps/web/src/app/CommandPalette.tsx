@@ -69,10 +69,11 @@ import { paletteIssueMenuData } from '@/features/issues/issue-menu-palette'
 import { issueMenuPaletteCommands } from '@/features/issues/issue-menu-palette-commands'
 import { NewIssueDialog } from '@/features/issues/NewIssueDialog'
 import { CloudChoices } from '@/features/machines/CloudChoices'
-import { useCloudPicker, useCloudSettings } from '@/features/machines/cloud-place'
+import { useCloudPicker } from '@/features/machines/cloud-place'
 import { useAdminSections } from '@/features/settings/admin-viewer'
 import { SETTINGS_TABS } from '@/features/settings/page-definitions'
 import { adminSectionOf, pageServed } from '@/features/settings/surfaces'
+import { useSettingsAvailability } from '@/features/settings/use-settings-availability'
 import { openPodiumRepo } from '@/features/tips/github-star-link'
 import { agentIconFor } from '@/lib/agent-tone'
 import { useSessionGuard } from '@/lib/hooks/use-session-guard'
@@ -291,19 +292,18 @@ const PaletteDialogBody = observer(function PaletteDialogBody({
     startIssueSession,
   } = useCommandLaunchActions()
   const cloud = useCloudPicker()
-  const cloudSettings = useCloudSettings()
   const [pickedCloud, setPickedCloud] = useState<boolean>()
   const handOff = useSessionHandoff()
   const repoViews = data.repoViews
   const workflowsEnabled = useFeature('workflows')
   const automationsEnabled = useFeature('automations')
   // Admin tabs only for a viewer the server offers them to (POD-6299).
-  const { sections: adminSections } = useAdminSections()
+  const viewer = useAdminSections()
+  const availability = useSettingsAvailability(viewer)
   const server = useServerCapabilities()
   const handoffEnabled = useFeature('session-handoff')
   const gitPanelEnabled = useFeature('git-panel')
   const messagesPanelEnabled = useFeature('messages-panel')
-  const concertmasterEnabled = useFeature('concertmaster')
   const [query, setQuery] = useState('')
   const [highlight, setHighlight] = useState(0)
   const listRef = useRef<HTMLDivElement | null>(null)
@@ -702,14 +702,15 @@ const PaletteDialogBody = observer(function PaletteDialogBody({
     }
 
     // What agents remember about me (POD-7748): a Settings page, and a way there by name.
-    add({
-      id: 'action:view-memory',
-      group: 'action',
-      label: 'Go to Memory',
-      keywords: ['remember', 'facts', 'forget', 'profile', 'switch', 'view', 'go to'],
-      icon: Brain,
-      run: () => setSettingsTab('memory'),
-    })
+    if (availability.memory)
+      add({
+        id: 'action:view-memory',
+        group: 'action',
+        label: 'Go to Memory',
+        keywords: ['remember', 'facts', 'forget', 'profile', 'switch', 'view', 'go to'],
+        icon: Brain,
+        run: () => setSettingsTab('memory'),
+      })
 
     // ── Actions: the right dock ───────────────────────────────────────────
     // Every panel has a cell in the right rail and, until now, exactly one of
@@ -719,7 +720,7 @@ const PaletteDialogBody = observer(function PaletteDialogBody({
       rightPanelAllowed(panel, {
         git: gitPanelEnabled,
         messages: messagesPanelEnabled,
-        concertmaster: concertmasterEnabled,
+        concertmaster: availability.concertmaster,
       })
     for (const panel of RIGHT_PANELS) {
       if (!panelAllowed(panel.id)) continue
@@ -744,8 +745,8 @@ const PaletteDialogBody = observer(function PaletteDialogBody({
     // ── Actions: settings destinations ────────────────────────────────────
     for (const tab of SETTINGS_TABS) {
       const section = adminSectionOf(tab.key)
-      if (section && !adminSections.includes(section)) continue
-      if (!pageServed(tab.key, server, cloudSettings)) continue
+      if (section && !viewer.sections.includes(section)) continue
+      if (!pageServed(tab.key, server, availability)) continue
       add({
         id: `action:settings-${tab.key}`,
         group: 'action',

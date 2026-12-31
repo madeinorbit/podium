@@ -5938,18 +5938,18 @@
       "file": "apps/web/src/features/settings/SettingsView.tsx",
       "holder": "SettingsViewBody/SettingsViewBody/offeredGroups",
       "rule": "reader-summary",
-      "tokens": "bb0e4f20f2c99e7704bfdc5ceaa57fff01f931d778a0057a0b2703ff237b402c",
+      "tokens": "3512bf154d4e5506bbb48fabc248eac1d852d977c69bed0db3ff1eae28ea386b",
       "gate": [],
       "origin": [
         "d49f274c5b2705c6ab314db7db852ee2c21f193774334621c352ee9e5979f60d"
       ],
-      "fingerprint": "a6a685890cd13b4c519ae72e710e3a16e3d730f60f83ecbf5bb71b4e768eca13",
+      "fingerprint": "a51139911cb1b776748d170a00abd60baea3fe9b4c533a2a0d9ed48d3c8dc8c1",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-9523",
       "trigger": "Settings opens or the selected page, viewer permissions, server capabilities or Labs change.",
       "bound": "The two static SETTINGS_GROUPS and their source-defined pages and search rows. Search returns at most 14 results.",
-      "reason": "Filters the fixed catalogue by viewer section and capability flags. Cloud availability and the Concertmaster switch are boolean inputs.",
+      "reason": "Filters the fixed catalogue by viewer section and capability flags. Cloud, Memory and Concertmaster availability are boolean inputs.",
       "guard": "SettingsView.admin-area.test.tsx covers deep links. settings-frame.test.tsx covers search with and without Cloud and Concertmaster."
     },
     {
@@ -6195,36 +6195,36 @@
       "file": "apps/web/src/features/settings/surfaces.ts",
       "holder": "visibleSettingsGroups",
       "rule": "consume:filter",
-      "tokens": "6470331939388566384fe55bc0f92ba6be9e0e8f3adbc3172ffa2ad71770db3b",
+      "tokens": "158d16cf08bf6e651dff3889c9a63e8db04e8e2b922fed77f1de298874adceb8",
       "gate": [],
       "origin": [
         "d49f274c5b2705c6ab314db7db852ee2c21f193774334621c352ee9e5979f60d"
       ],
-      "fingerprint": "7a64e1f2d50a8670a67cc78aaceb5a7e499777c00fb5e26c8dc29252112f50d1",
+      "fingerprint": "da47f5b38c4b9474914aad3e2c905931f8265bca446e00ce22e94349df944dc9",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-9523",
       "trigger": "Settings opens or the selected page, viewer permissions, server capabilities or Labs change.",
       "bound": "The two static SETTINGS_GROUPS and their source-defined pages and search rows. Search returns at most 14 results.",
-      "reason": "Filters the fixed catalogue by viewer section and capability flags. Cloud availability and the Concertmaster switch are boolean inputs.",
+      "reason": "Filters the fixed catalogue by viewer section and capability flags. Cloud, Memory and Concertmaster availability are boolean inputs.",
       "guard": "SettingsView.admin-area.test.tsx covers deep links. settings-frame.test.tsx covers search with and without Cloud and Concertmaster."
     },
     {
       "file": "apps/web/src/features/settings/surfaces.ts",
       "holder": "visibleSettingsGroups/map:callback/tabs",
       "rule": "consume:filter",
-      "tokens": "076d7c09da1db7cbcc86772e04b6515c2439e3f9c77f9f908238ad0c9e2b90b3",
+      "tokens": "d3c576aac9c3303bf49ba70f737c01b328d56dc19397fcdc5815ffcba916f2f3",
       "gate": [],
       "origin": [
         "d49f274c5b2705c6ab314db7db852ee2c21f193774334621c352ee9e5979f60d"
       ],
-      "fingerprint": "46265823114346e7e3d9ef8a90363da5369465c7cca841db493b69390c9139e8",
+      "fingerprint": "6d45bf3a494a22cf7e08ddbd6903f0b8bb760ccfcfeb99ac07e582756d2e2ae3",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-9523",
       "trigger": "Settings opens or the selected page, viewer permissions, server capabilities or Labs change.",
       "bound": "The two static SETTINGS_GROUPS and their source-defined pages and search rows. Search returns at most 14 results.",
-      "reason": "Filters the fixed catalogue by viewer section and capability flags. Cloud availability and the Concertmaster switch are boolean inputs.",
+      "reason": "Filters the fixed catalogue by viewer section and capability flags. Cloud, Memory and Concertmaster availability are boolean inputs.",
       "guard": "SettingsView.admin-area.test.tsx covers deep links. settings-frame.test.tsx covers search with and without Cloud and Concertmaster."
     },
     {
@@ -21031,18 +21031,18 @@
       "file": "apps/web/src/features/settings/settings-frame.tsx",
       "holder": "SettingsFrame/groups",
       "rule": "reader-summary",
-      "tokens": "5a425ed7cfdf651dde6cd9c79c986ac747729129094dbeb1b0cfceac1f5fb0ef",
+      "tokens": "15b73a9616f19b65494e7124dc0c77acb5bd6e61125b1b656e20265978dfa1a3",
       "gate": [],
       "origin": [
         "d49f274c5b2705c6ab314db7db852ee2c21f193774334621c352ee9e5979f60d"
       ],
-      "fingerprint": "b8bba26c0f2ad97a52eafafb2a5ebff7e4e6eacba69101417d78d4c407df877d",
+      "fingerprint": "673d3ea3dee972b3ccd17741e4661cfbae01406dff1aa6553551f01e7d7c20e5",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-9523",
       "trigger": "Settings opens or the selected page, viewer permissions, server capabilities or Labs change.",
       "bound": "The two static SETTINGS_GROUPS and their source-defined pages and search rows. Search returns at most 14 results.",
-      "reason": "Filters the fixed catalogue by viewer section and capability flags. Cloud availability and the Concertmaster switch are boolean inputs.",
+      "reason": "Filters the fixed catalogue by viewer section and capability flags. Cloud, Memory and Concertmaster availability are boolean inputs.",
       "guard": "SettingsView.admin-area.test.tsx covers deep links. settings-frame.test.tsx covers search with and without Cloud and Concertmaster."
     },
     {
@@ -42226,19 +42226,19 @@
       "file": "apps/web/src/features/settings/settings-frame.tsx",
       "holder": "SettingsFrame/pages",
       "rule": "consume:map",
-      "tokens": "ea417f07ab7d6473d7e58584890fa26f601a6ab6d4f3c4733c55cf1e0823ee5c",
+      "tokens": "4d4ce4c57677bb9361663474d5caeceeca1746518f79916d5a32a8bca0486f48",
       "gate": [],
       "origin": [
         "a1a90d7f51b31b3f813e5e842de1e3b84aa95b0c0e1cbce530bae1f8b0c8fb6d",
         "d49f274c5b2705c6ab314db7db852ee2c21f193774334621c352ee9e5979f60d"
       ],
-      "fingerprint": "99e1fe66b6230070835c8be9a1169cb47df71d5e1fc85bbecfc09c98b046920e",
+      "fingerprint": "fcc6de45c3b7097736bde0b016465adfe397308bc557a7b83ff1514905de5211",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-9523",
       "trigger": "Settings opens or the selected page, viewer permissions, server capabilities or Labs change.",
       "bound": "The two static SETTINGS_GROUPS and their source-defined pages and search rows. Search returns at most 14 results.",
-      "reason": "Filters the fixed catalogue by viewer section and capability flags. Cloud availability and the Concertmaster switch are boolean inputs.",
+      "reason": "Filters the fixed catalogue by viewer section and capability flags. Cloud, Memory and Concertmaster availability are boolean inputs.",
       "guard": "SettingsView.admin-area.test.tsx covers deep links. settings-frame.test.tsx covers search with and without Cloud and Concertmaster."
     },
     {

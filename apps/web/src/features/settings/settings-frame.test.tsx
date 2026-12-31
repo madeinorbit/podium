@@ -50,8 +50,7 @@ function Harness({
   return (
     <SettingsFrame
       page={page}
-      cloud={cloud}
-      concertmaster={concertmaster}
+      availability={{ cloud, memory: concertmaster, concertmaster }}
       viewer={admin}
       onPageChange={(next) => setPage(next ?? 'agents')}
       onClose={onClose}
@@ -97,6 +96,7 @@ function OpensDetail() {
 describe('settings frame', () => {
   it('omits unavailable pages and rows from the rail and settings search', () => {
     render(<Harness />)
+    expect.soft(screen.queryByText('Memory')).toBeNull()
     expect.soft(screen.queryByText('Cloud') === null).toBe(true)
     for (const label of [
       'Use the git logins of my machines in my sandboxes',

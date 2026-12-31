@@ -9,6 +9,7 @@ import {
   asUserId,
   INSTANCE_PREFERENCES_ROW_ID,
   type MemberView,
+  memoryFactRowId,
   resolveInstancePreferences,
   resolveUserPreferences,
 } from '@podium/model'
@@ -45,6 +46,31 @@ pool.apply({
     },
   ],
 })
+const hasMemoryFacts = params.has('saved-facts')
+if (hasMemoryFacts) {
+  const id = memoryFactRowId('demo', 'm-example')
+  pool.apply({
+    type: 'update',
+    rows: [
+      {
+        kind: 'memoryFact',
+        id,
+        value: {
+          id,
+          factId: 'm-example',
+          ownerUserId: 'demo',
+          scope: 'user',
+          tier: 'profile',
+          text: 'I prefer short summaries with links to the original files.',
+          saidByPerson: true,
+          createdAt: '2026-10-01T10:00:00Z',
+          reinforcedAtMs: Date.parse('2026-10-01T10:00:00Z'),
+          pinned: true,
+        } as never,
+      },
+    ],
+  })
+}
 const catalog: { machines: string[]; repositories: string[] } = { machines: [], repositories: [] }
 pool.sources.register(['settingsWindow', 'settingsCatalog', 'settingsRepository', 'preference'], {
   read(entity, id) {
@@ -291,11 +317,11 @@ export const useSettingsClient = () => client as never
 export const useSettingsTrpc = () => trpc
 export const useFeature = () => false
 export const useFeaturesState = () => ({
-  channel: 'edge',
+  channel: params.has('stable') ? 'stable' : 'edge',
   devMode: false,
   flags: FEATURES.map((flag) => ({
     ...flag,
-    listed: flag.visibility === 'stable' || flag.visibility === 'edge',
+    listed: flag.visibility === 'stable' || (!params.has('stable') && flag.visibility === 'edge'),
     enabled: false,
     locked: false,
   })),
@@ -599,7 +625,7 @@ window.fetch = (async (input: RequestInfo | URL) => {
     if (params.get('viewer') === 'error')
       return Response.json({ error: 'Unavailable' }, { status: 503 })
     return Response.json({
-      capabilities: { addMachine: true },
+      capabilities: { addMachine: true, hasMemoryFacts },
       sections: member ? [] : ['people', 'access', 'machines', 'instance', 'audit'],
     })
   }

@@ -34,6 +34,7 @@ async function fixture(path = ':memory:', hasImportGrant?: () => boolean) {
   registerAdminRoutes(app, () => ({
     mode: 'self-hosted',
     hasImportGrant,
+    hasMemoryFacts: (owner) => store.personMemory.hasFacts(owner),
     users: store.users,
     settings: store.settings,
     sessions: store.sessions,
@@ -82,6 +83,35 @@ async function seedSessions(f: Awaited<ReturnType<typeof fixture>>, size: number
 }
 
 describe('the server setup answer', () => {
+  it('reports saved memory only to the member who owns it', async () => {
+    const f = await fixture()
+    const member = await f.identity.addMember({ name: 'Member', email: 'member@example.com' })
+    const memory = async () =>
+      (await (await f.request('viewer', member)).json()).capabilities.hasMemoryFacts
+    expect(await memory()).toBeFalsy()
+    await f.store.personMemory.insertFact({
+      id: 'm-saved',
+      ownerUserId: member,
+      scope: 'user',
+      botId: '',
+      tier: 'profile',
+      text: 'Use plain text.',
+      normalized: 'use plain text',
+      saidByPerson: true,
+      learnedBySessionId: null,
+      learnedByName: null,
+      createdAt: new Date().toISOString(),
+      halfLifeMs: null,
+      reinforcedAtMs: Date.now(),
+      fadesAtMs: null,
+      pinned: false,
+    })
+    expect(await memory()).toBe(true)
+    expect(await f.viewer()).not.toHaveProperty('capabilities.hasMemoryFacts')
+    await f.store.personMemory.deleteFact('m-saved')
+    expect(await memory()).toBeFalsy()
+  })
+
   it('checks for a held import grant only for an administrator', async () => {
     const held = vi.fn(() => true)
     const f = await fixture(':memory:', held)
@@ -180,11 +210,11 @@ describe('setup statement counts', () => {
     },
   })
 
-  it('uses one bounded existence query, skips it after completion, and writes completion once', async () => {
-    await expectConstantStatements(pin(false), 4)
-    await expectConstantStatements(pin(true), 3)
+  it('bounds the owner lookup, skips the session lookup after setup and writes completion once', async () => {
+    await expectConstantStatements(pin(false), 5)
+    await expectConstantStatements(pin(true), 4)
     await expectConstantStatements(pin(false, true), 3)
-    await expectArmed(pin(false), 4, ({ store }) => {
+    await expectArmed(pin(false), 5, ({ store }) => {
       const read = store.sessions.hasAnySession.bind(store.sessions)
       const spy = vi.spyOn(store.sessions, 'hasAnySession').mockImplementation(async () => {
         for (const row of await store.sessions.loadSessions())

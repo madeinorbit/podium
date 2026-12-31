@@ -33,6 +33,7 @@ vi.mock('./readers', async (importOriginal) => ({
   useSettingsTab: () => storeState.settingsTab,
 }))
 vi.mock('@/lib/use-feature', () => ({
+  useFeaturesState: () => null,
   useFeature: () => false,
 }))
 vi.mock('@/lib/use-model-catalog', () => ({
