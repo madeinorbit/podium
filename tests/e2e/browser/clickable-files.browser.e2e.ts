@@ -152,7 +152,7 @@ test('native terminal: clicking a styled file path opens it in the editor; edit+
   await page.keyboard.press('Control+s')
 
   // A "Saved" toast confirms the write RPC succeeded...
-  await expect(page.getByText('Saved', { exact: false })).toBeVisible({ timeout: 10_000 })
+  await expect(page.getByText('Saved', { exact: true }).first()).toBeVisible({ timeout: 10_000 })
   // ...and the bytes must actually be on disk.
   await expect
     .poll(async () => await readFile(probeAbs, 'utf8').catch(() => ''), { timeout: 10_000 })
@@ -240,7 +240,7 @@ test('native terminal: each opened file is its own closeable tab in the strip', 
   await expect(page.locator('.cm-content')).toContainText('TAB_ONE', { timeout: 10_000 })
 
   // Close the tab via its × → it disappears from the strip.
-  await page.getByRole('button', { name: 'Close file' }).click()
+  await page.getByRole('button', { name: 'e2e_tab_one.txt' }).first().getByRole('button', { name: 'Close tab' }).click()
   await expect(page.getByRole('button', { name: 'e2e_tab_one.txt' })).toHaveCount(0)
 
   await rm(`${cwd}/e2e_tab_one.txt`, { force: true }).catch(() => {})
@@ -432,7 +432,7 @@ test('native terminal: a wrapped URL opens the FULL url in a NEW tab (not same w
   expect(popup!.url(), 'the full wrapped URL opened').toBe(url)
   // Podium itself was NOT navigated away — it opened in a separate tab (the PWA-safety fix).
   expect(page.url(), 'Podium stayed put (new tab, not same-window replace)').toContain(
-    'localhost:4317',
+    new URL(RELAY).host,
   )
   await popup!.close().catch(() => {})
 })
