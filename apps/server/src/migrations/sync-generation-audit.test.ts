@@ -269,6 +269,14 @@ const LATER_GENERATION_BUMPS: Readonly<Record<string, string>> = {
   '20261123165931_remove-draft-sync-engine': '20261123222422_reload-session-kinds-after-draft-sync',
 }
 
+/**
+ * Migrations that change records of kinds whose SCHEMA changed in the same build. A kind's token
+ * holds its schema (`kindTokens`), so every device loads the kind again without a generation bump.
+ */
+const RELOADED_BY_SCHEMA: Readonly<Record<string, { kinds: readonly string[]; field: string }>> = {
+  '20261231105727_last-sent-at': { kinds: ['issueUserState'], field: 'lastSentAt' },
+}
+
 /** Operational additions are audited without exempting any record-bearing rewrite. */
 const OPERATIONAL_ONLY = {
   '20261204180212_member-window-presence': {
@@ -330,7 +338,10 @@ describe('synced data migration generations', () => {
       const repair = DRIZZLE_MIGRATIONS.find(
         (candidate) => candidate.name === LATER_GENERATION_BUMPS[migration.name],
       )
-      const unchanged = new Set(UNCHANGED_KINDS[migration.name]?.kinds ?? [])
+      const unchanged = new Set([
+        ...(UNCHANGED_KINDS[migration.name]?.kinds ?? []),
+        ...(RELOADED_BY_SCHEMA[migration.name]?.kinds ?? []),
+      ])
       expect(
         missingBumps(`${migration.sql}\n${repair?.sql ?? ''}`).filter(
           (kind) => !unchanged.has(kind),
