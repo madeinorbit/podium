@@ -811,6 +811,7 @@ export const NOT_SERVER_PATHS: readonly { path: string; reason: string }[] = [
     path: 'packages/sync/src/outbox/',
     reason: 'the Outbox of a client app: the server builds no Outbox',
   },
+  { path: 'packages/sync/src/adapters/browser/', reason: 'the page signals of a client app' },
   { path: 'packages/sync/src/adapters/indexeddb/', reason: 'the web storage of a client app' },
   {
     path: 'packages/sync/src/adapters/mobile-sqlite/',

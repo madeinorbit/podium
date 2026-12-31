@@ -1064,6 +1064,12 @@ export const PROCESS_STATE: readonly ProcessStateEntry[] = [
   ),
   // --- packages/sync ---
   nothing(
+    `${P}sync/src/adapters/browser/page-transactions.ts`,
+    'ofThisPage',
+    'the browser page',
+    "a client app page's one transaction guard; undefined without a window, so never set on the server",
+  ),
+  nothing(
     `${P}sync/src/adapters/sqlite/prepared.ts`,
     'definitions',
     'definition site',

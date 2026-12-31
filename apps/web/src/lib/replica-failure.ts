@@ -170,6 +170,14 @@ export function describeReplicaFailure(
           'Podium keeps your board in the browser’s own database, and this browser refused to open it. Private browsing, a full disk, or a blocked site-data setting will each do that; a normal window, or clearing space, usually settles it.',
         fields: [target, { label: 'Store', value: 'IndexedDB', tone: 'fault' }],
       }
+    case 'replica-busy':
+      return {
+        eyebrow: 'Storage / in use',
+        headline: 'Another Podium page\nis holding the store.',
+        prose:
+          'Podium keeps your board in the browser’s own database, and a page of Podium you left earlier has not let go of it. Close this tab and any other Podium tab, then open Podium in a new one. Changes that were waiting to be sent are still stored.',
+        fields: [target, { label: 'Store', value: 'IndexedDB', tone: 'fault' }],
+      }
     default:
       return {
         eyebrow: 'Interface / stopped',

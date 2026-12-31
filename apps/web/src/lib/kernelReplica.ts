@@ -19,7 +19,7 @@ import {
   type TranscriptIdbKeyRange,
 } from '@podium/client-core/transcript-store'
 import { createLogger } from '@podium/logger'
-import { browserMemorySignals } from '@podium/sync/adapters/browser'
+import { browserMemorySignals, browserPageTransactions } from '@podium/sync/adapters/browser'
 import {
   type IdbFactoryLike,
   IndexedDbSyncStore,
@@ -65,6 +65,7 @@ export function webTranscriptDatabases(
         factory: factory as unknown as TranscriptIdbFactory,
         keyRange,
         databaseName: transcriptDatabaseName(principal),
+        pageTransactions: browserPageTransactions(),
       }),
     erase: (principal) => eraseTranscriptDatabase(principal, factory),
   }
@@ -161,6 +162,7 @@ export async function openKernelAssembly(
         keyRange: options.factory === undefined ? globalThis.IDBKeyRange : undefined,
         databaseName,
         retainEntity: retainReplicaEntity,
+        pageTransactions: browserPageTransactions(),
         onDegraded,
         onSchemaUpgrade: (event) => log.info('client storage schema upgraded', event),
       })

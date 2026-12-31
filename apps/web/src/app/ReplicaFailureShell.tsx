@@ -14,6 +14,7 @@ const SIGNED_IN_FAILURES: ReadonlySet<ReplicaFailure['kind']> = new Set([
   'boot-stalled',
   'sync-invalid',
   'replica-blocked',
+  'replica-busy',
   'server-starting',
   'unknown',
 ])

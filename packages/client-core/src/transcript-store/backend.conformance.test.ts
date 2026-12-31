@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { PageTransactions } from '@podium/sync/adapters/browser'
 import type { SqlDatabaseLike } from '@podium/sync/adapters/mobile-sqlite'
 import { IDBFactory, IDBIndex, IDBKeyRange } from 'fake-indexeddb'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -86,11 +87,7 @@ it('reads each IndexedDB page in one bounded request without cursor steps', asyn
   const rows = [row('a', -10), row('b', 0), row('c', 0.5), row('d', 100)]
   await backend.commit('chat', { upsert: rows })
   await backend.commit('other', { upsert: [row('e', 200)] })
-  type GetAllRecords = (options: {
-    query?: unknown
-    direction?: string
-    count?: number
-  }) => unknown
+  type GetAllRecords = (options: { query?: unknown; direction?: string; count?: number }) => unknown
   const batch = vi.spyOn(
     IDBIndex.prototype as unknown as { getAllRecords: GetAllRecords },
     'getAllRecords',
@@ -164,5 +161,39 @@ describe.each(backends)('transcript backend conformance: %s', (_name, open) => {
     expect(await backend.messages('one', undefined, 5)).toEqual([])
     expect(await backend.messages('two', undefined, 5)).toHaveLength(1)
     await backend.erase()
+  })
+})
+
+describe('indexeddb on a page kept in the back/forward cache (POD-9596)', () => {
+  it('ends its write when the page is left and makes it when the page is shown', async () => {
+    let page = { kept: (): void => {}, shown: (): void => {} }
+    const init = {
+      factory: new IDBFactory() as never,
+      keyRange: IDBKeyRange as never,
+      databaseName: 'podium-transcripts:kept',
+    }
+    const left = await openIndexedDbTranscriptBackend({
+      ...init,
+      pageTransactions: new PageTransactions({
+        subscribe: (listener) => {
+          page = listener
+        },
+      }),
+    })
+    let saved = false
+    const write = left
+      .commit('c1', { upsert: [{ id: 'm1', seq: 1, json: '{}' }], savedAt: 1 })
+      .then(() => {
+        saved = true
+      })
+    page.kept()
+    const next = await openIndexedDbTranscriptBackend(init)
+    expect(await next.chats()).toEqual([])
+    expect(saved).toBe(false)
+    page.shown()
+    await write
+    expect(await next.messages('c1', undefined, 10)).toHaveLength(1)
+    left.close()
+    next.close()
   })
 })

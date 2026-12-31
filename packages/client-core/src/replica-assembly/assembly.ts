@@ -586,7 +586,10 @@ export async function openReplicaAssembly<T extends ReplicaDataStore>(
 
 function storageFailure(error: unknown): ReplicaGateError {
   return new ReplicaGateError(error instanceof Error ? error.message : String(error), {
-    kind: 'replica-blocked',
+    kind:
+      (error as { name?: unknown } | null)?.name === 'IndexedDbBusyError'
+        ? 'replica-busy'
+        : 'replica-blocked',
   })
 }
 
