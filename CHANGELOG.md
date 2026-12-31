@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Claude's short progress updates** show in the chat again.
 - **Large screenshots** no longer cut off a Claude chat without an error.
 - **Messages to Claude** are no longer marked as unconfirmed although they arrived, and are never typed into one of its open questions, which could compact the conversation.
+- **Starting a task while an agent creates one** in the same project no longer fails.
 - **A link to a chat** opens that chat, also when another one was open before.
 - **Stop right after sending** stops the agent. Before, the chat could look stopped while the agent worked on.
 - **Continue and auto-continue** work again for a terminal session that stopped on an error.
