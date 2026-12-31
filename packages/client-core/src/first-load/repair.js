@@ -37,7 +37,8 @@
           await response.arrayBuffer()
           return true
         }
-        if (response.status !== 408 && response.status !== 429 && response.status < 500) return false
+        if (response.status !== 408 && response.status !== 429 && response.status < 500)
+          return false
         const seconds = Number(response.headers.get('retry-after'))
         if (wait !== undefined && seconds > 0) {
           wait = Math.max(wait, Math.min(seconds * 1000, LONGEST_PAUSE))
