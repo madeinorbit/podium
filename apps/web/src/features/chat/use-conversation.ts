@@ -23,6 +23,7 @@ import { chatItemMessage } from '@podium/client-graph/chat-context'
 import { here, omitGone } from '@podium/client-graph/lookup'
 import { currentMessageRecord, ingestMessageRecords } from '@podium/client-graph/message-models'
 import type { SessionModel } from '@podium/client-graph/models'
+import { stopTurn } from '@podium/client-graph/write/stop-turn'
 import { lazy } from '@podium/mobx-helpers'
 import { asMutationId, type SessionId } from '@podium/model/browser'
 import { actionBound, compareShallow, observable, reaction } from 'mobx'
@@ -264,16 +265,16 @@ export function createWebConversation(
         optimisticSendCeilingMs: OPTIMISTIC_SEND_CEILING_MS,
         optimisticDismissOffer: false,
         dismissOffer: (at) => commands.issues.dismissOffer(sessionId, at),
-        interrupt: async (messageId) => {
-          // A `session.interrupt` record naming the turn on screen (POD-6397):
-          // a late Stop never reaches the next turn, and every device shows
-          // Interrupting… (then Kill, if the turn runs on) from the record.
-          const turn = conversation.session?.turnStartedAt
-          await commands.sessions.interrupt(sessionId, {
-            ...(turn !== undefined ? { turn } : {}),
-            ...(messageId ? { messageId } : {}),
-          })
-        },
+        // A `session.interrupt` record (POD-6397): every device shows
+        // Interrupting… (then Kill, if the turn runs on) from it.
+        interrupt: async (messageId) =>
+          await stopTurn(
+            pool,
+            commands.sessions.interrupt,
+            conversation.session,
+            sessionId,
+            messageId,
+          ),
         deliver: async (turn) => {
           conversation.rememberPrompt(turn.text)
           if (!conversation.ready) throw new Error('Conversation context is loading.')

@@ -9,7 +9,15 @@
  * command end maps to the record is `sessionInterruptStatus.outcome`, tested in the protocol.
  */
 
-import { asSessionId, mintDeviceId, SESSION_INTERRUPT_KIND, type SessionId } from '@podium/model'
+import {
+  asSessionId,
+  asThreadId,
+  asUserId,
+  firstAdminMemberId,
+  mintDeviceId,
+  SESSION_INTERRUPT_KIND,
+  type SessionId,
+} from '@podium/model'
 import type { ControlMessage, MachineCommandMessage } from '@podium/protocol/daemon'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -327,6 +335,77 @@ describe("the stop's work on rows, in the create's unit of work", () => {
     ).toEqual([rowId])
     // The stop itself did not pull it back yet: its record does not say so.
     expect((await effectOf(o, id))?.result ?? null).toBeNull()
+  })
+
+  describe('the message just sent (POD-9602)', () => {
+    /** A message to the session in the ledger; `row`: also queued, and its machine had it. */
+    async function message(o: Oracle, sessionId: SessionId, by: 'me' | 'another', row: boolean) {
+      const id = `msg_stop_${++rowSeq}`
+      const me = firstAdminMemberId()
+      const user = by === 'me' ? me : asUserId('mem_another')
+      await o.store.messages.addMessage(fixtureWriteScope(), {
+        id,
+        threadId: asThreadId(id),
+        inReplyTo: null,
+        fromKind: 'operator',
+        fromSession: null,
+        fromIssue: null,
+        attribution: { actor: { kind: 'user', id: user }, onBehalfOf: user },
+        toKind: 'session',
+        toId: sessionId,
+        kind: 'message',
+        urgency: 'next-turn',
+        lifecycle: 'wait',
+        body: 'stop this',
+        expiresAt: null,
+        createdAt: T0,
+        deliveryStatus: 'stored',
+        deliveredAt: null,
+        deliveredTo: null,
+        ackedBy: null,
+        hop: 0,
+        clampedFrom: null,
+        remindedAt: null,
+        expectsResponse: false,
+      })
+      await o.store.messages.markDispatched(fixtureWriteScope(), id, sessionId, T0)
+      await o.store.messages.markTyping(fixtureWriteScope(), id)
+      if (row) {
+        await o.store.sync.enqueueMessage({
+          id,
+          sessionId,
+          text: 'stop this',
+          queuedAt: rowSeq,
+          sourceMessageId: id,
+        })
+        await o.store.sync.bumpQueuedAttempts(id)
+      }
+      return id
+    }
+    const bodyOf = async (o: Oracle, id: string) =>
+      (await getMachineCommand(o.store, commandIdOfEffect(id)))?.body
+
+    it('goes to the machine with the stop, and whether the server still queues it', async () => {
+      const o = await makeOracle({ machineCommandMark: false })
+      const sessionId = await liveSession(o)
+      const running = await message(o, sessionId, 'me', false)
+      const first = await interrupt(o, sessionId, { turn: T0, messageId: running })
+      expect(await bodyOf(o, first)).toMatchObject({ turn: T0, rowId: running })
+      expect(await bodyOf(o, first)).not.toHaveProperty('queued')
+
+      const held = await message(o, sessionId, 'me', true)
+      const second = await interrupt(o, sessionId, { turn: T0, messageId: held })
+      expect(await bodyOf(o, second)).toMatchObject({ turn: T0, rowId: held, queued: true })
+    })
+
+    it("another person's message is not named: the turn it opened is not this person's", async () => {
+      const o = await makeOracle({ machineCommandMark: false })
+      const sessionId = await liveSession(o)
+      const theirs = await message(o, sessionId, 'another', false)
+      const id = await interrupt(o, sessionId, { turn: T0, messageId: theirs })
+      expect(await bodyOf(o, id)).toMatchObject({ turn: T0 })
+      expect(await bodyOf(o, id)).not.toHaveProperty('rowId')
+    })
   })
 
   it('a stop for a named turn leaves the queue alone: its head may be the next turn', async () => {

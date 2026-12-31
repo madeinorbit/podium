@@ -35635,36 +35635,36 @@
       "rule": "reader-summary",
       "tokens": "73ef294c6129cac466f29d0b83fe0f8f577a66cc1f1ed432e11b5df65511ac7f",
       "gate": [
-        "??:d80c081dc4d70b8a85a3c6f6335e12ffddb1fc21fd6bc982ef124d9b4f067c60"
+        "??:b5a0de0ac022bc7b410b82f54c2b6298dc6c46e9201d8b0e6e544bad7ff9f150"
       ],
       "origin": [
         "571d643e56951ba67e1dccf71daf6c377a3fd78430a5ab217513636e377b9891"
       ],
-      "fingerprint": "4e153188439e1b9a3bc52891bbca002573048c3734cac06da5147627c35c6ba2",
+      "fingerprint": "fa2d123b798d742d3078d6adaa0673e3660bce961e9b20e4ff74f22c54d36c61",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5872",
       "trigger": "Initialize or refresh one open conversation’s existing message-record port.",
       "bound": "The addressed noticeSession membership only; no new numeric cap on held notices or records is asserted.",
-      "reason": "The existing snapshot and row-version subscription moved from a manual computed to a lazy service field. Collection ownership and work are preserved; transcript refresh and subscription redesign belongs to POD-5800. Predecessor: 5a80f4115b2dbeb6ff8b12905e2a116be7defbfb9ca7b491a74d8368f6488b55. POD-2304 retains the displayed turn boundary through an addressed callback; unrelated collection ownership and classifications are unchanged. Predecessor: 52b1428c198e0a4d9caae68a8dbe399b9648052a248cbadea6bee09fcbcb24ba. Predecessor: 49d2cc3aa158194d0844119f9c3deaf2a12a95b37a5e606f54bacbbd932f992b (POD-6397: the conversation's Stop writes a turn-scoped effect record through the store; collection demand is unchanged). Predecessor: 9a0b429be4417f397150e675cb56fa20e25197252b07b91e643794f402be3dba. POD-6682 moved the command or transport home; its collection strategy is unchanged. Removal updates source evidence only; predecessor d80dbd83101420e6ede8e83db3d924e3da7f558e58ba473075513bd4f9a07d67. Predecessor: 1de3efcf3e9c93ad58ecd42d6aad7ece4539c44de9bea76e13d65b943763fe29. POD-8253 removes the internal headless session path; this retained scan keeps its collection demand and classification.",
+      "reason": "The existing snapshot and row-version subscription moved from a manual computed to a lazy service field. Collection ownership and work are preserved; transcript refresh and subscription redesign belongs to POD-5800. Predecessor: 5a80f4115b2dbeb6ff8b12905e2a116be7defbfb9ca7b491a74d8368f6488b55. POD-2304 retains the displayed turn boundary through an addressed callback; unrelated collection ownership and classifications are unchanged. Predecessor: 52b1428c198e0a4d9caae68a8dbe399b9648052a248cbadea6bee09fcbcb24ba. Predecessor: 49d2cc3aa158194d0844119f9c3deaf2a12a95b37a5e606f54bacbbd932f992b (POD-6397: the conversation's Stop writes a turn-scoped effect record through the store; collection demand is unchanged). Predecessor: 9a0b429be4417f397150e675cb56fa20e25197252b07b91e643794f402be3dba. POD-6682 moved the command or transport home; its collection strategy is unchanged. Removal updates source evidence only; predecessor d80dbd83101420e6ede8e83db3d924e3da7f558e58ba473075513bd4f9a07d67. Predecessor: 1de3efcf3e9c93ad58ecd42d6aad7ece4539c44de9bea76e13d65b943763fe29. POD-8253 removes the internal headless session path; this retained scan keeps its collection demand and classification. Predecessor: 4e153188439e1b9a3bc52891bbca002573048c3734cac06da5147627c35c6ba2 (POD-9602: a Stop goes through the shared stopTurn and answers once its record ended; collection demand is unchanged).",
       "guard": "ChatView.test.tsx and conversation-service.parity.test.ts preserve delivery and record answers; exact fingerprint and multiplicity remain enforced. This entry does not claim a repaired collection bound."
     },
     {
       "file": "apps/web/src/features/chat/use-conversation.ts",
       "holder": "createWebConversation/sends/records/subscribe/callback/reaction:callback",
       "rule": "consume:map",
-      "tokens": "7a15648e19b83a5a96f252ad0e816a69a43498ce416944fdd7cb15f01dce61f0",
+      "tokens": "a75a56173ab8ae637a561c0e016c70fdf4730f010a14c5764cc745095eca26c8",
       "gate": [],
       "origin": [
         "237716a431f264a10102d3c70e82cd783ef11ce2f82526bcb0e1e9d521a0972f"
       ],
-      "fingerprint": "c87e8cbd55d5b9874c0076e73f3078dcd4182a2556622521e7f6cc8c9faa4f35",
+      "fingerprint": "f806f3ffc41646a706bebaad75f76fa2243002d3a90907b6c696b2d0ebef91ba",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5872",
       "trigger": "Initialize or refresh one open conversation’s existing message-record port.",
       "bound": "The addressed noticeSession membership only; no new numeric cap on held notices or records is asserted.",
-      "reason": "The existing snapshot and row-version subscription moved from a manual computed to a lazy service field. Collection ownership and work are preserved; transcript refresh and subscription redesign belongs to POD-5800. Predecessor: 51c998ca196a9a6c243e1bbe5d981eabc11baa7e3cef40d3f3e29834b5c00df1. POD-2304 retains the displayed turn boundary through an addressed callback; unrelated collection ownership and classifications are unchanged. Predecessor: f7ccab7429b608e010b0a2ef8b453da51946e2cd458267fbbefbe008d438ad14. Predecessor: 64f36fb1c70946bf326a85986d85559cc948d79ae6412f624999b59fc8a6e077 (POD-6397: the conversation's Stop writes a turn-scoped effect record through the store; collection demand is unchanged). Predecessor: 30b5b60f9286a3af0abde779479547903c4c5e87995141d67a630334172b3de8. POD-6682 moved the command or transport home; its collection strategy is unchanged. Removal updates source evidence only; predecessor 9e5f8824fd618c513a0e487780f492a4913c6e5b79ec4af56630478c32bd09fa. Predecessor: 0eb04fdefbab83c81bd84a49c4472f2b54580ef6f48b8c289702d7dc7a4bf88b. POD-8253 removes the internal headless session path; this retained scan keeps its collection demand and classification.",
+      "reason": "The existing snapshot and row-version subscription moved from a manual computed to a lazy service field. Collection ownership and work are preserved; transcript refresh and subscription redesign belongs to POD-5800. Predecessor: 51c998ca196a9a6c243e1bbe5d981eabc11baa7e3cef40d3f3e29834b5c00df1. POD-2304 retains the displayed turn boundary through an addressed callback; unrelated collection ownership and classifications are unchanged. Predecessor: f7ccab7429b608e010b0a2ef8b453da51946e2cd458267fbbefbe008d438ad14. Predecessor: 64f36fb1c70946bf326a85986d85559cc948d79ae6412f624999b59fc8a6e077 (POD-6397: the conversation's Stop writes a turn-scoped effect record through the store; collection demand is unchanged). Predecessor: 30b5b60f9286a3af0abde779479547903c4c5e87995141d67a630334172b3de8. POD-6682 moved the command or transport home; its collection strategy is unchanged. Removal updates source evidence only; predecessor 9e5f8824fd618c513a0e487780f492a4913c6e5b79ec4af56630478c32bd09fa. Predecessor: 0eb04fdefbab83c81bd84a49c4472f2b54580ef6f48b8c289702d7dc7a4bf88b. POD-8253 removes the internal headless session path; this retained scan keeps its collection demand and classification. Predecessor: c87e8cbd55d5b9874c0076e73f3078dcd4182a2556622521e7f6cc8c9faa4f35 (POD-9602: a Stop goes through the shared stopTurn and answers once its record ended; collection demand is unchanged).",
       "guard": "ChatView.test.tsx and conversation-service.parity.test.ts preserve delivery and record answers; exact fingerprint and multiplicity remain enforced. This entry does not claim a repaired collection bound."
     },
     {
@@ -35689,19 +35689,55 @@
       "file": "apps/web/src/features/chat/use-conversation.ts",
       "holder": "useConversation/conversation/useOwnedConversation:callback",
       "rule": "reader-summary",
-      "tokens": "dce6899daa342873da34f6728acbf5d57c73f1793c94310ce2b2169ee8e98db8",
+      "tokens": "5528fb3520658be52f28cdb9d665a7eccf7544fbaf397f017d4aaaa3a7dde553",
       "gate": [],
       "origin": [
         "b279be7dc67d756b5fbf2245dde03c772c01716513259bdacfbb0774291eb296"
       ],
-      "fingerprint": "ae63ab2df231c25e361ab2675c74ba29c612d5e114958d31f5ee9a552dc13768",
+      "fingerprint": "ed8e74e8297a977a13fc2152e3113af51af9cfadba3a059a016e66ae412af40c",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Acquire a web conversation through the shared React lifecycle hook.",
       "bound": "One session identity is acquired; initialization may restore all held sends for that session and has no new collection cap.",
-      "reason": "The web Conversation migration moves ownership and preserves existing collection-taint debt; this record makes no claim that generic context construction or delivery is bounded. POD-5872: Record facts now come from shared models and the remaining machinery is a warm service read through a per-opening view model; existing collection demand is unchanged. Predecessor: cec908acc386d397ab1e0e27148d4eef65403317848ae5fba7c5a9f407312c52. Predecessor: a711a0ea1c6fc8be0a850e43345510cc896125b94d7642d558ebdc94c911b25b. POD-2257: Native first prompts adopt their existing server record; factory ownership and collection origins, gates and multiplicity are unchanged. Predecessor: 6bf0589d085f9a2ae626946d642e2188f1b14ffb9b705c712a8f7d5964f0bba9. POD-2304 retains the displayed turn boundary through an addressed callback; unrelated collection ownership and classifications are unchanged. Predecessor: 86b228537a5884c5559cd0d342fd4b8097a36d03dc20f05c90c5cf97fefb4884. Predecessor: c3a1782fed8024a994b04bd279e3949551e21658cd906a4c34d4f367322b4e2b (POD-6397: the conversation's Stop writes a turn-scoped effect record through the store; collection demand is unchanged). Predecessor: 611695d441a274f4bbcb5c1cc7df3cc1ed5247bc67281068ec04ddf42e802bf4. POD-6682 moved the command or transport home; its collection strategy is unchanged. Removal updates source evidence only; predecessor bb69ab38a51cdafc4b141503d4555cd9db7ea70571815c85ec82b8dc8148578f. Predecessor: 191bf79d0ecf365eb2cb4f37bac39024044d5d2a503963571d767139832147d8. POD-8253 removes the internal headless session path; this retained scan keeps its collection demand and classification. Predecessor: 9614f1e181f7eb71105d7f4c365edc1e29a6ef3cd2ae062ed4d1a3d766ed7dbc. POD-8253 consolidates equivalent session ownership relations; this retained operation preserves its classification, demand and safeguards.",
+      "reason": "The web Conversation migration moves ownership and preserves existing collection-taint debt; this record makes no claim that generic context construction or delivery is bounded. POD-5872: Record facts now come from shared models and the remaining machinery is a warm service read through a per-opening view model; existing collection demand is unchanged. Predecessor: cec908acc386d397ab1e0e27148d4eef65403317848ae5fba7c5a9f407312c52. Predecessor: a711a0ea1c6fc8be0a850e43345510cc896125b94d7642d558ebdc94c911b25b. POD-2257: Native first prompts adopt their existing server record; factory ownership and collection origins, gates and multiplicity are unchanged. Predecessor: 6bf0589d085f9a2ae626946d642e2188f1b14ffb9b705c712a8f7d5964f0bba9. POD-2304 retains the displayed turn boundary through an addressed callback; unrelated collection ownership and classifications are unchanged. Predecessor: 86b228537a5884c5559cd0d342fd4b8097a36d03dc20f05c90c5cf97fefb4884. Predecessor: c3a1782fed8024a994b04bd279e3949551e21658cd906a4c34d4f367322b4e2b (POD-6397: the conversation's Stop writes a turn-scoped effect record through the store; collection demand is unchanged). Predecessor: 611695d441a274f4bbcb5c1cc7df3cc1ed5247bc67281068ec04ddf42e802bf4. POD-6682 moved the command or transport home; its collection strategy is unchanged. Removal updates source evidence only; predecessor bb69ab38a51cdafc4b141503d4555cd9db7ea70571815c85ec82b8dc8148578f. Predecessor: 191bf79d0ecf365eb2cb4f37bac39024044d5d2a503963571d767139832147d8. POD-8253 removes the internal headless session path; this retained scan keeps its collection demand and classification. Predecessor: 9614f1e181f7eb71105d7f4c365edc1e29a6ef3cd2ae062ed4d1a3d766ed7dbc. POD-8253 consolidates equivalent session ownership relations; this retained operation preserves its classification, demand and safeguards. Predecessor: ae63ab2df231c25e361ab2675c74ba29c612d5e114958d31f5ee9a552dc13768 (POD-9602: a Stop goes through the shared stopTurn and answers once its record ended; collection demand is unchanged).",
       "guard": "Exact fingerprint and multiplicity remain enforced. conversation-renders.test.tsx and conversation-sends.optimistic.test.ts cover migrated observation and delivery behavior, not a new collection bound."
+    },
+    {
+      "file": "apps/web/src/features/chat/use-conversation.ts",
+      "holder": "createWebConversation/sends/interrupt/callback",
+      "rule": "helper-consumer",
+      "tokens": "716a5917947f4546e60bef631ae794199ac3382b4a5ca0ed1c676b97a88eb85c",
+      "gate": [],
+      "origin": [
+        "08af3cf92c18b1c02f1ea5f40f9938e2e985821524bf83fa8ea136ee698231ca"
+      ],
+      "fingerprint": "243442ae1ae8fe336a170fbe6dfaebeccb591045c7314a2d51cf5c7454ae6ced",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9602",
+      "trigger": "A person presses Stop in one open conversation.",
+      "bound": "One effect record, read by the id the press minted; the wait observes that record alone and ends with it or after 60 s.",
+      "reason": "The origin is the name of the command module (`sessions`), whose interrupt function is handed over and called once. No session, message or effect collection is read.",
+      "guard": "await-effect.pool.test.ts covers the wait and stopTurn over the real pool; exact fingerprint and multiplicity remain enforced."
+    },
+    {
+      "file": "apps/web/src/features/chat/use-conversation.ts",
+      "holder": "createWebConversation/sends/interrupt/callback",
+      "rule": "reader-summary",
+      "tokens": "050c4497a897567ccc43e48ec3ccb6160e7fd77b41cae102ad575ab5e9721ea7",
+      "gate": [],
+      "origin": [
+        "08af3cf92c18b1c02f1ea5f40f9938e2e985821524bf83fa8ea136ee698231ca"
+      ],
+      "fingerprint": "58eb550adc168256618c46e9df4647533fdfd925f60d4bec1b7e7d0c6a339be3",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9602",
+      "trigger": "A person presses Stop in one open conversation.",
+      "bound": "One effect record, read by the id the press minted; the wait observes that record alone and ends with it or after 60 s.",
+      "reason": "The origin is the name of the command module (`sessions`), whose interrupt function is handed over and called once. No session, message or effect collection is read.",
+      "guard": "await-effect.pool.test.ts covers the wait and stopTurn over the real pool; exact fingerprint and multiplicity remain enforced."
     },
     {
       "file": "apps/web/src/features/issues/IssuePage.tsx",
@@ -36010,28 +36046,28 @@
       "file": "apps/mobile/src/components/SessionConversation.tsx",
       "holder": "SessionConversation/view",
       "rule": "reader-summary",
-      "tokens": "17f6b4c40aa4cfab475fd194112be55fcc459018abc53b7faa96bf96f133dde3",
+      "tokens": "31f43d6efa5c75a16a18f6f28c8bfc6e96d1a4d55b5d41bff2b401229efb39c7",
       "gate": [],
       "origin": [
         "01bc046016bbf377e496d465d36912b2c2924960776bceb066e614ab61d89d66",
         "01d3cdab485a378a7d0087afd40b8874ca415e1dc0b7e0c8c641030742c2c48d",
         "1cd4053d398ed704bfe3e793727a1586b98031b2e384d885599c6d7dc53a8e81",
+        "371b98fd47f3e1c5b5b067280ccb9a6f8d62c96b6da0af92320389342726a197",
         "3b19f43357c3b801cf8917e2dbcfc994674c4172259ebf6bce1def2e64963c67",
         "69927ca566d7609cfeec60401e647f31eeaad7fd4b2baa651e04a7eeb5a26f72",
         "7ee8da8333af2f9f9835134fd9bc3522f70287fbec56448b572e968b05661ab0",
         "8b564b04757e7a8f997c97830df172afbeebcf5c5ac6e32742487b1a59c3dfed",
         "a56f2c908dde0c59325a9fa092c5593165e2181489b27e32183fb048ea7dcd7b",
         "d9134898641d7ca5cc9e5d615192efe8ee861529389167f3425db9fb440aa8c9",
-        "ed798476af292488bc9fd30f60f85ef0d4dcbbe684e34615c39abe7718e65e56",
         "f83b9e24b8214e18c8e730dcc5462fa189afecadbb46197db8f288a8389b301f"
       ],
-      "fingerprint": "1252a35303fac713185874a211453f9dc2827c60e8c342b213b78b413d306aff",
+      "fingerprint": "bf0e6ef8887271ef0e267f63baa74df6139410e1dfa82e5ccf235f391b1e3387",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-2392",
       "trigger": "Opening the addressed session chat or its task offer summary.",
       "bound": "One owner-cached conversation and one local view per mounted reader, keyed by the explicit session ID; no catalogue enumeration in either wrapper.",
-      "reason": "Both callers borrow the extracted existing conversation factory. The send/interrupt and record-ingestion paths remain individually tracked; this wrapper does not repair their separate debt. POD-2450 P2 correction: current native question selection reuses addressed interaction membership and one question payload; classifications, multiplicities, owners and inherited collection debt are retained. POD-2450 lifecycle correction: native paired results retire pending slots again; the former live-selection callback and history-supersession helper are removed. Existing classifications, owners, multiplicities and collection-work debt are retained. Predecessor: 309eec84f89b7f4657d01c52b58eb9f195135a1324f68f5885a64bcb512f370c. POD-2591 changes the attachment hook or initial-prompt reconciliation; classification and bound are unchanged. POD-2616 replaces the screen-owned recognition wait with shared conversation activation; classification, bound and inherited collection debt are unchanged. Predecessor: 0be80579c7b611f689572c84e6949c7fdd628a73fe6402fac8c042263f78e8c4. Removal updates source evidence only; predecessor f0e83b0bbf9162ef6be225a7bb009c42688062f9ed7d92492f13202d02233595. Predecessor: 7acc40ab2be2cf9099134f1122ed9774e4b393577791332877b0a0cce68f2249. POD-8253 removes the internal headless session path; this retained scan keeps its collection demand and classification.",
+      "reason": "Both callers borrow the extracted existing conversation factory. The send/interrupt and record-ingestion paths remain individually tracked; this wrapper does not repair their separate debt. POD-2450 P2 correction: current native question selection reuses addressed interaction membership and one question payload; classifications, multiplicities, owners and inherited collection debt are retained. POD-2450 lifecycle correction: native paired results retire pending slots again; the former live-selection callback and history-supersession helper are removed. Existing classifications, owners, multiplicities and collection-work debt are retained. Predecessor: 309eec84f89b7f4657d01c52b58eb9f195135a1324f68f5885a64bcb512f370c. POD-2591 changes the attachment hook or initial-prompt reconciliation; classification and bound are unchanged. POD-2616 replaces the screen-owned recognition wait with shared conversation activation; classification, bound and inherited collection debt are unchanged. Predecessor: 0be80579c7b611f689572c84e6949c7fdd628a73fe6402fac8c042263f78e8c4. Removal updates source evidence only; predecessor f0e83b0bbf9162ef6be225a7bb009c42688062f9ed7d92492f13202d02233595. Predecessor: 7acc40ab2be2cf9099134f1122ed9774e4b393577791332877b0a0cce68f2249. POD-8253 removes the internal headless session path; this retained scan keeps its collection demand and classification. Predecessor: 1252a35303fac713185874a211453f9dc2827c60e8c342b213b78b413d306aff (POD-9602: a Stop goes through the shared stopTurn and answers once its record ended; collection demand is unchanged).",
       "guard": "SessionConversation draft-isolation and stop tests preserve addressed rendering at 1x/4x; TaskSummary.offer tests cover captured session/offer identity and the real shared Sends dismissal/failure flow."
     },
     {
@@ -36077,18 +36113,20 @@
       "file": "apps/mobile/src/components/SessionConversation.tsx",
       "holder": "useSessionConversation/model/useConversation:callback/sends/interrupt/callback",
       "rule": "helper-consumer",
-      "tokens": "8aed92a438a41d4857409d4a4999b3ad645de432a5024bec0a4cada46e419525",
-      "gate": [],
-      "origin": [
-        "ed798476af292488bc9fd30f60f85ef0d4dcbbe684e34615c39abe7718e65e56"
+      "tokens": "257e7f8bd622b5e42148079334d87dd2941e54c56c8535067c953341661c05df",
+      "gate": [
+        "exit:then:3897776c72fcd22131898b34dd9b1a71e1d9d57cd0183aaa0072afd75db56ff3"
       ],
-      "fingerprint": "3ae2710bef25e2a5f13f4bdd2702cd2c61e286186c91518464cd255a85bdad36",
+      "origin": [
+        "371b98fd47f3e1c5b5b067280ccb9a6f8d62c96b6da0af92320389342726a197"
+      ],
+      "fingerprint": "b66d4e4b405630684416ccd28e7e592a3aa212b3f2cb84f3a0fafa698210a22e",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of useSessionConversation/model/useConversation:callback/sends/interrupt/callback",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: faf023c7278a54feed5ebca9887ea65f5484f0b7a16e526d086a238ea8046f10.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: faf023c7278a54feed5ebca9887ea65f5484f0b7a16e526d086a238ea8046f10. Predecessor: 3ae2710bef25e2a5f13f4bdd2702cd2c61e286186c91518464cd255a85bdad36 (POD-9602: a Stop goes through the shared stopTurn and answers once its record ended; collection demand is unchanged).",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -36128,6 +36166,26 @@
       "bound": "Constant work: the per-user chat history store is created once and handed on by reference; no transcript collection is read or iterated at this site.",
       "reason": "The scan follows transcript-named ports (TranscriptStore, the replica's transcripts cache) through composition and erase wiring; nothing here enumerates messages. POD-6682 moved the command or transport home; its collection strategy is unchanged. Same tokens as 099b4e9c4f249ce9d65498bf6be4f4213b93072da9178c13a541943644e13e44.",
       "guard": "assembly.test.ts \"chat history database (POD-5801)\" opens one database per user and erases it on sign-out; transcript-log.stored.test.ts drives the wired cache end to end."
+    },
+    {
+      "file": "apps/mobile/src/components/SessionConversation.tsx",
+      "holder": "useSessionConversation/model/useConversation:callback/sends/interrupt/callback",
+      "rule": "reader-summary",
+      "tokens": "57a96ad7a7d59d4cae4cfb1e8d3e6ae7577cdaacf6312f01b7c6251e36b57fcd",
+      "gate": [
+        "exit:then:3897776c72fcd22131898b34dd9b1a71e1d9d57cd0183aaa0072afd75db56ff3"
+      ],
+      "origin": [
+        "371b98fd47f3e1c5b5b067280ccb9a6f8d62c96b6da0af92320389342726a197"
+      ],
+      "fingerprint": "3b3753d665bc083f1a3f22eff4f1beaa9cbd3a05fad29d5dc9f08444b7c42641",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9602",
+      "trigger": "A person presses Stop in one open conversation.",
+      "bound": "One effect record, read by the id the press minted; the wait observes that record alone and ends with it or after 60 s.",
+      "reason": "The origin is the name of the command module (`sessions`), whose interrupt function is handed over and called once. No session, message or effect collection is read.",
+      "guard": "await-effect.pool.test.ts covers the wait and stopTurn over the real pool; exact fingerprint and multiplicity remain enforced."
     },
     {
       "file": "apps/mobile/src/lib/answer-session.ts",
@@ -37539,6 +37597,118 @@
       "bound": "No cardinality bound is newly claimed for this transitive collection path.",
       "reason": "POD-6682 exposes this existing command/helper path through explicit command modules and root readers. The command bodies and collection operations are unchanged; this entry preserves the existing scan debt rather than claiming a bounded replacement.",
       "guard": "Exact fingerprint and multiplicity only. This move is not a scan repair; the whole-data scan sweep remains responsible for proving or replacing this path."
+    },
+    {
+      "file": "packages/client-graph/src/write/await-effect.ts",
+      "holder": "awaitEffect/when:callback/effect",
+      "rule": "reader-summary",
+      "tokens": "227af138796867a7de6462d3fb71844a9caef8ab36efb2b2faef26b4218aa02f",
+      "gate": [],
+      "origin": [
+        "371b98fd47f3e1c5b5b067280ccb9a6f8d62c96b6da0af92320389342726a197"
+      ],
+      "fingerprint": "bd9f42e545f7ec83eb497164f7aa3b61a748ba6d6679703dd536018a62090669",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9602",
+      "trigger": "A person presses Stop in one open conversation.",
+      "bound": "One effect record, read by the id the press minted; the wait observes that record alone and ends with it or after 60 s.",
+      "reason": "The origin is the name of the command module (`sessions`), whose interrupt function is handed over and called once. No session, message or effect collection is read.",
+      "guard": "await-effect.pool.test.ts covers the wait and stopTurn over the real pool; exact fingerprint and multiplicity remain enforced."
+    },
+    {
+      "file": "packages/client-graph/src/write/await-effect.ts",
+      "holder": "awaitEffect/when:callback/effect",
+      "rule": "reader-summary",
+      "tokens": "227af138796867a7de6462d3fb71844a9caef8ab36efb2b2faef26b4218aa02f",
+      "gate": [],
+      "origin": [
+        "08af3cf92c18b1c02f1ea5f40f9938e2e985821524bf83fa8ea136ee698231ca"
+      ],
+      "fingerprint": "cb6320011def568ffe97ce2265c71a9af2a7cc2c16c20a5225b8e81ca8881439",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9602",
+      "trigger": "A person presses Stop in one open conversation.",
+      "bound": "One effect record, read by the id the press minted; the wait observes that record alone and ends with it or after 60 s.",
+      "reason": "The origin is the name of the command module (`sessions`), whose interrupt function is handed over and called once. No session, message or effect collection is read.",
+      "guard": "await-effect.pool.test.ts covers the wait and stopTurn over the real pool; exact fingerprint and multiplicity remain enforced."
+    },
+    {
+      "file": "packages/client-graph/src/write/await-effect.ts",
+      "holder": "heldEffect",
+      "rule": "reader-summary",
+      "tokens": "a03780564567b97a2131ffa5b0cc5f89746d144f33889f7a9d43d10ba849af89",
+      "gate": [
+        "exit:then:72d1db97ab0f740ecb47a2ad3ceafb2ef7b121a66953a2d7278496217549fc03"
+      ],
+      "origin": [
+        "08af3cf92c18b1c02f1ea5f40f9938e2e985821524bf83fa8ea136ee698231ca"
+      ],
+      "fingerprint": "e75a5ed6cc792e624c385add3af23524e6b6d048c07fda0f4f27cb44b83570e2",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9602",
+      "trigger": "A person presses Stop in one open conversation.",
+      "bound": "One effect record, read by the id the press minted; the wait observes that record alone and ends with it or after 60 s.",
+      "reason": "The origin is the name of the command module (`sessions`), whose interrupt function is handed over and called once. No session, message or effect collection is read.",
+      "guard": "await-effect.pool.test.ts covers the wait and stopTurn over the real pool; exact fingerprint and multiplicity remain enforced."
+    },
+    {
+      "file": "packages/client-graph/src/write/await-effect.ts",
+      "holder": "heldEffect",
+      "rule": "reader-summary",
+      "tokens": "a03780564567b97a2131ffa5b0cc5f89746d144f33889f7a9d43d10ba849af89",
+      "gate": [
+        "exit:then:72d1db97ab0f740ecb47a2ad3ceafb2ef7b121a66953a2d7278496217549fc03"
+      ],
+      "origin": [
+        "371b98fd47f3e1c5b5b067280ccb9a6f8d62c96b6da0af92320389342726a197"
+      ],
+      "fingerprint": "f8bad602ee50d79cfc46c940ad8e56d67aa08c4098a48a5b0940c54135b7601c",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9602",
+      "trigger": "A person presses Stop in one open conversation.",
+      "bound": "One effect record, read by the id the press minted; the wait observes that record alone and ends with it or after 60 s.",
+      "reason": "The origin is the name of the command module (`sessions`), whose interrupt function is handed over and called once. No session, message or effect collection is read.",
+      "guard": "await-effect.pool.test.ts covers the wait and stopTurn over the real pool; exact fingerprint and multiplicity remain enforced."
+    },
+    {
+      "file": "packages/client-graph/src/write/stop-turn.ts",
+      "holder": "stopTurn",
+      "rule": "reader-summary",
+      "tokens": "eb2e447d7d241dc3936569c97a972437020259adc118357e1cc1ecdae6c48648",
+      "gate": [],
+      "origin": [
+        "08af3cf92c18b1c02f1ea5f40f9938e2e985821524bf83fa8ea136ee698231ca"
+      ],
+      "fingerprint": "448e98eb820e98e5cdd71e25806a54620c9e4e32eb604dc8482c3d83e846aeca",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9602",
+      "trigger": "A person presses Stop in one open conversation.",
+      "bound": "One effect record, read by the id the press minted; the wait observes that record alone and ends with it or after 60 s.",
+      "reason": "The origin is the name of the command module (`sessions`), whose interrupt function is handed over and called once. No session, message or effect collection is read.",
+      "guard": "await-effect.pool.test.ts covers the wait and stopTurn over the real pool; exact fingerprint and multiplicity remain enforced."
+    },
+    {
+      "file": "packages/client-graph/src/write/stop-turn.ts",
+      "holder": "stopTurn",
+      "rule": "reader-summary",
+      "tokens": "eb2e447d7d241dc3936569c97a972437020259adc118357e1cc1ecdae6c48648",
+      "gate": [],
+      "origin": [
+        "371b98fd47f3e1c5b5b067280ccb9a6f8d62c96b6da0af92320389342726a197"
+      ],
+      "fingerprint": "96ae45b7786ca36770b6ad33a9a3ae105f751932428786579de820454fd4be63",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9602",
+      "trigger": "A person presses Stop in one open conversation.",
+      "bound": "One effect record, read by the id the press minted; the wait observes that record alone and ends with it or after 60 s.",
+      "reason": "The origin is the name of the command module (`sessions`), whose interrupt function is handed over and called once. No session, message or effect collection is read.",
+      "guard": "await-effect.pool.test.ts covers the wait and stopTurn over the real pool; exact fingerprint and multiplicity remain enforced."
     },
     {
       "file": "packages/client-core/src/ui/ui-store.ts",
@@ -40253,28 +40423,28 @@
       "file": "apps/mobile/src/components/task-detail/TaskOfferSummary.tsx",
       "holder": "SessionSummary/SessionSummary/conversation",
       "rule": "reader-summary",
-      "tokens": "75106925176c97dc1617837af8974239c532f1d42fa6f6ed58e6e05565722cd7",
+      "tokens": "c810644afac4837b4f80527e6fab305eb772c744e475b1f776b3aa6b9ab6c292",
       "gate": [],
       "origin": [
         "01bc046016bbf377e496d465d36912b2c2924960776bceb066e614ab61d89d66",
         "01d3cdab485a378a7d0087afd40b8874ca415e1dc0b7e0c8c641030742c2c48d",
         "1cd4053d398ed704bfe3e793727a1586b98031b2e384d885599c6d7dc53a8e81",
+        "371b98fd47f3e1c5b5b067280ccb9a6f8d62c96b6da0af92320389342726a197",
         "3b19f43357c3b801cf8917e2dbcfc994674c4172259ebf6bce1def2e64963c67",
         "69927ca566d7609cfeec60401e647f31eeaad7fd4b2baa651e04a7eeb5a26f72",
         "7ee8da8333af2f9f9835134fd9bc3522f70287fbec56448b572e968b05661ab0",
         "8b564b04757e7a8f997c97830df172afbeebcf5c5ac6e32742487b1a59c3dfed",
         "a56f2c908dde0c59325a9fa092c5593165e2181489b27e32183fb048ea7dcd7b",
         "d9134898641d7ca5cc9e5d615192efe8ee861529389167f3425db9fb440aa8c9",
-        "ed798476af292488bc9fd30f60f85ef0d4dcbbe684e34615c39abe7718e65e56",
         "f83b9e24b8214e18c8e730dcc5462fa189afecadbb46197db8f288a8389b301f"
       ],
-      "fingerprint": "025e66a66f58645a89ef90f96888a0ea7e346e2de5a679ec849c16133f1d2bf6",
+      "fingerprint": "88e99a397f5f40824d0ba8823a04fc7c80586101a95bbfb1ef11889bf48a1b66",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-2392",
       "trigger": "Opening the addressed session chat or its task offer summary.",
       "bound": "One owner-cached conversation and one local view per mounted reader, keyed by the explicit session ID; no catalogue enumeration in either wrapper.",
-      "reason": "Both callers borrow the extracted existing conversation factory. The send/interrupt and record-ingestion paths remain individually tracked; this wrapper does not repair their separate debt. POD-2450 P2 correction: current native question selection reuses addressed interaction membership and one question payload; classifications, multiplicities, owners and inherited collection debt are retained. POD-2450 lifecycle correction: native paired results retire pending slots again; the former live-selection callback and history-supersession helper are removed. Existing classifications, owners, multiplicities and collection-work debt are retained. Predecessor: fa2cdf4fa2156d5b322f2bc90fca15c8490517506d9bf42d0171b003900f1a3c. POD-2591 changes the attachment hook or initial-prompt reconciliation; classification and bound are unchanged. POD-2616 replaces the screen-owned recognition wait with shared conversation activation; classification, bound and inherited collection debt are unchanged. Predecessor: 1f9c2e36ce55171dee472f8359b27d7a7306f4eb742a74dae084933f65ae9d81. Removal updates source evidence only; predecessor 16d1e8fe7d3ca5510d1ec5fddec65586822990b40c879f4839a066e0c446451b. Predecessor: 676f51a626a274db7c3674f4c4196c43ad736bcf1662f216fb512628f9a83607. POD-8253 removes the internal headless session path; this retained scan keeps its collection demand and classification.",
+      "reason": "Both callers borrow the extracted existing conversation factory. The send/interrupt and record-ingestion paths remain individually tracked; this wrapper does not repair their separate debt. POD-2450 P2 correction: current native question selection reuses addressed interaction membership and one question payload; classifications, multiplicities, owners and inherited collection debt are retained. POD-2450 lifecycle correction: native paired results retire pending slots again; the former live-selection callback and history-supersession helper are removed. Existing classifications, owners, multiplicities and collection-work debt are retained. Predecessor: fa2cdf4fa2156d5b322f2bc90fca15c8490517506d9bf42d0171b003900f1a3c. POD-2591 changes the attachment hook or initial-prompt reconciliation; classification and bound are unchanged. POD-2616 replaces the screen-owned recognition wait with shared conversation activation; classification, bound and inherited collection debt are unchanged. Predecessor: 1f9c2e36ce55171dee472f8359b27d7a7306f4eb742a74dae084933f65ae9d81. Removal updates source evidence only; predecessor 16d1e8fe7d3ca5510d1ec5fddec65586822990b40c879f4839a066e0c446451b. Predecessor: 676f51a626a274db7c3674f4c4196c43ad736bcf1662f216fb512628f9a83607. POD-8253 removes the internal headless session path; this retained scan keeps its collection demand and classification. Predecessor: 025e66a66f58645a89ef90f96888a0ea7e346e2de5a679ec849c16133f1d2bf6 (POD-9602: a Stop goes through the shared stopTurn and answers once its record ended; collection demand is unchanged).",
       "guard": "SessionConversation draft-isolation and stop tests preserve addressed rendering at 1x/4x; TaskSummary.offer tests cover captured session/offer identity and the real shared Sends dismissal/failure flow."
     },
     {

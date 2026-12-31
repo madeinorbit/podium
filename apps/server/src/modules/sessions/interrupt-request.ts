@@ -13,6 +13,10 @@
  *   queued row, a send the message ledger still holds is cancelled (the old
  *   `interruptedPending`, here on rows: the retract's stamp, then the cancel of a message
  *   nothing past the server holds);
+ * - a stop that names a message its own person sent takes the message along (`rowId`, POD-9602):
+ *   right after a send the turn the person saw is the one before, and only the machine knows
+ *   whether the message still waits, is being typed or runs. Another person's message, or an
+ *   agent's, is never named: the turn it opened is not this person's to stop this way;
  * - a stop that pulled a send back says so on its record from the start (`STOP_RETRACTED`);
  * - an older stop of the session that has not ended is cancelled: the newest is the stop that
  *   runs, and its record's `supersede` removes the older ones once they have ended;
@@ -108,12 +112,13 @@ export async function buildSessionInterrupt(
   context: CommandBuildContext,
   input: SessionInterruptInput,
   target: EffectTarget,
+  principal: CommandPrincipal,
 ): Promise<RequestedCommand<SessionInterruptCommandBody> | RequestAnswered | SyncSubmitRefusal> {
   const { store, writer, now } = context
   if (target.kind !== 'session') return { kind: 'target-not-found' }
   const row = await liveSessionRow(store, target.id)
   if (row === undefined) return { kind: 'target-not-found' }
-  const retracted = await pullBack(context, row, input)
+  const { retracted, message } = await pullBack(context, row, input, principal)
   const running = row.status === 'live' || row.status === 'starting'
   if (!running || row.handoffTargetMachineId) {
     // The send pulled back was the whole stop.
@@ -132,6 +137,7 @@ export async function buildSessionInterrupt(
     body: {
       sessionId: row.id,
       ...(input.turn !== undefined ? { turn: input.turn } : {}),
+      ...(message ?? {}),
       waitMs: SESSION_INTERRUPT_DEADLINE_MS,
     },
     startBy: now + SESSION_INTERRUPT_START_WITHIN_MS,
@@ -139,25 +145,37 @@ export async function buildSessionInterrupt(
   }
 }
 
+interface PulledBack {
+  /** The send is gone now: deleted here, its message cancelled. */
+  readonly retracted: boolean
+  /** The send the machine may still hold, type or run, when it is this person's own. */
+  readonly message?: Pick<SessionInterruptCommandBody, 'rowId' | 'queued'>
+}
+
 /**
- * Pull the stop's queued send back, on rows. True when it is gone now (deleted here, its message
- * cancelled); a held row's retract is on its way and answers `false`, as before.
+ * Pull the stop's queued send back, on rows. A held row's retract is on its way and answers
+ * `retracted: false`; the machine then judges by the message itself.
  */
 async function pullBack(
   context: CommandBuildContext,
   session: SessionRow,
   input: SessionInterruptInput,
-): Promise<boolean> {
+  principal: CommandPrincipal,
+): Promise<PulledBack> {
   const { store, writer, now } = context
-  if (input.turn !== undefined && input.messageId === undefined) return false
+  if (input.turn !== undefined && input.messageId === undefined) return { retracted: false }
   const rows = (await store.sync.listQueuedMessages(session.id)).map(inboxRowOf)
   // Only the head can have crossed into the agent; a named send is found by its id.
   const head = input.messageId
     ? rows.find((queued) => queued.sourceMessageId === input.messageId)
     : (rows.find((queued) => queued.attempts > 0) ?? rows[0])
   if (head === undefined) {
-    await cancelHeldSend(context, session.id, input.messageId)
-    return false
+    if (await cancelHeldSend(context, session.id, input.messageId)) return { retracted: true }
+    // Past the queue: typed, or running already. A row's id is its message's (`turn-rows.ts`).
+    const { messageId } = input
+    return messageId !== undefined && (await sentBy(store, session.id, messageId, principal))
+      ? { retracted: false, message: { rowId: messageId } }
+      : { retracted: false }
   }
   const withdrawn = await withdrawQueuedRow(
     store,
@@ -165,24 +183,46 @@ async function pullBack(
     head,
     { now },
   )
-  if (withdrawn !== 'cancelled') return false
+  if (withdrawn !== 'cancelled') {
+    return head.sourceMessageId &&
+      (await sentBy(store, session.id, head.sourceMessageId, principal))
+      ? { retracted: false, message: { rowId: head.id, queued: true } }
+      : { retracted: false }
+  }
   if (head.sourceMessageId) {
     await moveWithdrawnMessage(store, writer, session.id, head.sourceMessageId, 'cancelled')
   }
-  return true
+  return { retracted: true }
+}
+
+/** Is `messageId` a message to this session that the person pressing Stop sent? */
+async function sentBy(
+  store: SessionStore,
+  sessionId: SessionId,
+  messageId: string,
+  principal: CommandPrincipal,
+): Promise<boolean> {
+  if (principal.kind !== 'user') return false
+  const message = await store.messages.getMessage(messageId)
+  return (
+    message?.fromKind === 'operator' &&
+    message.toKind === 'session' &&
+    message.toId === sessionId &&
+    message.attribution?.onBehalfOf === principal.user
+  )
 }
 
 /**
  * A person's send the message ledger still holds, with no queued row: the named one, or the
  * newest pending one to the session. Its retract is stamped first (a push that read it as held
  * a moment ago does not write its row), and it is cancelled while nothing past the server holds
- * it (`stored`).
+ * it (`stored`). True when it is cancelled.
  */
 async function cancelHeldSend(
   context: CommandBuildContext,
   sessionId: SessionId,
   messageId: string | undefined,
-): Promise<void> {
+): Promise<boolean> {
   const { store, writer, now } = context
   const message = messageId
     ? await store.messages.getMessage(messageId)
@@ -195,13 +235,14 @@ async function cancelHeldSend(
     message.toKind !== 'session' ||
     message.toId !== sessionId
   ) {
-    return
+    return false
   }
   const at = new Date(now).toISOString()
   await commitMessages(writer, async (scope) => {
     await store.messages.requestRetract(scope, message.id, at)
   })
   await moveWithdrawnMessage(store, writer, sessionId, message.id, 'cancelled', 'stored')
+  return (await store.messages.getMessage(message.id))?.deliveryStatus === 'cancelled'
 }
 
 /**

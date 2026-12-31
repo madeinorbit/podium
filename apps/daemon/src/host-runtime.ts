@@ -271,6 +271,7 @@ import {
 import { createDaemonMachineRuntime, type DaemonMachineRuntime } from './runtime/machine-runtime'
 import type { ClientTerminalKind } from './runtime/opencode-attach'
 import { createClientTerminalsFor } from './runtime/opencode-attach'
+import { createRowTurns } from './runtime/row-turns'
 import { createScopeMonitor } from './runtime/scope-monitor'
 import { beginServerDriverReap, type ServerReapIo } from './runtime/server-reap'
 import { SERVER_GRACEFUL_EXIT_MS } from './runtime/server-teardown-budget'
@@ -578,6 +579,15 @@ export async function createDaemonHostRuntime(args: {
   if (process.env.PODIUM_REHEARSAL === '1')
     throw new Error('Daemon execution disabled during upgrade rehearsal')
   const { options: opts, instance, build, installDir, send: sendUpstream, sendOutput } = args
+  // Which turn each typed message opened, for a Stop that names the message (POD-9602): heard
+  // from the journal the drivers' delivery queues write and from the agent state owner.
+  const rowTurns = createRowTurns({
+    state: (sessionId) => args.agentState?.readAgent(sessionId),
+    onStateChange: (listener) => args.agentState?.onChange(listener) ?? (() => undefined),
+  })
+  const storedJournal = args.deliveryJournal
+  const driverJournal: typeof storedJournal =
+    storedJournal && ((sessionId) => rowTurns.listening(sessionId, storedJournal(sessionId)))
   /**
    * THE AGENT RUNTIME CONTRACT'S TERMINAL DRIVER (POD-1761 W3), when the flag is
    * on for this daemon or for an individual session.
@@ -1676,6 +1686,7 @@ export async function createDaemonHostRuntime(args: {
         handle: (sessionId) => ctx.agentRuntime?.handleFor(sessionId),
         state: (sessionId) => agentStateOwner.readAgent(sessionId),
         onStateChange: (listener) => agentStateOwner.onChange(listener),
+        rowTurns,
         shellAbort: async (sessionId) => {
           if ((await bindingStore.read(sessionId))?.agentKind !== 'shell') return undefined
           if (sessions.get(sessionId)?.terminal?.kind !== 'headed') return 'no-terminal'
@@ -1911,7 +1922,7 @@ export async function createDaemonHostRuntime(args: {
   terminalRuntime = createTerminalRuntime(
     contractHost,
     primeSource,
-    driverSlotsOver(ctx.sessions, args.deliveryJournal),
+    driverSlotsOver(ctx.sessions, driverJournal),
   )
   // Engine-family facts (POD-4494, spec §4.1/§5): this composition root reads
   // the registry ONCE per harness and hands each family exactly the sections
@@ -2067,7 +2078,7 @@ export async function createDaemonHostRuntime(args: {
   claudeRuntime = createClaudeSdkSessionRuntime({
     agentDetail: (id) => agentDetails.open(id),
     send,
-    driverSlots: driverSlotsOver(ctx.sessions, args.deliveryJournal),
+    driverSlots: driverSlotsOver(ctx.sessions, driverJournal),
     ...sessionFrames,
     facts: claudeFacts,
     engine: claudeEngine,
@@ -2135,7 +2146,7 @@ export async function createDaemonHostRuntime(args: {
   opencodeRuntime = createOpencodeSessionRuntime({
     flavor: ocFacts,
     engine: opencodeEngine,
-    driverSlots: driverSlotsOver(ctx.sessions, args.deliveryJournal),
+    driverSlots: driverSlotsOver(ctx.sessions, driverJournal),
     send,
     ...sessionFrames,
   })
@@ -2168,7 +2179,7 @@ export async function createDaemonHostRuntime(args: {
   opencode2Runtime = createOpencodeSessionRuntime({
     flavor: oc2Facts,
     engine: opencodeEngine2,
-    driverSlots: driverSlotsOver(ctx.sessions, args.deliveryJournal),
+    driverSlots: driverSlotsOver(ctx.sessions, driverJournal),
     send,
     ...sessionFrames,
   })
@@ -2227,7 +2238,7 @@ export async function createDaemonHostRuntime(args: {
   codexRuntime = createCodexSessionRuntime({
     facts: codexFacts,
     engine: codexEngine,
-    driverSlots: driverSlotsOver(ctx.sessions, args.deliveryJournal),
+    driverSlots: driverSlotsOver(ctx.sessions, driverJournal),
     send,
     ...sessionFrames,
   })
@@ -2277,7 +2288,7 @@ export async function createDaemonHostRuntime(args: {
     facts: grokFacts,
     engine: grokEngine,
     stageAttachment,
-    driverSlots: driverSlotsOver(ctx.sessions, args.deliveryJournal),
+    driverSlots: driverSlotsOver(ctx.sessions, driverJournal),
     send,
     ...sessionFrames,
   })
@@ -2432,7 +2443,7 @@ export async function createDaemonHostRuntime(args: {
       readFileBytes: contractHost.readArchiveBytes,
       now: () => Date.now(),
     },
-    driverSlotsOver(ctx.sessions, args.deliveryJournal),
+    driverSlotsOver(ctx.sessions, driverJournal),
   )
   // The history backfill (POD-9060): after every connect, the sessions whose history from
   // before the item store is not on the server yet, uploaded in the background.
@@ -2946,7 +2957,9 @@ export async function createDaemonHostRuntime(args: {
         if ((error as NodeJS.ErrnoException).code !== 'ESRCH') return true
       }
     }
-    return (await durable?.has(label ?? sessions.get(id)?.label ?? ctx.durableLabelFor(id))) ?? false
+    return (
+      (await durable?.has(label ?? sessions.get(id)?.label ?? ctx.durableLabelFor(id))) ?? false
+    )
   }
   bindingStore.setSourceProcessProbe(sessionProcessAlive)
   // Quarantined bindings are cleaned up on the daemon's own timer, link or no

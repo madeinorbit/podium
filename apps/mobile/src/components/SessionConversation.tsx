@@ -30,6 +30,7 @@ import { here } from '@podium/client-graph/lookup'
 import { currentMessageRecord, ingestMessageRecords } from '@podium/client-graph/message-models'
 import type { SessionModel } from '@podium/client-graph/models'
 import { sandboxes } from '@podium/client-graph/sandbox-view'
+import { stopTurn } from '@podium/client-graph/write/stop-turn'
 import {
   asMutationId,
   asSessionId,
@@ -57,7 +58,6 @@ import { useRefreshableList } from '../hooks/useRefreshableTab'
 import { menuAnswer, useAnswerSession } from '../lib/answer-session'
 import { chatSendTransport } from '../lib/chat-send-transport'
 import { MobileChatViewModel } from '../lib/chat-view-model'
-import { interruptSession } from '../lib/interrupt-session'
 import { MobileConversation } from '../lib/mobile-conversation'
 import { color } from '../theme/theme'
 import { type AskQuestionAnswer, AskQuestionCard } from './AskQuestionCard'
@@ -353,13 +353,16 @@ export function useSessionConversation(props: {
               requestClient.messages.dismissNotice.mutate({ id }).then(() => {}),
             dismissOffer: (at) => commandModules.issues.dismissOffer(sessionId, at),
             optimisticDismissOffer: false,
-            interrupt: (id) =>
-              interruptSession(
-                { interruptTurn: commandModules.sessions.interrupt },
-                pool ? here(pool.model('session', sessionId)) : undefined,
+            interrupt: async (id) => {
+              if (!pool) return false
+              return await stopTurn(
+                pool,
+                commandModules.sessions.interrupt,
+                here(pool.model('session', sessionId)),
                 sessionId,
                 id,
-              ),
+              )
+            },
             optimisticSendCeilingMs: OPTIMISTIC_SEND_CEILING_MS,
           },
         },

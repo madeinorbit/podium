@@ -969,8 +969,9 @@ describe('MobX sends contract', () => {
       agentSince: 't1',
     })
     expect(await controller.interrupt('')).toBe(false)
+    // Nothing was stopped: the prompt does not come back as if it had been (POD-9602).
     expect(controller.getSnapshot()).toMatchObject({
-      draft: 'last prompt',
+      draft: '',
       canInterrupt: true,
       interruptError: 'agent is idle',
     })
@@ -1090,6 +1091,155 @@ describe('MobX sends contract', () => {
       pending: [expect.objectContaining({ deliveryId: 'msg-1', state: 'interrupted' })],
     })
     controller.dispose()
+  })
+
+  describe('a Stop right after a send (POD-9602)', () => {
+    const idle = {
+      canInterrupt: true,
+      agentStateName: 'idle' as const,
+      agentSince: 't0',
+      latestOperatorPrompt: 'stop this',
+    }
+
+    it('puts the text back only once the stop worked', async () => {
+      const answer = deferred<boolean>()
+      const controller = createSendsFixture({
+        sessionId: asSessionId('s1'),
+        transcript: transcript().port,
+        createDeliveryId: () => 'msg-1',
+        deliver: async () => ({ state: 'queued' }),
+        interrupt: () => answer.promise,
+      })
+      controller.start()
+      controller.updateContext(idle)
+      await controller.submit({ text: 'stop this' })
+      const stop = controller.interrupt('')
+      expect(controller.getSnapshot().draft).toBe('')
+      answer.resolve(true)
+      expect(await stop).toBe(true)
+      expect(controller.getSnapshot()).toMatchObject({
+        draft: 'stop this',
+        justSent: false,
+        pending: [expect.objectContaining({ state: 'interrupted' })],
+      })
+      controller.dispose()
+    })
+
+    it('does not look stopped when nothing was stopped', async () => {
+      const controller = createSendsFixture({
+        sessionId: asSessionId('s1'),
+        transcript: transcript().port,
+        createDeliveryId: () => 'msg-1',
+        deliver: async () => ({ state: 'queued' }),
+        interrupt: async () => false,
+      })
+      controller.start()
+      controller.updateContext(idle)
+      await controller.submit({ text: 'stop this' })
+      expect(await controller.interrupt('')).toBe(false)
+      expect(controller.getSnapshot()).toMatchObject({
+        draft: '',
+        justSent: true,
+        pending: [expect.objectContaining({ state: 'queued' })],
+      })
+      controller.dispose()
+    })
+
+    it('leaves words typed while it waited alone', async () => {
+      const answer = deferred<boolean>()
+      const controller = createSendsFixture({
+        sessionId: asSessionId('s1'),
+        transcript: transcript().port,
+        createDeliveryId: () => 'msg-1',
+        deliver: async () => ({ state: 'queued' }),
+        interrupt: () => answer.promise,
+      })
+      controller.start()
+      controller.updateContext(idle)
+      await controller.submit({ text: 'stop this' })
+      const stop = controller.interrupt('')
+      controller.setDraft('something new')
+      answer.resolve(true)
+      await stop
+      expect(controller.getSnapshot().draft).toBe('something new')
+      controller.dispose()
+    })
+
+    it('names the message sent although its bubble already left for the transcript', async () => {
+      const feed = transcript()
+      const synced = records([])
+      const interrupt = vi.fn(async (_messageId?: string) => true)
+      const controller = createSendsFixture({
+        sessionId: asSessionId('s1'),
+        transcript: feed.port,
+        records: synced.port,
+        createDeliveryId: () => 'msg-1',
+        deliver: async () => ({ state: 'queued' }),
+        interrupt,
+      })
+      controller.start()
+      controller.updateContext(idle)
+      await controller.submit({ text: 'stop this' })
+      synced.set([
+        record('msg-1', { status: 'confirmed', transcriptItem: { id: 'entry-1' } as never }),
+      ])
+      feed.set([user('entry-1', 'stop this')])
+      expect(controller.getSnapshot()).toMatchObject({ bubbles: [], justSent: true })
+      await controller.interrupt('')
+      expect(interrupt).toHaveBeenCalledWith('msg-1')
+      controller.dispose()
+    })
+
+    it('waits for a message on the wire, so the Stop cannot overtake it', async () => {
+      const sent = deferred<{ state: 'queued' }>()
+      const interrupt = vi.fn(async (_messageId?: string) => true)
+      const controller = createSendsFixture({
+        sessionId: asSessionId('s1'),
+        transcript: transcript().port,
+        createDeliveryId: () => 'msg-1',
+        deliver: () => sent.promise,
+        interrupt,
+      })
+      controller.start()
+      controller.updateContext(idle)
+      const submitted = controller.submit({ text: 'stop this' })
+      const stop = controller.interrupt('')
+      await Promise.resolve()
+      expect(interrupt).not.toHaveBeenCalled()
+      sent.resolve({ state: 'queued' })
+      await submitted
+      expect(await stop).toBe(true)
+      expect(interrupt).toHaveBeenCalledWith('msg-1')
+      controller.dispose()
+    })
+
+    it('takes a message out of the outbox that never left this device', async () => {
+      const sent = deferred<{ state: 'queued' }>()
+      let held = [{ mutationId: 'msg-1', state: 'sending' }]
+      const discard = vi.fn(async () => {
+        held = []
+      })
+      const controller = createSendsFixture({
+        sessionId: asSessionId('s1'),
+        transcript: transcript().port,
+        outbox: { held: () => held as never, subscribe: () => () => {} },
+        createDeliveryId: () => 'msg-1',
+        deliver: () => sent.promise,
+        discard,
+        // The stop itself waits for the connection.
+        interrupt: () => new Promise<boolean>(() => {}),
+      })
+      controller.start()
+      controller.updateContext(idle)
+      void controller.submit({ text: 'stop this' })
+      expect(await controller.interrupt('')).toBe(true)
+      expect(discard).toHaveBeenCalledWith('msg-1')
+      expect(controller.getSnapshot()).toMatchObject({
+        draft: 'stop this',
+        pending: [expect.objectContaining({ state: 'retracted' })],
+      })
+      controller.dispose()
+    })
   })
 
   it('a Stop that lands ends "just sent" at once, not at the send ceiling (POD-4654)', async () => {

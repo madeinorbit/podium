@@ -8,7 +8,7 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DriverRefusalError } from '@podium/harness/driver/host'
+import { type DeliveryJournal, DriverRefusalError } from '@podium/harness/driver/host'
 import type { AgentRuntimeState, SessionId } from '@podium/model'
 import type {
   DaemonMessage,
@@ -31,6 +31,7 @@ import {
 } from '../fixtures/report-store'
 import { createCommandKinds } from '../machine-commands/kinds'
 import { MachineCommandRunner } from '../machine-commands/runner'
+import { createRowTurns } from './row-turns'
 import { sessionInterruptCommand } from './session-interrupt-command'
 
 const SESSION = 'session-interrupt-command' as SessionId
@@ -65,6 +66,12 @@ interface Daemon {
   shell?: 'headed' | 'no-terminal'
   /** The bytes typed into the shell's terminal. */
   readonly typed: string[]
+  /** What the delivery queue writes about the rows it types. */
+  readonly journal: DeliveryJournal
+  /** The delivery queue's answer to a withdraw; absent: this driver takes none. */
+  cancelDelivery?: ReturnType<typeof vi.fn>
+  /** The driver has no delivery queue: a message is its running turn or unknown to it. */
+  unqueued?: boolean
   /** The process dies: its run stops where it is and writes nothing, its database closes. */
   die(): void
 }
@@ -88,6 +95,10 @@ function daemon(
   const interrupt = vi.fn(opts.interrupt ?? (async () => undefined))
   const kinds = createCommandKinds()
   const death = new AbortController()
+  const rowTurns = createRowTurns({
+    state: (sessionId) => state.readAgent(sessionId),
+    onStateChange: (listener) => state.onChange(listener),
+  })
   const d: Daemon = {
     dir,
     reports,
@@ -97,6 +108,13 @@ function daemon(
     interrupt,
     holding: true,
     typed: [],
+    journal: rowTurns.listening(SESSION, {
+      read: () => undefined,
+      store: () => undefined,
+      start: () => undefined,
+      clear: () => undefined,
+      record: () => undefined,
+    }),
     runner: undefined as unknown as MachineCommandRunner,
     die() {
       death.abort()
@@ -105,7 +123,19 @@ function daemon(
     },
   }
   const command = sessionInterruptCommand({
-    handle: () => (d.holding ? { interrupt } : undefined),
+    handle: () =>
+      d.holding
+        ? {
+            interrupt,
+            ...(d.cancelDelivery
+              ? {
+                  cancelDelivery: d.cancelDelivery as never,
+                  ...(d.unqueued ? {} : { heldDeliveries: () => [] }),
+                }
+              : {}),
+          }
+        : undefined,
+    rowTurns,
     state: (sessionId) => state.readAgent(sessionId),
     onStateChange: opts.unheard ? () => () => undefined : (listener) => state.onChange(listener),
     shellAbort: async () => {
@@ -332,6 +362,146 @@ describe('the session.interrupt machine command on the daemon', () => {
     ])
   })
 
+  it('a second press finds the turn over because the first one stopped it: `stopped`', async () => {
+    const d = daemon()
+    d.state.restore(SESSION, working(T0))
+    d.runner.onCommand(stop(d, 1, { turn: T0 }))
+    await until(() => d.interrupt.mock.calls.length === 1)
+    d.state.restore(SESSION, idleAfter(T0, T1))
+    await d.runner.idle()
+    d.runner.onCommand(stop(d, 2, { turn: T0 }))
+    await d.runner.idle()
+    expect(d.interrupt).toHaveBeenCalledTimes(1)
+    expect(d.store.get('effect:eff_2')?.result).toEqual({ ended: 'stopped' })
+  })
+
+  it('names no turn and none runs: `already`, for it stopped nothing', async () => {
+    const d = daemon()
+    d.state.restore(SESSION, idleAfter(T0, T1))
+    d.runner.onCommand(stop(d, 1, {}))
+    await d.runner.idle()
+    expect(d.store.get('effect:eff_1')?.result).toEqual({ ended: 'already' })
+  })
+
+  describe('a stop that also names the message just sent (POD-9602)', () => {
+    const ROW = 'msg_1'
+    const typing = () =>
+      vi.fn(async () => ({ reason: 'busy', detail: 'typing', tooLate: 'typing' }))
+    /** Turn T0 has ended, and it is the one the person's screen still names. */
+    const afterTurn = () => {
+      const d = daemon()
+      d.state.restore(SESSION, working(T0))
+      d.state.restore(SESSION, idleAfter(T0, T1))
+      return d
+    }
+
+    it('the message runs already: its turn is stopped, though the named one is over', async () => {
+      const d = afterTurn()
+      d.journal.start(ROW)
+      d.state.restore(SESSION, working(T1))
+      d.runner.onCommand(stop(d, 1, { turn: T0, rowId: ROW }))
+      await until(() => d.interrupt.mock.calls.length === 1)
+      d.state.restore(SESSION, idleAfter(T1, T2))
+      await d.runner.idle()
+      expect(d.store.get('effect:eff_1')).toMatchObject({
+        state: 'succeeded',
+        result: { ended: 'stopped' },
+      })
+    })
+
+    it('the message is being typed: nothing is cut off, and its turn is stopped once it opens', async () => {
+      const d = afterTurn()
+      d.cancelDelivery = typing()
+      d.runner.onCommand(stop(d, 1, { turn: T0, rowId: ROW, queued: true }))
+      await until(() => (d.cancelDelivery?.mock.calls.length ?? 0) > 0)
+      d.journal.start(ROW)
+      await new Promise((resolve) => setTimeout(resolve, 60))
+      expect(d.interrupt).not.toHaveBeenCalled()
+      d.state.restore(SESSION, working(T1))
+      await until(() => d.interrupt.mock.calls.length === 1)
+      d.state.restore(SESSION, idleAfter(T1, T2))
+      await d.runner.idle()
+      expect(d.store.get('effect:eff_1')?.result).toEqual({ ended: 'stopped' })
+    })
+
+    it('the message still waits here: it is withdrawn, and the agent is sent nothing', async () => {
+      const d = afterTurn()
+      d.cancelDelivery = vi.fn(async () => ({ ok: true }))
+      d.runner.onCommand(stop(d, 1, { turn: T0, rowId: ROW, queued: true }))
+      await d.runner.idle()
+      expect(d.cancelDelivery).toHaveBeenCalledWith(ROW)
+      expect(d.interrupt).not.toHaveBeenCalled()
+      expect(d.store.get('effect:eff_1')?.result).toEqual({ ended: 'stopped' })
+    })
+
+    it('it waits behind the named turn: withdrawn first, then that turn is stopped', async () => {
+      const d = daemon()
+      d.state.restore(SESSION, working(T0))
+      d.cancelDelivery = vi.fn(async () => ({ ok: true }))
+      d.runner.onCommand(stop(d, 1, { turn: T0, rowId: ROW, queued: true }))
+      await until(() => d.interrupt.mock.calls.length === 1)
+      expect(d.cancelDelivery).toHaveBeenCalledTimes(1)
+      d.state.restore(SESSION, idleAfter(T0, T1))
+      await d.runner.idle()
+      expect(d.store.get('effect:eff_1')?.result).toEqual({ ended: 'stopped' })
+    })
+
+    it('its session is still starting: the message is withdrawn once the driver is there', async () => {
+      const d = afterTurn()
+      d.holding = false
+      d.cancelDelivery = vi.fn(async () => ({ ok: true }))
+      d.runner.onCommand(stop(d, 1, { turn: T0, rowId: ROW, queued: true }))
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      expect(d.store.get('effect:eff_1')?.state).toBe('running')
+      d.holding = true
+      await d.runner.idle()
+      expect(d.store.get('effect:eff_1')?.result).toEqual({ ended: 'stopped' })
+    })
+
+    it('a late stop: the turn of the message is over, and the turn running now is left alone', async () => {
+      const d = afterTurn()
+      d.journal.start(ROW)
+      d.state.restore(SESSION, working(T1))
+      d.state.restore(SESSION, idleAfter(T1, T2))
+      d.state.restore(SESSION, working(T2))
+      d.runner.onCommand(stop(d, 1, { turn: T0, rowId: ROW }))
+      await d.runner.idle()
+      expect(d.interrupt).not.toHaveBeenCalled()
+      expect(d.store.get('effect:eff_1')?.result).toEqual({ ended: 'already' })
+    })
+
+    it('a message this daemon knows nothing of: judged by the named turn, nothing is guessed', async () => {
+      const d = afterTurn()
+      d.cancelDelivery = typing()
+      d.state.restore(SESSION, working(T1))
+      d.runner.onCommand(stop(d, 1, { turn: T0, rowId: ROW }))
+      await d.runner.idle()
+      expect(d.cancelDelivery).not.toHaveBeenCalled()
+      expect(d.interrupt).not.toHaveBeenCalled()
+      expect(d.store.get('effect:eff_1')?.result).toEqual({ ended: 'already' })
+    })
+
+    it('a driver without a delivery queue says the message is its running turn: that is stopped', async () => {
+      const d = afterTurn()
+      d.unqueued = true
+      d.cancelDelivery = vi.fn(async () => ({ reason: 'busy', tooLate: 'delivered' }))
+      d.state.restore(SESSION, working(T1))
+      d.runner.onCommand(stop(d, 1, { turn: T0, rowId: ROW }))
+      await until(() => d.interrupt.mock.calls.length === 1)
+      d.state.restore(SESSION, idleAfter(T1, T2))
+      await d.runner.idle()
+      expect(d.store.get('effect:eff_1')?.result).toEqual({ ended: 'stopped' })
+    })
+
+    it('typed, but its turn never opens: `deadline`, never `stopped`', async () => {
+      const d = afterTurn()
+      d.journal.start(ROW)
+      d.runner.onCommand(stop(d, 1, { turn: T0, rowId: ROW, waitMs: 80 }))
+      await d.runner.idle()
+      expect(d.store.get('effect:eff_1')?.result).toEqual({ ended: 'deadline' })
+    })
+  })
+
   describe('the daemon restarts while it waits', () => {
     const restartWhileWaiting = async (opts: { duringRestart: AgentRuntimeState[] }) => {
       const first = daemon()
@@ -359,6 +529,24 @@ describe('the session.interrupt machine command on the daemon', () => {
         result: { ended: 'stopped' },
       })
       expect(second.state.current(SESSION)).toMatchObject({ phase: 'working', turnStartedAt: T2 })
+    })
+
+    it('a stop for a message, with a later turn running: `refused`, for nobody knows whose it is', async () => {
+      const first = daemon()
+      first.state.restore(SESSION, idleAfter(T0, T1))
+      first.journal.start('msg_1')
+      first.runner.onCommand(stop(first, 1, { turn: T0, rowId: 'msg_1' }))
+      await until(() => first.store.get('effect:eff_1')?.state === 'running')
+      first.die()
+      const second = daemon({ dir: first.dir })
+      second.state.restore(SESSION, working(T2))
+      second.runner.start()
+      await second.runner.idle()
+      expect(second.interrupt).not.toHaveBeenCalled()
+      expect(second.store.get('effect:eff_1')).toMatchObject({
+        state: 'failed',
+        result: { ended: 'refused' },
+      })
     })
 
     it('the named turn still runs: it is asked again, and `stopped` once it ends', async () => {

@@ -42,6 +42,8 @@ interface OpenSend {
   seq: number
   since: string | null
   queuedBehindTurn: boolean
+  /** The message sent; absent for a session's first prompt. */
+  deliveryId?: string
 }
 
 const defaultClock: ConversationClock = {
@@ -81,6 +83,8 @@ export class Sends {
   private sendTimer: unknown = null
   /** Turns whose delivery is being awaited, so a restart does not wait twice. */
   private readonly following = new Set<string>()
+  /** The sends on their way to the server, by message id; each settles, never rejects. */
+  private readonly leaving = new Map<string, Promise<void>>()
   /** Message ids whose record this view has seen at all, and seen before it
    *  was confirmed. A local turn whose record came and went has left the feed;
    *  a confirmed record never seen open is history and shows no bubble. */
@@ -447,11 +451,15 @@ export class Sends {
   }
 
   /**
-   * Stop the running turn. With an empty draft the last prompt comes back into
+   * Stop the running turn, and the message sent last if it still waits or runs.
+   * Once that worked, and with an empty draft, the last prompt comes back into
    * the composer to edit, as Esc does in the terminal, unless `restore` is
    * false. The phone passes false (POD-2423): there a Stop tapped right after a
    * send refilled the field with words that had already reached the agent, and
    * that read as "not sent", so the operator sent them again.
+   *
+   * A Stop that stopped nothing changes nothing here (POD-9602): the agent may
+   * be working on, and a prompt back in the composer says it is not.
    */
   @action async interrupt(
     draft = this.draft,
@@ -467,11 +475,14 @@ export class Sends {
     }
     this.patch({ interruptError: null })
     const prompt = this.context.latestOperatorPrompt ?? this.options.transcript.latestOperatorPrompt
-    if (options.restore !== false && draft === '' && prompt) this.setDraft(prompt)
     try {
-      const messageId = this.interruptMessageId
-      await this.options.interrupt(messageId ?? undefined)
-      this.markInterrupted(messageId ?? undefined)
+      // The message just sent stays the one to stop after its bubble left for
+      // the transcript: the session's state may not show its turn yet.
+      const messageId = this.openSend?.deliveryId ?? this.interruptMessageId ?? undefined
+      if (!(await this.stopWork(messageId))) return false
+      this.markInterrupted(messageId)
+      if (options.restore !== false && draft === '' && this.draft === '' && prompt)
+        this.setDraft(prompt)
       // The stop landed, so nothing is "just sent" any more (POD-4654). A send
       // it retracted before the agent saw it has no echo and no turn to end it,
       // and the flag would otherwise hold the Stop up until the send ceiling.
@@ -485,6 +496,34 @@ export class Sends {
       }
       return false
     }
+  }
+
+  /**
+   * Ask for the stop; whether it stopped anything. A message this device has not
+   * handed to the server yet is dealt with first, since a Stop overtaking it
+   * would find nothing and the message would run afterwards: one waiting in the
+   * outbox is taken out, and one on the wire is waited for.
+   */
+  private async stopWork(messageId: string | undefined): Promise<boolean> {
+    const interrupt = this.options.interrupt!
+    const bubble =
+      messageId === undefined
+        ? undefined
+        : this.bubbles.find((candidate) => candidate.deliveryId === messageId)
+    if (messageId !== undefined && bubble?.state === 'sending') {
+      const waiting = (this.options.outbox?.held() ?? []).some(
+        (send) => (send.mutationId as string) === messageId && send.state === 'sending',
+      )
+      if (waiting && this.options.discard && (await this.discardFromOutbox(messageId))) {
+        this.markRetracted(bubble)
+        // The turn before it may still run, and an earlier try may have reached
+        // the server unanswered: the stop goes out as well.
+        void interrupt(messageId).catch(() => {})
+        return true
+      }
+      await this.leaving.get(messageId)
+    }
+    return (await interrupt(messageId)) !== false
   }
 
   /** Mark the named message — or the newest one still on its way before
@@ -614,7 +653,7 @@ export class Sends {
     retiredOfferAt: string | null,
     rethrow: boolean,
   ): Promise<void> {
-    const sendSeq = this.markSent()
+    const sendSeq = this.markSent(turn.deliveryId)
     try {
       await this.deliver(turn)
     } catch (error) {
@@ -643,6 +682,8 @@ export class Sends {
    */
   private async deliver(turn: ConversationPendingTurn): Promise<void> {
     this.following.add(turn.id)
+    let left: () => void = () => {}
+    this.leaving.set(turn.deliveryId, new Promise((resolve) => (left = resolve)))
     try {
       const result = await this.options.deliver(turn)
       if (result?.state) {
@@ -663,6 +704,8 @@ export class Sends {
       throw error
     } finally {
       this.following.delete(turn.id)
+      this.leaving.delete(turn.deliveryId)
+      left()
     }
   }
 
@@ -1008,12 +1051,13 @@ export class Sends {
     }
   }
 
-  private markSent(): number {
+  private markSent(deliveryId: string): number {
     const seq = ++this.sendSeq
     this.openSend = {
       seq,
       since: this.context.agentSince ?? null,
       queuedBehindTurn: this.context.agentStateName === 'working',
+      deliveryId,
     }
     this.patch({ justSent: true })
     this.armSendTimer()

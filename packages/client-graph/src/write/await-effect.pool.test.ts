@@ -8,12 +8,13 @@
 import type { ReplicaAddressedBatch, ReplicaKind } from '@podium/client-core/replica'
 import { SESSION_CONFIGURE_KIND } from '@podium/client-core/spawn-agent'
 import { fixtureRoot } from '@podium/client-core/test-support/command-hooks'
-import type { EffectStatus } from '@podium/model'
+import { asSessionId, type EffectStatus } from '@podium/model'
 import { runInAction } from 'mobx'
 import { describe, expect, it } from 'vitest'
 import { here } from '../lookup'
 import { createRuntimeWorklistPool, type WorklistRuntime } from '../runtime-pool'
 import { awaitAnswer, awaitEffect } from './await-effect'
+import { stopTurn } from './stop-turn'
 
 const EFFECT = 'eff_00000000-0000-4000-8000-0000000000ee'
 const stamp = '2026-11-06T12:00:00.000Z'
@@ -185,6 +186,70 @@ describe('awaitAnswer (POD-6415)', () => {
       const ending = awaitAnswer(rt.pool, EFFECT, { signal: abort.signal })
       abort.abort()
       expect(await ending).toMatchObject({ ok: false, reason: expect.stringMatching(/No word/) })
+    } finally {
+      rt.dispose()
+    }
+  })
+})
+
+/** The one rule for the web's and the phone's Stop (POD-9602). */
+describe('stopTurn', () => {
+  const SESSION = asSessionId('00000000-0000-4000-8000-0000000000aa')
+  const press = async (...ends: [status: EffectStatus, result?: unknown][]) => {
+    const rt = runtime()
+    try {
+      const calls: unknown[] = []
+      const stopping = stopTurn(
+        rt.pool,
+        async (sessionId, args) => {
+          calls.push([sessionId, args])
+          return EFFECT
+        },
+        { turnStartedAt: stamp },
+        SESSION,
+        'msg_1',
+      )
+      for (const [status, result] of ends) {
+        await published()
+        rt.record({ ...configureRecord(status, result), kind: 'session.interrupt' })
+      }
+      expect(calls.length === 0 ? undefined : calls).toEqual([
+        [SESSION, { turn: stamp, messageId: 'msg_1' }],
+      ])
+      return await stopping
+    } finally {
+      rt.dispose()
+    }
+  }
+
+  it('names the turn on screen and the message, and answers once the stop ended', async () => {
+    expect(await press(['running'], ['succeeded', { ended: 'stopped' }])).toBe(true)
+    expect(await press(['succeeded', { ended: 'requested', requested: 'retraction' }])).toBe(true)
+  })
+
+  it('a stop that stopped nothing answers false', async () => {
+    expect(await press(['succeeded', { ended: 'already' }])).toBe(false)
+    expect(await press(['failed'])).toBe(false)
+    expect(await press(['cancelled'])).toBe(false)
+  })
+
+  it('a stop with no answer in time answers false, and a refused write rejects', async () => {
+    const rt = runtime()
+    try {
+      const signal = AbortSignal.timeout(20)
+      expect(
+        await stopTurn(rt.pool, async () => EFFECT, undefined, SESSION, undefined, { signal }),
+      ).toBe(false)
+      await expect(
+        stopTurn(
+          rt.pool,
+          async () => {
+            throw new Error('offline outbox full')
+          },
+          undefined,
+          SESSION,
+        ),
+      ).rejects.toThrow('offline outbox full')
     } finally {
       rt.dispose()
     }
