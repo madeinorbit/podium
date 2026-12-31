@@ -6,3 +6,8 @@ rustflags = ["-C", "link-arg=-Wl,-headerpad,0x8000"]
 
 [target.aarch64-apple-darwin]
 rustflags = ["-C", "link-arg=-Wl,-headerpad,0x8000"]
+
+# A clean Windows has no VCRUNTIME140.dll: link the C runtime in, or the host does not
+# start there and Podium has no terminals (POD-9561).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
