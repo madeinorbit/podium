@@ -802,6 +802,9 @@ fn spawn_child(opts: &CreateOpts) -> io::Result<Child> {
     let flags = EXTENDED_STARTUPINFO_PRESENT
         | CREATE_SUSPENDED
         | if opts.no_pty { CREATE_NO_WINDOW } else { 0 };
+    // The detached host leads a process group of its own, and Windows starts such a leader with
+    // Ctrl+C ignored. A child inherits that: the key arrived, and no running command ever stopped.
+    check(unsafe { SetConsoleCtrlHandler(None, 0) })?;
     let created = unsafe {
         CreateProcessW(
             wide(app).as_ptr(),

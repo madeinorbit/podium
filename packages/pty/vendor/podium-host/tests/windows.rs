@@ -143,3 +143,32 @@ fn detached_host_survives_termination_of_launcher_job() {
             .is_err()
     );
 }
+
+/// Ctrl+C typed into a terminal ends the command that runs in it, as in any Windows terminal.
+#[test]
+fn typed_ctrl_c_ends_the_running_command() {
+    let name = format!(r"\\.\pipe\podium-host-ctrl-c-test-{}", std::process::id());
+    let status = std::process::Command::new(env!("CARGO_BIN_EXE_podium-host"))
+        .args(["create", "--socket", &name, "--linger-secs", "0", "--"])
+        .args(["ping.exe", "-n", "60", "127.0.0.1"])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let mut pipe = fs::OpenOptions::new().read(true).write(true).open(&name).unwrap();
+    let mut hello = vec![0, 1, 1];
+    hello.extend(0u64.to_be_bytes());
+    pipe.write_all(&frame(1, &hello)).unwrap();
+    // Ping has printed, so it runs and listens.
+    let mut seen = Vec::new();
+    while !String::from_utf8_lossy(&seen).contains("127.0.0.1") {
+        let (ty, p) = recv(&mut pipe);
+        if ty == 0x82 {
+            seen.extend(p);
+        }
+    }
+    std::thread::sleep(Duration::from_secs(1));
+    let started = std::time::Instant::now();
+    pipe.write_all(&frame(2, &[0, 0, 0, 1, 3])).unwrap();
+    while recv(&mut pipe).0 != 0x88 {}
+    assert!(started.elapsed() < Duration::from_secs(20), "ping ran to its end");
+}
