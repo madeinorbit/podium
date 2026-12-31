@@ -63,6 +63,7 @@ describe('what the operator is told', () => {
       { kind: 'offline-unknown' },
       { kind: 'offline-ambiguous', count: 2 },
       { kind: 'replica-blocked' },
+      { kind: 'replica-busy' },
       { kind: 'unknown' },
       { kind: 'server-starting', readiness: BLOCKED },
     ] as const

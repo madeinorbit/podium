@@ -37,6 +37,7 @@ import { LoadingScreen } from './LoadingScreen'
 function traceOf(failure: ReplicaFailure): BootTrace {
   switch (failure.kind) {
     case 'replica-blocked':
+    case 'replica-busy':
       return { from: 'interface', to: 'browser store' }
     case 'offline-unknown':
     case 'offline-ambiguous':

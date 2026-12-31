@@ -26,6 +26,8 @@ export type ReplicaFailure =
   | { readonly kind: 'offline-ambiguous'; readonly count: number }
   /** The principal resolved; the browser's own database would not open. */
   | { readonly kind: 'replica-blocked' }
+  /** Another page of this site holds the browser's database and does not let go (POD-9596). */
+  | { readonly kind: 'replica-busy' }
   /** Anything the gate could not place. */
   | { readonly kind: 'unknown' }
 
@@ -73,6 +75,12 @@ export function replicaBootCopy(failure: ReplicaFailure): {
         label: 'STORAGE UNAVAILABLE',
         headline: 'Podium could not open on-device storage.',
         body: 'Free some space or allow app storage, then retry. Your queued changes will be kept on this device until storage is available.',
+      }
+    case 'replica-busy':
+      return {
+        label: 'STORAGE IN USE',
+        headline: 'Another Podium page is holding on to the on-device storage.',
+        body: 'Close this tab and other Podium tabs, then open Podium in a new one. Your queued changes stay on this device.',
       }
     case 'signed-out':
       return {

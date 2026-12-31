@@ -1,6 +1,6 @@
 import { actorUser, asMutationId, asSessionId, asUserId, type MutationId } from '@podium/model'
 import { CLIENT_WIRE_VERSION, type FeedDeltaMessage, SYNC_CONTENT_TYPE } from '@podium/protocol'
-import { IndexedDbSyncStore } from '@podium/sync/adapters/indexeddb'
+import { IndexedDbBusyError, IndexedDbSyncStore } from '@podium/sync/adapters/indexeddb'
 import { Outbox as KernelOutbox, type OutboxSubmitOutcome } from '@podium/sync/outbox'
 import { IDBFactory } from 'fake-indexeddb'
 import { describe, expect, it, vi } from 'vitest'
@@ -394,6 +394,29 @@ describe('shared replica reconnect recovery', () => {
 })
 
 describe('shared replica storage lifecycle', () => {
+  it('says that another page holds the storage, not that the browser refuses it (POD-9596)', async () => {
+    const storage = device()
+    const store = await openStore()
+    vi.spyOn(store, 'durability').mockReturnValue('unavailable')
+    await expect(
+      openReplicaAssembly({
+        api: {} as never,
+        principal,
+        openStore: async (onDegraded) => {
+          onDegraded({
+            mode: 'unavailable',
+            cause: 'unavailable',
+            error: new IndexedDbBusyError(20_000),
+          })
+          return store
+        },
+        settings: { storage, enumerateKeys: storage.keys, basePrefix: prefix },
+        evidence: { kind: 'single-account', principal },
+        httpSync,
+      }),
+    ).rejects.toMatchObject({ failure: { kind: 'replica-busy' } })
+  })
+
   it('refuses unavailable private storage and closes the opened store', async () => {
     const storage = device()
     const store = await openStore()

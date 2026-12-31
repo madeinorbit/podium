@@ -1,4 +1,5 @@
 import { retainReplicaEntity } from '@podium/client-core/replica'
+import { browserPageTransactions } from '@podium/sync/adapters/browser'
 import {
   type IdbFactoryLike,
   type IdbKeyRangeLike,
@@ -17,6 +18,7 @@ export function openMobileEntityStore(databaseName: string, onDegraded: (cause: 
     keyRange: (globalThis as { IDBKeyRange?: IdbKeyRangeLike }).IDBKeyRange,
     databaseName,
     retainEntity: retainReplicaEntity,
+    pageTransactions: browserPageTransactions(),
     onDegraded: (degradation) => onDegraded(String(degradation.cause)),
   })
 }

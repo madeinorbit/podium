@@ -90,6 +90,7 @@ function replicaFailureSemantics(failure: ReplicaFailure): readonly (string | nu
     case 'auth-intercepted':
     case 'offline-unknown':
     case 'replica-blocked':
+    case 'replica-busy':
     case 'unknown':
     case 'boot-stalled':
     case 'sync-invalid':

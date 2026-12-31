@@ -16,6 +16,7 @@ import {
   parseReplicaNamespaceKey,
   retainReplicaEntity,
 } from '@podium/client-core/replica'
+import { browserPageTransactions } from '@podium/sync/adapters/browser'
 import { type IdbFactoryLike, IndexedDbSyncStore } from '@podium/sync/adapters/indexeddb'
 import {
   eraseTranscriptDatabase,
@@ -45,6 +46,7 @@ export const webAccountEraser = createAccountEraser(async (principal) => {
     factory: globalThis.indexedDB as unknown as IdbFactoryLike,
     databaseName: KERNEL_REPLICA_DB,
     retainEntity: retainReplicaEntity,
+    pageTransactions: browserPageTransactions(),
     onDegraded: () => {},
   })
   try {
