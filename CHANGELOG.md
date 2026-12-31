@@ -7,8 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.5.0-edge.4] - 2026-12-31
-
 **Chats you can rely on: Podium keeps every conversation itself and tells you correctly what each agent is doing. Also new: a reworked phone web app.**
 
 ### Added
@@ -49,6 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The first start takes longer** (about a minute for a 2 GB database on a small server with an SSD) and needs free disk of about 2.5× `podium.db`; with less, the update stops and 0.4.0 keeps running.
 - **Back up `~/.config/podium/vault-default.key` with the database.** From now on the server does not start without it.
 - **Update every app.** The website updates with the server. If the phone web app then says "Sync unreadable", reload the page once. Desktop and phone apps from 0.4.0 stop with "Update Podium" until they are updated. Machines on 0.3.1 or 0.4.0 stay connected and can be updated from the update panel.
+- **Windows desktop app with its own server:** after "Restart Podium", quit the app once more and open it again. Only that start brings the server to 0.5.0; it can take two minutes.
 - **Update the server and its machines together**, with "Update now". A machine updated alone cannot be used until the server is on 0.5.0 too. A machine that was off is updated under Settings → Updates once it is back.
 - **Let working agents finish first.** This update still interrupts headless Claude chats; later ones no longer do.
 - **Leave machines switched on afterwards** until their older chats are copied to the server; a chat says so while messages are missing. The server's data folder grows, because it now holds your chats.
@@ -57,6 +56,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Idle headless chats now pause** like terminal sessions and wake with your next message. The limits are under Settings → Machines.
 - **The server now runs as four processes**, still one service on one port. If you set `--roles` or `PODIUM_SERVER_ROLES`, a list that names `sync` with another role no longer starts; most installs set neither.
 - **Going back to 0.4.0.** Restore the pre-update database, clear a few files on every machine, and reinstall with `--version 0.4.0`; changes made on 0.5.0 are lost. Follow the [rollback steps](docs/data-and-upgrades.md#going-back-to-040).
+
+## [0.5.0-edge.4] - 2026-12-31
 
 ## [0.5.0-edge.3] - 2026-12-31
 
