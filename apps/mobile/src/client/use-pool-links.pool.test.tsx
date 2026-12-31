@@ -62,6 +62,7 @@ vi.mock('expo-router', () => ({
   useFocusEffect: (effect: () => void | (() => void)) => useEffect(effect, [effect]),
 }))
 vi.mock('./server-profile-context', () => ({
+  useOptionalServerProfile: () => null,
   useServerProfile: () => ({
     profile: state.profile,
     profiles: [state.profile],

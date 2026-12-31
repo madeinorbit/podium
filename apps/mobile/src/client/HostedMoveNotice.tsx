@@ -108,6 +108,7 @@ export function HostedMoveNotice({
       <Pressable
         accessibilityRole="button"
         disabled={opening}
+        aria-busy={opening}
         accessibilityState={{ busy: opening, disabled: opening }}
         onPress={() => void confirm()}
         style={({ pressed }) => ({
