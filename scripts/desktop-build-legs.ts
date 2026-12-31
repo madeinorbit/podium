@@ -48,7 +48,8 @@ export const INTEL_MAC_APP_BUILT = true
 export const DESKTOP_BUILD_LEGS: readonly DesktopBuildLeg[] = [
   {
     target: 'linux-x86_64',
-    runner: 'ubuntu-latest',
+    // The AppImage needs the glibc of the machine that builds it: 24.04 keeps it running there.
+    runner: 'ubuntu-24.04',
     build_args: '',
     artifact_paths: [
       'apps/desktop/src-tauri/target/release/bundle/appimage/*.AppImage',

@@ -22,7 +22,7 @@ const MAC =
 const INTEL =
   'build (darwin-x86_64, macos-15-intel, -- --target x86_64-apple-darwin, apps/desktop/src-tauri/tar...'
 const LINUX =
-  'build (linux-x86_64, ubuntu-latest, apps/desktop/src-tauri/target/release/bundle/appimage/*.AppIm...'
+  'build (linux-x86_64, ubuntu-24.04, apps/desktop/src-tauri/target/release/bundle/appimage/*.AppIm...'
 const WINDOWS =
   'build (windows-x86_64, windows-latest, true, 30, -- --bundles nsis, apps/desktop/src-tauri/target...'
 
