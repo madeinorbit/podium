@@ -7,8 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.5.0-edge.5] - 2026-12-31
-
 **Chats you can rely on: Podium keeps every conversation itself and tells you correctly what each agent is doing. Also new: a reworked phone web app.**
 
 ### Added
@@ -59,6 +57,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Idle headless chats now pause** like terminal sessions and wake with your next message. The limits are under Settings → Machines.
 - **The server now runs as four processes**, still one service on one port. If you set `--roles` or `PODIUM_SERVER_ROLES`, a list that names `sync` with another role no longer starts; most installs set neither.
 - **Going back to 0.4.0.** Restore the pre-update database, clear a few files on every machine, and reinstall with `--version 0.4.0`; changes made on 0.5.0 are lost. Follow the [rollback steps](docs/data-and-upgrades.md#going-back-to-040).
+
+## [0.5.0-edge.5] - 2026-12-31
 
 ## [0.5.0-edge.4] - 2026-12-31
 
