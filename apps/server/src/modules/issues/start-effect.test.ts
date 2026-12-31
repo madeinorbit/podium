@@ -25,6 +25,7 @@ import { reportInventoryToServer } from '../../test-support/daemon-inventory'
 import { settledEffects } from '../../test-support/effects'
 import { attachCommandDaemon } from '../../test-support/host-daemon'
 import { runStarted } from '../../test-support/session-run'
+import { sql, storeSql } from '../../test-support/store-sql'
 import { uploadMoveTestWorker } from '../../test-support/upload-move-worker'
 import { disposeOracles, makeOracle, type Oracle, waitFor } from '../sessions/oracle-support'
 import { inboxRowOf } from '../sessions/queued-row'
@@ -477,6 +478,12 @@ describe('a task filed with files', () => {
     const [first] = await queued(o, sessionId)
     expect(first?.text).toContain('a private description')
     expect(first?.attachments).toEqual([file])
+    // One behind the other on the machine: the start first, or it waits out the message's own
+    // wait for an agent (POD-9638).
+    const commands = await storeSql(o.store).all<{ kind: string }>(
+      sql`SELECT kind FROM machine_commands WHERE partition = ${`session:${sessionId}`} ORDER BY seq`,
+    )
+    expect(commands.map(({ kind }) => kind)).toEqual(['session.run', 'session.deliver'])
   })
 
   it('filed for later: its first agent gets the file when it starts, with the title as prompt', async () => {

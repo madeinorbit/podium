@@ -853,7 +853,7 @@ export class SessionSpawn {
     transfer?: StartTransfer
     /** A branch of its own (POD-9345): see `create()`'s field. */
     ownBranch?: string
-    /** More writes of the caller in the start's commit, after the row is inserted. */
+    /** More writes of the caller in the start's commit, after the row and its run are written. */
     withStart?: (scope: WriteScope) => Promise<void>
   }): Promise<SessionSpawnResult> {
     if (process.env.PODIUM_REHEARSAL === '1')
@@ -1210,8 +1210,8 @@ export class SessionSpawn {
           })
         }
         if (birth) await this.rows.allocateRef(scope, sessionId, birth)
-        await input.withStart?.(scope)
         if (hold && 'refused' in hold) {
+          await input.withStart?.(scope)
           // The session is written with its reason: the person reads it on the task and can sign
           // in or choose there, where a refused request would leave nothing to act on.
           const now = new Date(this.ports.now()).toISOString()
@@ -1227,15 +1227,19 @@ export class SessionSpawn {
           return
         }
         if (hold) await wantHeld(this.ports.store, hold, machineId)
-        if (waitsOn !== undefined) return
-        await createMachineCommand(this.ports.store, {
-          id: runId,
-          machineId,
-          kind: SESSION_RUN_KIND,
-          partition: sessionPartition(sessionId),
-          body: run,
-          onBehalfOf: ownerUserId,
-        })
+        if (waitsOn === undefined)
+          await createMachineCommand(this.ports.store, {
+            id: runId,
+            machineId,
+            kind: SESSION_RUN_KIND,
+            partition: sessionPartition(sessionId),
+            body: run,
+            onBehalfOf: ownerUserId,
+          })
+        // AFTER THE RUN (POD-9638): a message queued here asks for its delivery at once, and a
+        // session's commands go one behind the other. Ahead of the run it holds the start up for
+        // as long as the machine waits for an agent that is not there yet.
+        await input.withStart?.(scope)
       },
     })
     // THE STARTER'S PERSONAL RECORD (POD-6290): a session landing on a task
