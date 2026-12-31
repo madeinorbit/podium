@@ -24,7 +24,8 @@ it('keeps the app when the file of the update engine is refused', async () => {
     </UpdatesProvider>,
   )
   await waitFor(() => expect(asked).toHaveBeenCalled())
-  await new Promise((resolve) => setTimeout(resolve, 50))
+  // React removes the page only after it has tried to render the part once more.
+  await new Promise((resolve) => setTimeout(resolve, 1_000))
   expect(screen.getByText('the app')).toBeTruthy()
   expect(screen.queryByText(/not available offline/)).toBeNull()
 })

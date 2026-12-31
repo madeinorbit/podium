@@ -10,6 +10,8 @@ import { RELAY } from './_harness'
 
 const TARGET = RELAY.replace(/^ws/, 'http')
 const SCRIPT = /^\/(?:mobile\/_expo|assets)\/.*\.js$/
+/** What a page needs to start; the rest is fetched by the app that runs. */
+const START = /^\/(?:mobile\/_expo\/.*|assets\/(?:index|packages|rolldown-runtime)-[^/]*)\.js$/
 
 test.use({ ignoreHTTPSErrors: true })
 test.setTimeout(90_000)
@@ -67,15 +69,26 @@ for (const path of ['/?desktop=1', '/mobile']) {
     proxy = await open({
       delayMs: 50,
       refuse: (asked, seen) =>
-        SCRIPT.test(asked) && seen < 2 ? { status: 429, retryAfter: 2 } : undefined,
+        START.test(asked) && seen < 2 ? { status: 429, retryAfter: 2 } : undefined,
     })
     const messageShown = await watchMessage(page)
     await page.goto(`${proxy.origin}${path}`)
     await appStarted(page)
     expect(proxy.refused.length).toBeGreaterThan(0)
+    await page.waitForTimeout(4_000)
+    await appStarted(page)
     expect(await messageShown()).toBe(false)
   })
 }
+
+test('the app stays when a file it fetches in the background is refused', async ({ page }) => {
+  const UPDATER = /^\/assets\/UpdatesEngine-/
+  proxy = await open({ refuse: (asked) => (UPDATER.test(asked) ? { status: 429 } : undefined) })
+  await page.goto(`${proxy.origin}/?desktop=1`)
+  await expect.poll(() => proxy.refused.length, { timeout: 30_000 }).toBeGreaterThan(0)
+  await page.waitForTimeout(4_000)
+  await appStarted(page)
+})
 
 test('a server that never gives the scripts ends in the message, without a reload', async ({
   page,
