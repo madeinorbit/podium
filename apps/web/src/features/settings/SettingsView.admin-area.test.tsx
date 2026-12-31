@@ -67,10 +67,14 @@ afterEach(() => {
 })
 
 /** The server's `/auth/admin/viewer` answer for this viewer. */
-function viewer(sections: readonly string[] | 'refused') {
+function viewer(sections: readonly string[] | 'refused', hasMemoryFacts = false) {
   const fetchMock = vi.fn(async (url: string) =>
     url.endsWith('/auth/admin/viewer') && sections !== 'refused'
-      ? { ok: true, status: 200, json: async () => ({ sections }) }
+      ? {
+          ok: true,
+          status: 200,
+          json: async () => ({ sections, capabilities: { hasMemoryFacts } }),
+        }
       : { ok: false, status: 403, json: async () => ({ error: 'refused' }) },
   )
   vi.stubGlobal('fetch', fetchMock)
@@ -166,7 +170,30 @@ describe('Settings rail — the admin area', () => {
     expect(screen.queryByRole('heading', { level: 3, name: /^Audit log/ })).toBeNull()
   })
 
-  it('Alice, an admin, sees all fourteen Personal and Workspace pages', async () => {
+  it('omits empty Memory on a channel without Concertmaster, including a direct link and search', async () => {
+    viewer([])
+    storeState.settingsTab = 'memory'
+    render(<SettingsView onClose={vi.fn()} />)
+    const agents = await screen.findByRole('button', { name: 'Agents' })
+    expect(railTabs()).not.toContain('Memory')
+    expect(agents.getAttribute('aria-current')).toBe('page')
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Recently learned' } })
+    expect(screen.queryByText('Recently learned')).toBeNull()
+  })
+
+  it('keeps saved Memory for a member without the lab and omits its preview', async () => {
+    viewer([], true)
+    render(<SettingsView onClose={vi.fn()} />)
+    await screen.findByRole('button', { name: 'Memory' })
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Recently learned' } })
+    expect(screen.getByText('Recently learned')).toBeTruthy()
+    fireEvent.change(screen.getByRole('searchbox'), {
+      target: { value: 'What a Concertmaster gets' },
+    })
+    expect(screen.queryByText('What a Concertmaster gets')).toBeNull()
+  })
+
+  it('Alice, an admin, sees her Personal and Workspace pages', async () => {
     const fetchMock = viewer(['people', 'access', 'machines', 'instance', 'audit'])
     render(<SettingsView onClose={vi.fn()} />)
     await screen.findByRole('button', { name: 'Audit log' })
@@ -174,7 +201,6 @@ describe('Settings rail — the admin area', () => {
     for (const tab of [
       'Agents',
       'Credentials',
-      'Memory',
       'Notifications',
       'Appearance',
       'Account',

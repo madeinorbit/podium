@@ -82,6 +82,35 @@ async function seedSessions(f: Awaited<ReturnType<typeof fixture>>, size: number
 }
 
 describe('the server setup answer', () => {
+  it('reports saved memory only to the member who owns it', async () => {
+    const f = await fixture()
+    const member = await f.identity.addMember({ name: 'Member', email: 'member@example.com' })
+    const memory = async () =>
+      (await (await f.request('viewer', member)).json()).capabilities.hasMemoryFacts
+    expect(await memory()).toBeFalsy()
+    await f.store.personMemory.insertFact({
+      id: 'm-saved',
+      ownerUserId: member,
+      scope: 'user',
+      botId: '',
+      tier: 'profile',
+      text: 'Use plain text.',
+      normalized: 'use plain text',
+      saidByPerson: true,
+      learnedBySessionId: null,
+      learnedByName: null,
+      createdAt: new Date().toISOString(),
+      halfLifeMs: null,
+      reinforcedAtMs: Date.now(),
+      fadesAtMs: null,
+      pinned: false,
+    })
+    expect(await memory()).toBe(true)
+    expect(await f.viewer()).not.toHaveProperty('capabilities.hasMemoryFacts')
+    await f.store.personMemory.deleteFact('m-saved')
+    expect(await memory()).toBeFalsy()
+  })
+
   it('checks for a held import grant only for an administrator', async () => {
     const held = vi.fn(() => true)
     const f = await fixture(':memory:', held)
