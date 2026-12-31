@@ -132,7 +132,11 @@ export async function startCrowdedProxy(options: {
 
   const server = options.plain
     ? (createServer(answer) as unknown as Http2SecureServer)
-    : createSecureServer({ key, cert, allowHTTP1: true }, answer)
+    : createSecureServer(
+        // Without a number of its own, a browser stops at 100 and hides a larger burst.
+        { key, cert, allowHTTP1: true, settings: { maxConcurrentStreams: 1000 } },
+        answer,
+      )
   const sessions = new Set<ServerHttp2Session>()
   const sockets = new Set<Socket>()
   server.on('session', (session) => {
