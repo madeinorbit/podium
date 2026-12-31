@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
-import { makeTrpc } from '../../../apps/web/src/app/trpc'
+import { serverCall } from './_phone-terminal'
 import { nativeAccountId } from '../../../packages/runtime/src/settings'
 import { harnessEnv } from '../harness-env'
 import { newSession, openApp } from './_harness'
@@ -24,10 +24,9 @@ function latestLaunch(): LaunchRecord | undefined {
 }
 
 test('selected alternate harness omits configured defaults', async ({ page }) => {
-  const trpc = makeTrpc(`http://localhost:${PORT}`)
   // settings.set (whole-blob write) is retired (POD-420 + POD-1213); seed the
   // personal role leaves through the addressed command.
-  await trpc.settings.updatePersonal.mutate({
+  await serverCall(page, 'settings.updatePersonal', {
     values: {
       'roles.coding.accountId': nativeAccountId('claude-code'),
       'roles.coding.model': 'opus',

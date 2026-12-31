@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page, test } from '@playwright/test'
-import { makeTrpc } from '../../../apps/web/src/app/trpc'
+import { serverCall } from './_phone-terminal'
 import { nativeAccountId } from '../../../packages/runtime/src/settings'
 import { RELAY } from './_harness'
 
@@ -8,11 +8,10 @@ test.skip(
   'desktop test (Settings nav button lives in the top bar)',
 )
 
-async function seedSettings(): Promise<void> {
-  const trpc = makeTrpc('http://localhost:8799')
+async function seedSettings(page: Page): Promise<void> {
   // settings.set (whole-blob write) is retired; the legacy workLlm this seeded
   // migrates onto roles.background, so write the migrated shape instead.
-  await trpc.settings.updatePersonal.mutate({
+  await serverCall(page, 'settings.updatePersonal', {
     values: {
       'roles.background.accountId': nativeAccountId('codex'),
       'roles.background.model': 'gpt-5.5',
@@ -66,7 +65,7 @@ async function disableLoginBestEffort(section: Locator, currentPassword: string)
 }
 
 test('login password disable acknowledgement is scoped to the disable flow', async ({ page }) => {
-  await seedSettings()
+  await seedSettings(page)
   await page.setViewportSize({ width: 1280, height: 900 })
   await openShell(page)
 
