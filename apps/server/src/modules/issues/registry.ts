@@ -1098,7 +1098,8 @@ const defs = {
             ? ctx.caller.capability.actorSessionId
             : null
         const attribution = attributionOf(ctx.requirePrincipal())
-        if (!attribution.onBehalfOf)
+        const human = attribution.onBehalfOf
+        if (!human)
           throw new TRPCError({
             code: 'FORBIDDEN',
             message: 'issue creation requires an accountable human owner',
@@ -1106,7 +1107,7 @@ const defs = {
         // THE ASSIGNEE OF A NEW TASK (POD-6287): the creating human, or for an
         // agent its delegating human. A person may name another member; an
         // agent naming anyone but its own human is refused like a reassignment.
-        const { assignee, machineId, cloud, ...said } = input
+        const { assignee, machineId, cloud, attachments, ...said } = input
         const place = placeOf({ machineId, cloud })
         const fields = {
           ...said,
@@ -1129,6 +1130,9 @@ const defs = {
             visibility: 'personal' as const,
             createdByActor: attribution.actor,
             createdByOnBehalfOf: attribution.onBehalfOf,
+            ...(attachments
+              ? { uploads: attachments.map(({ id }) => ({ uploadId: id, ownerUserId: human })) }
+              : {}),
             ...(isAgentTopLevel ? { stage: 'proposed' as const, startNow: false } : {}),
             ...(underProposed ? { startNow: false } : {}),
           },

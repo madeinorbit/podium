@@ -11,7 +11,6 @@ export interface ComposeSheetHeaderProps {
   busy: boolean
   canStart: boolean
   canSave: boolean
-  saveReason?: string
   onCancel: () => void
   onStart: () => void
   onSave: () => void
@@ -30,7 +29,6 @@ export function composeStartItems(props: ComposeSheetHeaderProps): ComposeMenuIt
       id: 'save',
       label: 'Save to Backlog',
       symbol: 'tray.and.arrow.down',
-      subtitle: props.saveReason,
       disabled: !props.canSave,
       onPress: props.onSave,
     },

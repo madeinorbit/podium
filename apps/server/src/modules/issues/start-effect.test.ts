@@ -7,6 +7,7 @@
  * the record, the issue and session rows, and the spawn frames the daemon got.
  */
 
+import { MemoryBlobStorage } from '@podium/blob-store/memory'
 import {
   asUserId,
   BUILTIN_HARNESS_KINDS,
@@ -24,7 +25,9 @@ import { reportInventoryToServer } from '../../test-support/daemon-inventory'
 import { settledEffects } from '../../test-support/effects'
 import { attachCommandDaemon } from '../../test-support/host-daemon'
 import { runStarted } from '../../test-support/session-run'
+import { uploadMoveTestWorker } from '../../test-support/upload-move-worker'
 import { disposeOracles, makeOracle, type Oracle, waitFor } from '../sessions/oracle-support'
+import { inboxRowOf } from '../sessions/queued-row'
 import { appliedReply, changeRows, envelope, submit } from '../sync-write/outbox-test-support'
 import { ISSUE_START_DEADLINE_MS, ISSUE_START_KIND } from './start-effect'
 
@@ -430,5 +433,101 @@ describe('an issue.start effect', () => {
     )
     expect(fed.length).toBeGreaterThan(0)
     for (const r of fed) expect(String(r.payload)).not.toContain('a private description')
+  })
+})
+
+describe('a task filed with files', () => {
+  const workers: Awaited<ReturnType<typeof uploadMoveTestWorker>>[] = []
+  afterEach(async () => {
+    for (const worker of workers.splice(0)) await worker.close(0)
+  })
+
+  async function withUpload() {
+    const files = new MemoryBlobStorage()
+    const o = await oracle({ files: files.forWorkspace(SELF_HOSTED_WORKSPACE_ID) })
+    workers.push(await uploadMoveTestWorker(o.store, files))
+    const reply = await o.call.sessions.uploadImage({
+      sessionId: newSessionId(),
+      filename: 'shot.png',
+      mimeType: 'image/png',
+      dataBase64: Buffer.from([1, 2, 3]).toString('base64'),
+      pending: true,
+    })
+    if (!('attachment' in reply) || !reply.attachment) throw new Error('the upload was not held')
+    return { o, file: reply.attachment }
+  }
+  const filesOf = async (o: Oracle, issueId: string) =>
+    (await o.store.issues.panel.read(issueId as IssueId)).artifacts.map((a) => a.chatUploadId)
+  const queued = async (o: Oracle, sessionId: SessionId) =>
+    (await o.store.sync.listQueuedMessages(sessionId)).map(inboxRowOf)
+
+  it('started at once: the file is on the task and in the agent first prompt', async () => {
+    const { o, file } = await withUpload()
+    const effectId = mintDeviceId('eff_')
+    const issueId = newIssueId()
+    const sessionId = newSessionId()
+    appliedReply(
+      await submit(
+        o,
+        startEnvelope(effectId, issueId, task(sessionId, { attachments: [file] }), 's-1'),
+      ),
+    )
+    expect((await settled(o, effectId))?.error).toBeUndefined()
+    expect(await filesOf(o, issueId)).toEqual([file.id])
+    const [first] = await queued(o, sessionId)
+    expect(first?.text).toContain('a private description')
+    expect(first?.attachments).toEqual([file])
+  })
+
+  it('filed for later: its first agent gets the file when it starts, with the title as prompt', async () => {
+    const { o, file } = await withUpload()
+    const issueId = newIssueId()
+    appliedReply(
+      await submit(
+        o,
+        envelope(
+          'issues.create',
+          {
+            id: issueId,
+            repoPath: '/p',
+            title: 'Look at this',
+            defaultAgent: 'claude-code',
+            startNow: false,
+            attachments: [file],
+          },
+          'c-1',
+        ),
+      ),
+    )
+    await waitFor(async () => (await filesOf(o, issueId)).length === 1, 'the file to arrive')
+    // The day-old upload row is swept; the task keeps the file.
+    await o.store.pendingUploads.delete(file.id)
+    const sessionId = newSessionId()
+    await o.call.issues.start({ id: issueId, sessionId })
+    await settledEffects(o.store, o.reg.live.effects?.runner)
+    const [first] = await queued(o, sessionId)
+    expect(first?.text).toContain('Look at this')
+    expect(first?.attachments).toEqual([file])
+  })
+
+  it('files no task when an attached file is gone', async () => {
+    const { o, file } = await withUpload()
+    const issueId = newIssueId()
+    const reply = await submit(
+      o,
+      envelope(
+        'issues.create',
+        {
+          id: issueId,
+          repoPath: '/p',
+          title: 'Lost file',
+          startNow: false,
+          attachments: [{ ...file, id: crypto.randomUUID() }],
+        },
+        'c-2',
+      ),
+    )
+    expect(reply.outcome).toBe('rejected')
+    expect(await issueRow(o, issueId)).toBeNull()
   })
 })

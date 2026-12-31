@@ -13,6 +13,11 @@ import { NewIssueDialog } from './NewIssueDialog'
 // Typed input so the assertions below can read back the payload create received.
 const create = vi.fn(async (_input: Record<string, unknown>) => makeIssue({ id: 'new-issue' }))
 const update = vi.fn(async () => ({}))
+const heldFile = { id: 'held-1', filename: 'shot.png', mediaType: 'image/png', kind: 'image' }
+const uploadImage = vi.fn(async (_input: Record<string, unknown>) => ({
+  path: '',
+  attachment: heldFile,
+}))
 /** Start work now is the pool's `issue.start` (POD-6421); `queued` is whether
  *  the start was durably queued. */
 const { queued } = vi.hoisted(() => ({ queued: { ok: true } }))
@@ -71,6 +76,9 @@ vi.mock('@/app/store', () => {
         create: { mutate: create },
         update: { mutate: update },
       },
+      sessions: {
+        uploadImage: { mutate: (input: Record<string, unknown>) => uploadImage(input) },
+      },
     },
   })
   // Keep ports stable without reading suite spies while vi.mock is hoisted.
@@ -104,6 +112,7 @@ afterEach(() => {
   cleanup()
   create.mockClear()
   update.mockClear()
+  uploadImage.mockClear()
   spawnIssueAgent.mockClear()
   queued.ok = true
   machines.length = 0
@@ -461,4 +470,60 @@ it('starts from Cloud settings with its default size without replacing the last 
   await waitFor(() => expect(started()?.target).toMatchObject({ cloud: { size: 'large' } }))
   expect(started()?.target).not.toHaveProperty('machineId')
   expect(remember).not.toHaveBeenCalled()
+})
+
+describe('files on a new task', () => {
+  const file = () => new File([new Uint8Array([1, 2, 3])], 'shot.png', { type: 'image/png' })
+  const pick = () =>
+    fireEvent.change(screen.getByLabelText('Files to attach'), { target: { files: [file()] } })
+  const createButton = () => screen.getByRole('button', { name: 'Create' }) as HTMLButtonElement
+
+  it('holds Create until the upload is done, then starts the task with the file', async () => {
+    let finish = () => {}
+    uploadImage.mockImplementationOnce(
+      async () =>
+        await new Promise((resolve) => {
+          finish = () => resolve({ path: '', attachment: heldFile })
+        }),
+    )
+    render(<NewIssueDialog onClose={vi.fn()} />)
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'With a picture' } })
+    pick()
+    expect(await screen.findByText('shot.png')).toBeTruthy()
+    await waitFor(() => expect(uploadImage).toHaveBeenCalled())
+    expect(uploadImage.mock.calls[0]?.[0]).toMatchObject({ filename: 'shot.png', pending: true })
+    expect(createButton().disabled).toBe(true)
+    finish()
+    await waitFor(() => expect(createButton().disabled).toBe(false))
+    fireEvent.click(createButton())
+    await waitFor(() => expect(spawnIssueAgent).toHaveBeenCalled())
+    expect(started()).toMatchObject({ title: 'With a picture', attachments: [heldFile] })
+  })
+
+  it('files a task for later with a pasted file', async () => {
+    render(<NewIssueDialog onClose={vi.fn()} />)
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'For later' } })
+    fireEvent.click(screen.getByLabelText('Start work now'))
+    fireEvent.paste(screen.getByLabelText('Description'), {
+      clipboardData: { items: [{ kind: 'file', getAsFile: file }] },
+    })
+    await screen.findByText('shot.png')
+    await waitFor(() => expect(createButton().disabled).toBe(false))
+    fireEvent.click(createButton())
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({ startNow: false, attachments: [heldFile] }),
+      ),
+    )
+  })
+
+  it('leaves a removed file off the task', async () => {
+    render(<NewIssueDialog onClose={vi.fn()} />)
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Without' } })
+    pick()
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove shot.png' }))
+    fireEvent.click(createButton())
+    await waitFor(() => expect(spawnIssueAgent).toHaveBeenCalled())
+    expect(started()).not.toHaveProperty('attachments')
+  })
 })

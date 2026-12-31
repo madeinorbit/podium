@@ -1,4 +1,5 @@
 import { AUTO } from '@podium/client-core/agent-models'
+import { randomUUID } from '@podium/client-core/id'
 import type { RepoView } from '@podium/client-core/values'
 import { LOADING } from '@podium/client-graph'
 import { here } from '@podium/client-graph/lookup'
@@ -8,6 +9,7 @@ import {
   agentCapabilityRejection,
   agentLoginCondition,
   asMachineId,
+  asSessionId,
   CLOUD_PLACE,
   DEFAULT_CLOUD_SIZE,
   DEFAULT_HARNESS_AGENT,
@@ -18,6 +20,7 @@ import {
   machinesForRepoOrClone,
   onlineMachinesForRepoOrClone,
 } from '@podium/model/browser'
+import type { RuntimeAttachmentRef } from '@podium/protocol/daemon'
 import {
   ArrowRight,
   ChevronDown,
@@ -25,6 +28,7 @@ import {
   Cloud,
   FolderGit2,
   GitBranch,
+  Paperclip,
   Server,
   X,
   Zap,
@@ -53,6 +57,8 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { AttachmentStrip } from '@/features/chat/AttachmentStrip'
+import { useAttachments } from '@/features/chat/use-attachments'
 import { CloudChoices, sizeLabel } from '@/features/machines/CloudChoices'
 import { useCloudPicker } from '@/features/machines/cloud-place'
 import { CapabilityAgentMenu } from '@/features/setup-agents/CapabilityAgentMenu'
@@ -338,6 +344,10 @@ const NewIssueDialogBody = observer(function NewIssueDialogBody({
   const [createMore, setCreateMore] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  // The task does not exist yet: its files wait on the server under an id of
+  // their own until the create claims them.
+  const [uploadScope] = useState(() => asSessionId(`new-task-${randomUUID()}`))
+  const attachments = useAttachments({ sessionId: uploadScope, trpc, destination: 'issue' })
 
   // Most-recently-used repos first — matches the sidebar's New-agent menu.
   const repoOptions = useMemo<PropertyOption[]>(
@@ -417,6 +427,8 @@ const NewIssueDialogBody = observer(function NewIssueDialogBody({
     Boolean(title.trim()) &&
     Boolean(repoPath) &&
     !busy &&
+    // A create that outran its uploads would file the task without them.
+    !attachments.uploading &&
     (machineChoice !== CLOUD_PLACE || picker.enabled) &&
     (!startNow || !cloud || picker.supports(agentKind))
   const placement = cloud
@@ -433,7 +445,7 @@ const NewIssueDialogBody = observer(function NewIssueDialogBody({
    * as a notice, a proposal as the proposed task it is (PoolLaunches). The
    * dialog only waits until the start is durably queued.
    */
-  const start = async (): Promise<void> => {
+  const start = async (files: RuntimeAttachmentRef[]): Promise<void> => {
     const started = spawnIssueAgent({
       target: {
         path: repoPath,
@@ -443,6 +455,7 @@ const NewIssueDialogBody = observer(function NewIssueDialogBody({
       },
       title: title.trim(),
       description: description.trim(),
+      ...(files.length ? { attachments: files } : {}),
       // '' leaves the task on the configured default agent, as the create did.
       agentKind,
       ...(agent ? {} : { inheritAgent: true }),
@@ -473,13 +486,15 @@ const NewIssueDialogBody = observer(function NewIssueDialogBody({
     setBusy(true)
     setError('')
     try {
+      const files = attachments.ready().refs
       if (startNow) {
-        await start()
+        await start(files)
       } else {
         const created = await issueWrites(trpc).create.mutate({
           repoPath,
           title: title.trim(),
           description: description.trim() || undefined,
+          ...(files.length ? { attachments: files } : {}),
           ...(picker.enabled ? placement : {}),
           startNow: false,
           // Omit fields at their defaults so a bare issue stays bare.
@@ -495,6 +510,7 @@ const NewIssueDialogBody = observer(function NewIssueDialogBody({
         // Keep the chosen properties; clear only the per-issue text and refocus.
         setTitle('')
         setDescription('')
+        attachments.clear()
         setBusy(false)
         titleRef.current?.focus()
       } else {
@@ -566,6 +582,10 @@ const NewIssueDialogBody = observer(function NewIssueDialogBody({
       <DialogContent
         showCloseButton={false}
         className="flex max-h-[min(720px,calc(100dvh-2rem))] w-full max-w-[660px] flex-col gap-0 overflow-hidden rounded-[14px] bg-bar p-0 sm:max-w-[660px]"
+        // The whole card takes a drop: a file let go beside the text would
+        // otherwise make the browser leave the app for it.
+        {...attachments.dropHandlers}
+        onPaste={attachments.onPaste}
         onKeyDown={(e) => {
           if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
             e.preventDefault()
@@ -580,6 +600,14 @@ const NewIssueDialogBody = observer(function NewIssueDialogBody({
           }
         }}
       >
+        {attachments.dragOver && (
+          <div className="pointer-events-none absolute inset-2 z-20 flex items-center justify-center rounded-[10px] border-2 border-dashed border-primary bg-primary/[0.07]">
+            <span className="inline-flex items-center gap-2.5 rounded-lg bg-bar px-4 py-3 text-[12.5px] font-semibold text-text-strong shadow-[inset_0_0_0_1px_var(--border-strong),0_12px_30px_var(--carve-popover-near)]">
+              <Paperclip size={14} className="text-primary" aria-hidden="true" />
+              Drop files to attach
+            </span>
+          </div>
+        )}
         {/* ── WHERE ───────────────────────────────────────────────────────── */}
         <div className="flex h-[46px] flex-none items-center gap-2 border-b border-hairline-soft px-4">
           <DialogTitle className="sr-only">New Task</DialogTitle>
@@ -642,6 +670,16 @@ const NewIssueDialogBody = observer(function NewIssueDialogBody({
             className="min-h-[104px] resize-none border-none bg-transparent px-0 shadow-none focus-visible:ring-0 dark:bg-transparent"
           />
 
+          <AttachmentStrip attachments={attachments.attachments} onRemove={attachments.remove} />
+          <input
+            ref={attachments.fileInputRef}
+            type="file"
+            multiple
+            className="hidden"
+            aria-label="Files to attach"
+            onChange={attachments.onFileInputChange}
+          />
+
           <div className="flex items-center gap-[7px]">
             <PropertyMenu
               trigger={
@@ -654,6 +692,15 @@ const NewIssueDialogBody = observer(function NewIssueDialogBody({
               options={priorityOptions}
               selectedValue={String(priority)}
               onSelect={(v) => setPriority(Number(v))}
+            />
+            <PillButton
+              icon={<Paperclip size={13} aria-hidden="true" className="text-text-dim" />}
+              label="Attach"
+              aria-label="Attach files"
+              title="Attach files, or paste or drop them here"
+              chevron={false}
+              disabled={busy}
+              onClick={attachments.openFilePicker}
             />
           </div>
 

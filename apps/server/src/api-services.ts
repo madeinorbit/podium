@@ -1117,6 +1117,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
         effort: o.effort,
         ...(o.forceUnknownModel ? { forceUnknownModel: true } : {}),
         ...(o.initialPrompt ? { initialPrompt: o.initialPrompt } : {}),
+        ...(o.attachments?.length ? { attachments: o.attachments } : {}),
         ...(o.spawnedBy ? { spawnedBy: o.spawnedBy } : {}),
         machineId: o.machineId,
         ...(o.agentProfileId ? { agentProfileId: o.agentProfileId } : {}),

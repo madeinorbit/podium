@@ -40,11 +40,10 @@ describe('New Task submit controls', () => {
       newTaskSubmitState({ ...ready, prompt: 'Do this', machineDenied: true, ready: false }),
     ).toEqual({ canStart: false, canSave: true })
   })
-  it('keeps attachment refs on Start and explains why Save is unavailable', () => {
+  it('takes files on Start and on Save, never without a prompt or into a shell', () => {
     expect(newTaskSubmitState({ ...ready, prompt: 'Do this', attachmentCount: 1 })).toEqual({
       canStart: true,
-      canSave: false,
-      saveReason: 'Attachments go with Start',
+      canSave: true,
     })
     expect(newTaskSubmitState({ ...ready, attachmentCount: 1 }).canStart).toBe(false)
     expect(

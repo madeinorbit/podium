@@ -857,6 +857,37 @@ describe('native New Task sheet logic', () => {
     expect(submitted.filter((command) => command.startsWith('effects.create'))).toEqual([])
   })
 
+  it('saves to Backlog with the files that are attached', async () => {
+    const create = vi.fn(async (_input: Record<string, unknown>) => ({ id: 'iss_saved' }))
+    const ref = { id: 'held', filename: 'shot.png', mediaType: 'image/png', kind: 'image' as const }
+    const { runtime } = await mount({
+      api: {
+        issues: { create: { mutate: create } },
+        sync: launchApi(vi.fn(), { 'issues.create': create }),
+      },
+    })
+    await ready()
+    act(() =>
+      runtime.deviceState.set(
+        FIRST_TASK_ACTIVATION_DRAFT_KEY,
+        JSON.stringify({
+          ...EMPTY_FIRST_TASK_DRAFT,
+          repoPath: '/repo/podium',
+          title: 'Look at the picture',
+          attachments: [{ id: 'chip', name: 'shot.png', previewUri: '', state: 'ready', ref }],
+        }),
+      ),
+    )
+    const save = () => screen.getByRole('button', { name: 'Save to backlog' }) as HTMLButtonElement
+    await waitFor(() => expect(save().disabled).toBe(false))
+    fireEvent.click(save())
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({ startNow: false, attachments: [ref] }),
+      ),
+    )
+  })
+
   it('retries an ambiguous backlog save with the same issue and mutation identities', async () => {
     const create = vi
       .fn(async (_input: Record<string, unknown>) => ({ id: 'iss_saved' }))
@@ -1008,7 +1039,13 @@ describe('native New Task sheet logic', () => {
     await act(async () => {
       app.replica.applyChanges(
         'sessions',
-        [storedSession({ ...beta, createdAt: '2026-01-03T00:00:00Z', activityAt: '2026-01-03T00:00:00Z' })],
+        [
+          storedSession({
+            ...beta,
+            createdAt: '2026-01-03T00:00:00Z',
+            activityAt: '2026-01-03T00:00:00Z',
+          }),
+        ],
         [],
       )
     })
@@ -1232,8 +1269,7 @@ describe('native New Task sheet logic', () => {
     expect(upload.mock.calls[0]?.[0]).toMatchObject({ pending: true })
     expect(
       (screen.getByRole('button', { name: 'Save to backlog' }) as HTMLButtonElement).disabled,
-    ).toBe(true)
-    expect(screen.getByText(/^Files go to the agent when you start/)).toBeTruthy()
+    ).toBe(false)
     fireEvent.click(screen.getByRole('button', { name: 'Start' }))
     await waitFor(() => expect(create.mock.calls[0]?.[0]).toMatchObject({ attachments: [ref] }))
   })

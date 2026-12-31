@@ -1,6 +1,4 @@
-import type { Trpc } from '@/app/trpc'
-import { useRequestClient, useHttpOrigin, useCommands } from '@podium/client-core/react'
-import { useUiValue } from '@podium/client-core/react'
+import { useCommands, useHttpOrigin, useRequestClient, useUiValue } from '@podium/client-core/react'
 import { artifactKind, artifactUrl, basename, operationalState } from '@podium/client-core/values'
 import type { issuePages, PageIssue } from '@podium/client-graph/issue-page'
 import { LOADING } from '@podium/client-graph/worklist/rollup'
@@ -22,7 +20,8 @@ import type { JSX, ReactNode } from 'react'
 import { useCallback, useEffect, useState } from 'react'
 import { DockHeaderActions } from '@/app/DockHeaderSlot'
 import { useOperatorFocus } from '@/app/operator-focus'
-import { type IssueViewModel, type IssueWithBodies } from '@/app/store'
+import type { IssueViewModel, IssueWithBodies } from '@/app/store'
+import type { Trpc } from '@/app/trpc'
 import { ArtifactLightbox, artifactLightboxKey } from '@/components/ArtifactLightbox'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
@@ -519,8 +518,8 @@ const ArtifactsPart = observer(function ArtifactsPart({
   }
   const panel = issue.panel
   const all = panel === LOADING ? [] : (panel?.artifacts ?? [])
-  // Files people attached in the issue's chats (POD-2148) are kept for the
-  // chat's thumbnails, not published: they sit under their own folded heading
+  // Files people attached to the task or in its chats (POD-2148) are what the
+  // agent was given, not what it published: they sit under their own folded heading
   // so they never crowd out what the agent put up for review.
   const artifacts = all.filter((a) => a.chatUploadId === undefined)
   const chatUploads = all.filter((a) => a.chatUploadId !== undefined)
@@ -706,7 +705,7 @@ const ArtifactsPart = observer(function ArtifactsPart({
 
       {chatUploads.length > 0 && (
         <PanelSection
-          title="Chat uploads"
+          title="Attached files"
           count={chatUploads.length}
           testId="dock-chat-uploads"
           action={

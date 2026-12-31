@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Files on a new task.** The New task dialog takes files: pick, paste or drop them. They are kept with the task, and its first agent gets them whenever it starts. The phone's "Save to backlog" takes files too.
+
 ## [0.5.0] - 2026-12-31
 
 **0.5.0 is about reliability: the things that have to work every time.**

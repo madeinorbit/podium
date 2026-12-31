@@ -34,6 +34,7 @@ import { afterCommit } from '../../../store/executor/executor'
 import { codeSourceOf, type OwnCheckout, planOwnCheckout } from '../../cloud/own-checkout'
 import { type PreparedSandbox, SandboxPlacementRefused } from '../../cloud/placement'
 import { CredentialRefError, credentialIdForRef } from '../../credentials/credential-ref'
+import { beginChatUploadClaims, creationUploads } from '../../files/upload-move'
 import type { LocalRefreshChange } from '../../local-refresh'
 import { MachineCommandRefusedError } from '../../machine-commands'
 import { cloneRefusalOf, NO_ORIGIN_TEXT, type SourceRepo } from '../../repos/ensure-on-machine'
@@ -622,7 +623,8 @@ export class IssueGitWorkflowModule {
         })
       }
       const own = await this.ownSessions(at)
-      const existing = (await this.store.sessionsFor(at)).filter(
+      const members = await this.store.sessionsFor(at)
+      const existing = members.filter(
         (session) =>
           !session.archived && session.status !== 'exited' && !own.has(session.sessionId),
       )
@@ -639,8 +641,17 @@ export class IssueGitWorkflowModule {
             : 'local',
         }
       }
-      // The human summary leads; the technical brief follows verbatim.
-      const initialPrompt = [at.description.trim(), at.brief ?? ''].filter(Boolean).join('\n\n')
+      // The task's first agent gets the files it was filed with, whenever it starts.
+      const { ownerUserId } = sessionOwnerFor(at, opts)
+      const attachments =
+        members.length === 0 && ownerUserId && launch.agent !== 'shell'
+          ? await creationUploads(this.store.d.store, asIssueId(at.id), ownerUserId)
+          : []
+      // The human summary leads; the technical brief follows verbatim. Files travel with a
+      // prompt, so a task that says no more than its title is started with that.
+      const initialPrompt =
+        [at.description.trim(), at.brief ?? ''].filter(Boolean).join('\n\n') ||
+        (attachments.length > 0 ? at.title : '')
       if (sandbox?.warning !== undefined) await this.noteCrowded(at.id, sandbox)
       const spawned = await this.store.d.spawnSession({
         ...(opts?.sessionId ? { sessionId: opts.sessionId } : {}),
@@ -651,6 +662,7 @@ export class IssueGitWorkflowModule {
         effort: selection.effort,
         ...(selection.forced ? { forceUnknownModel: true } : {}),
         ...(initialPrompt ? { initialPrompt } : {}),
+        ...(attachments.length > 0 ? { attachments } : {}),
         ...(launch.agentProfileId ? { agentProfileId: launch.agentProfileId } : {}),
         ...(credentialId !== undefined ? { credentialId } : {}),
         spawnedBy: opts?.spawnedBy ?? spawnedByTag({ kind: 'issue', id: at.id }),
@@ -1000,7 +1012,15 @@ export class IssueGitWorkflowModule {
     input: CreateIssueInput,
     opts?: { spawnedBy?: string },
   ): Promise<IssueProjection> {
-    const created = await this.crud().create(writer, input)
+    const { uploads, ...fields } = input
+    // The task and its files in one write: a file that is gone files no task.
+    const created = uploads?.length
+      ? await this.store.d.store.transact(async () => {
+          const issue = await this.crud().create(writer, fields)
+          await beginChatUploadClaims(this.store.d.store, issue.id, uploads)
+          return issue
+        })
+      : await this.crud().create(writer, fields)
     return input.startNow
       ? await this.start(created.id, undefined, {
           ...opts,

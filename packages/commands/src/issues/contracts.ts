@@ -68,11 +68,11 @@ import {
   NewIssueId,
   NewSessionId,
   PlacementField,
-  SubtaskSandbox,
   Revision,
   SessionIdField,
   SORT_KEY_MAX_LEN,
   StoredIssueDepType,
+  SubtaskSandbox,
   UserIdField,
 } from '@podium/model'
 import { z } from 'zod'
@@ -382,6 +382,14 @@ export const createInput = z.object({
   // `audience: 'human'`. `origin` is NOT accepted — it is derived from the
   // caller (operator vs constrained agent), so provenance cannot be forged.
   audience: z.enum(['human', 'agent']).optional(),
+  /** Files uploaded for this task with `sessions.uploadImage({ pending: true })`, by the id
+   *  that answered. The create claims them into the task; its first start hands them to the
+   *  agent. An id alone: the server knows the rest, and the web's service worker loads this. */
+  attachments: z
+    .array(z.object({ id: z.string().min(1).max(4096) }))
+    .min(1)
+    .max(20)
+    .optional(),
   mutationId: z.string().max(128).pipe(MutationIdField).optional(),
 })
 

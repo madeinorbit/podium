@@ -128,7 +128,6 @@ export function ComposeBody({
   onCoordinator,
   attachments,
   onRemoveAttachment,
-  filesHint,
   note,
   noteAction,
   error,
@@ -153,8 +152,6 @@ export function ComposeBody({
   onCoordinator: () => void
   attachments: readonly ComposerAttachment[]
   onRemoveAttachment: (id: string) => void
-  /** What attached files rule out, said under them. */
-  filesHint?: string
   note?: string
   /** The way out of what the note reports, when this phone has one. */
   noteAction?: { label: string; onPress: () => void }
@@ -399,7 +396,6 @@ export function ComposeBody({
                   </Text>
                 ))
             : null}
-          {filesHint ? <Text style={[styles.fileReason, styles.fileHint]}>{filesHint}</Text> : null}
           {busy || prompt.includes(COORDINATOR_PROMPT) ? null : WEB ? (
             <PressableScale
               accessibilityRole="button"
@@ -665,7 +661,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 18,
   },
-  fileHint: { color: color.textDim },
   tipRow: {
     minHeight: 44,
     marginTop: 4,
