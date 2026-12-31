@@ -197,17 +197,17 @@ async function renameViaSidebar(page: Page, sessionId: string, to: string): Prom
   await editor.press('Enter')
 }
 
-/** Wait until this client has RENDERED `expected` in its work list. */
-async function expectConverged(page: Page, expected: string): Promise<void> {
+/** The sidebar names the task. Observe the renamed session on the tab itself. */
+async function expectConverged(page: Page, expected: string, sessionId: string): Promise<void> {
   await expect
-    .poll(async () => sidebarText(page), { timeout: 90_000, intervals: [250] })
+    .poll(() => workspaceTab(page, sessionId).innerText(), { timeout: 90_000, intervals: [250] })
     .toContain(expected)
 }
 
 /** ...and the inverse, so a client that appended rather than replaced still fails. */
-async function expectGone(page: Page, absent: string): Promise<void> {
+async function expectGone(page: Page, absent: string, sessionId: string): Promise<void> {
   await expect
-    .poll(async () => sidebarText(page), { timeout: 60_000, intervals: [250] })
+    .poll(() => workspaceTab(page, sessionId).innerText(), { timeout: 60_000, intervals: [250] })
     .not.toContain(absent)
 }
 
@@ -274,23 +274,23 @@ test.describe('session.rename on the target path, end to end', () => {
     // INSTRUMENT CHECK: the observer is rendering this session BEFORE the rename.
     // Without it, a convergence failure below is indistinguishable from an observer
     // that never rendered the session at all.
-    const before = await sidebarText(observer)
+    const before = await workspaceTab(observer, sessionId).innerText()
     expect(before.length).toBeGreaterThan(0)
 
     const renamed = `skeleton-online-${Date.now()}`
     await renameViaUi(page, sessionId, renamed)
 
     // THE AUTHOR shows it (optimistic or authoritative — either is correct here).
-    await expectConverged(page, renamed)
+    await expectConverged(page, renamed, sessionId)
 
     // THE OBSERVER converges through the delta feed. This is the assertion the whole
     // vertical exists for: contract -> handler -> Authority commit -> feed -> the
     // other replica -> its UI.
-    await expectConverged(observer, renamed)
+    await expectConverged(observer, renamed, sessionId)
 
     // ...and the old label is gone there. A client that appended rather than
     // replaced would pass the assertion above and fail this one.
-    await expectGone(observer, FRESH_SESSION)
+    await expectGone(observer, FRESH_SESSION, sessionId)
     expect(before).not.toContain(renamed)
 
     await shot(page, '01-online-author')
@@ -313,7 +313,7 @@ test.describe('session.rename on the target path, end to end', () => {
     const sessionId = await openSessionId(page)
     const seed = `skeleton-seed-${Date.now()}`
     await renameViaUi(page, sessionId, seed)
-    await expectConverged(observer, seed)
+    await expectConverged(observer, seed, sessionId)
 
     // GO OFFLINE. The client outbox is now the only thing holding the write.
     await context.setOffline(true)
@@ -323,12 +323,12 @@ test.describe('session.rename on the target path, end to end', () => {
 
     // THE OPTIMISTIC OVERLAY — the author sees its own write with no server
     // involved. This is the optimistic path this issue shipped, running for real.
-    await expectConverged(page, offlineName)
+    await expectConverged(page, offlineName, sessionId)
 
     // The observer must NOT have it: nothing left the author's machine. Without
     // this the offline case is indistinguishable from an online one that succeeded.
-    expect(await sidebarText(observer)).toContain(seed)
-    expect(await sidebarText(observer)).not.toContain(offlineName)
+    expect(await workspaceTab(observer, sessionId).innerText()).toContain(seed)
+    expect(await workspaceTab(observer, sessionId).innerText()).not.toContain(offlineName)
 
     await shot(page, '03-offline-author-optimistic')
     await shot(observer, '04-offline-observer-still-old')
@@ -337,12 +337,12 @@ test.describe('session.rename on the target path, end to end', () => {
     // delta reaches the second client.
     await context.setOffline(false)
 
-    await expectConverged(observer, offlineName)
-    await expectGone(observer, seed)
+    await expectConverged(observer, offlineName, sessionId)
+    await expectGone(observer, seed, sessionId)
 
     // The author still shows it after the round-trip — the authoritative row
     // replaced the overlay without flickering back to the pre-offline name.
-    expect(await sidebarText(page)).toContain(offlineName)
+    expect(await workspaceTab(page, sessionId).innerText()).toContain(offlineName)
 
     await shot(observer, '05-offline-observer-converged-after-drain')
 
@@ -482,7 +482,7 @@ test('kernel Outbox dead-letter retry, edit, and discard after a live apply refu
       .toEqual(
         expect.arrayContaining([`${member}:issue:${issue.id}`, `${member}:session:${sessionId}`]),
       )
-    await expectConverged(memberPage, 'Phase 3 outbox')
+    await expect.poll(() => sidebarText(memberPage), { timeout: 90_000 }).toContain('Phase 3 outbox')
     await memberPage
       .locator('[data-issue-row="' + issue.id + '"]')
       .getByRole('button', { name: /^Expand / })

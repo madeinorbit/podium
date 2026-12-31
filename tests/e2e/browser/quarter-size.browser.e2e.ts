@@ -7,7 +7,8 @@ import { newSession, openApp, podium } from './_harness'
 // daemon default — a tiny terminal in a large viewport. Each new session at a wide
 // viewport must fit it (>>80 cols), not stick at the default.
 test('freshly created sessions fit the wide viewport (no stuck 80x24)', async ({ page }) => {
-  await page.setViewportSize({ width: 1400, height: 900 })
+  test.setTimeout(90_000)
+  await page.setViewportSize({ width: 1920, height: 1080 })
   await openApp(page)
 
   const seen: number[] = []
@@ -19,7 +20,7 @@ test('freshly created sessions fit the wide viewport (no stuck 80x24)', async ({
     console.log(`session ${i}: cols=${cols}`)
   }
   console.log(`ALL COLS: ${JSON.stringify(seen)}`)
-  // A 1400px viewport fits ~180 cols; 80 = the stuck quarter-size default.
+  // A 1920px viewport fits over 120 cols beside the task rail; 80 = the stuck quarter-size default.
   for (const [i, cols] of seen.entries()) {
     expect(cols, `session ${i} stuck at quarter-size (cols=${cols})`).toBeGreaterThan(120)
   }

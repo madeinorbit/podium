@@ -73,9 +73,9 @@ async function renameViaUi(page: Page, sessionId: string, to: string): Promise<v
   await editor.press('Enter')
 }
 
-async function expectConverged(page: Page, expected: string): Promise<void> {
+async function expectConverged(page: Page, expected: string, sessionId: string): Promise<void> {
   await expect
-    .poll(async () => sidebarText(page), { timeout: 90_000, intervals: [250] })
+    .poll(() => workspaceTab(page, sessionId).innerText(), { timeout: 90_000, intervals: [250] })
     .toContain(expected)
 }
 
@@ -99,9 +99,9 @@ async function persistedSessionState(
                 principal: string
                 entity: string
                 entityId: string
-                value: { snoozedUntil?: string | null }
+                value: { sessionId?: string; snoozedUntil?: string | null }
               }>
-            ).find((candidate) => candidate.entity === 'session' && candidate.entityId === wanted)
+            ).find((candidate) => candidate.entity === 'sessionUserState' && candidate.value.sessionId === wanted)
             db.close()
             resolve(
               row === undefined
@@ -169,7 +169,8 @@ test.describe('the web engine on the kernel replica', () => {
     await openApp(page)
     await expectKernelPath(page)
     await newSession(page, 'Shell')
-    const sessionId = await openSessionId(page)
+    const sessionId = await page.locator('.native-tab-active[data-session]').getAttribute('data-session')
+    if (!sessionId) throw new Error('No active session to snooze')
     const seeded = await sidebarText(page)
     expect(seeded.length).toBeGreaterThan(0)
 
@@ -234,8 +235,8 @@ test.describe('the web engine on the kernel replica', () => {
     // offline assertion below would be measuring the wrong failure.
     const seed = `kernel-seed-${Date.now()}`
     await renameViaUi(page, sessionId, seed)
-    await expectConverged(page, seed)
-    await expectConverged(observer, seed)
+    await expectConverged(page, seed, sessionId)
+    await expectConverged(observer, seed, sessionId)
 
     // OFFLINE. The outbox is now the only thing holding the write.
     await context.setOffline(true)
@@ -244,12 +245,12 @@ test.describe('the web engine on the kernel replica', () => {
 
     // The author paints its own write with no server involved — the optimistic
     // overlay still derives correctly over a kernel-backed base.
-    await expectConverged(page, offlineName)
+    await expectConverged(page, offlineName, sessionId)
 
     // The observer must NOT have it. Without this the offline case is
     // indistinguishable from an online one that succeeded.
-    expect(await sidebarText(observer)).toContain(seed)
-    expect(await sidebarText(observer)).not.toContain(offlineName)
+    expect(await workspaceTab(observer, sessionId).innerText()).toContain(seed)
+    expect(await workspaceTab(observer, sessionId).innerText()).not.toContain(offlineName)
     await shot(page, '03-offline-author-optimistic')
     await shot(observer, '04-offline-observer-still-old')
 
@@ -257,14 +258,14 @@ test.describe('the web engine on the kernel replica', () => {
     // FEED DELTA applied by its kernel Replica. This is the assertion the whole
     // cutover exists for.
     await context.setOffline(false)
-    await expectConverged(observer, offlineName)
+    await expectConverged(observer, offlineName, sessionId)
     await expect
-      .poll(async () => sidebarText(observer), { timeout: 60_000, intervals: [250] })
+      .poll(() => workspaceTab(observer, sessionId).innerText(), { timeout: 60_000, intervals: [250] })
       .not.toContain(seed)
 
     // The author still shows it after the round trip: the authoritative row
     // replaced the overlay without flickering back.
-    expect(await sidebarText(page)).toContain(offlineName)
+    expect(await workspaceTab(page, sessionId).innerText()).toContain(offlineName)
     await shot(observer, '05-observer-converged-after-drain')
 
     await observer.close()

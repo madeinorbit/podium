@@ -35,8 +35,13 @@ const CLI_ALIASES: Record<string, string> = {
   start: 'startNow',
 }
 
-const mapCliKeys = (keys: Set<string>): Set<string> =>
-  new Set([...keys].map((k) => CLI_ALIASES[k] ?? k))
+function mapCliKeys(keys: Set<string>): Set<string> {
+  // cloudPlaceFromFlags packs all three placement choices into the cloud field.
+  for (const flag of ['sandbox', 'size', 'provider']) {
+    expect(keys.delete(flag), `CLI declares --${flag}`).toBe(true)
+  }
+  return new Set(['cloud', ...[...keys].map((k) => CLI_ALIASES[k] ?? k)])
+}
 
 describe('CLI table ↔ server registry FIELD drift (#347)', () => {
   it('update: every server patch field is settable from the CLI, and vice versa', () => {
@@ -97,6 +102,7 @@ describe('CLI table ↔ server registry FIELD drift (#347)', () => {
     //  - machine: the CLI resolves a machine NAME and writes the pin via a separate
     //    issues.update before starting, so it is deliberately not a start input.
     cliKeys.delete('machineId')
+    cliKeys.delete('cloud') // saved by the same placement update before the start
     expect([...cliKeys].sort()).toEqual([...serverKeys].sort())
   })
 

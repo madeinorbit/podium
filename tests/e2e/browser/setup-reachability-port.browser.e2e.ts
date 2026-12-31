@@ -12,6 +12,8 @@ const HARNESS_PORT = Number(process.env.PORT ?? 8799)
 test('reachability command names the port the instance is served on', async ({ page }) => {
   // The harness instance is already configured, so the setup gate would skip the wizard.
   // Force the first-run branch; everything past this point is the real app and real server.
+  // A ready /readiness answer now takes precedence over /setup/config.
+  await page.route('**/readiness**', (route) => route.fulfill({ status: 404 }))
   await page.route('**/setup/config**', async (route) => {
     await route.fulfill({
       contentType: 'application/json',
@@ -19,7 +21,7 @@ test('reachability command names the port the instance is served on', async ({ p
     })
   })
 
-  await page.goto(`/?server=${RELAY}&e2e=1`)
+  await page.goto(`/?desktop=1&server=${RELAY}&e2e=1`)
 
   const setup = page.locator('.setup-view')
   await expect(setup.getByRole('heading', { name: 'Welcome to Podium' })).toBeVisible({

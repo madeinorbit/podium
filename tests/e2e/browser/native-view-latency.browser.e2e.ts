@@ -78,7 +78,7 @@ test('measures first and repeated Codex CLI opens', async ({ page, request }, te
   test.setTimeout(180_000)
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.addInitScript(() => localStorage.setItem('podium.panelModeDefault', 'chat'))
-  await page.goto(`/?server=${RELAY}&e2e=1&switchTrace=1`)
+  await page.goto(`/?desktop=1&server=${RELAY}&e2e=1&switchTrace=1`)
   await page.waitForFunction(() => !document.querySelector('.app-loading'), undefined, {
     timeout: 45_000,
   })
@@ -101,13 +101,14 @@ test('measures first and repeated Codex CLI opens', async ({ page, request }, te
   const mission = page.getByRole('textbox', {
     name: 'What do you want to work on?',
   })
+  if (!(await mission.isVisible())) await page.getByTestId('new-task-button').first().click()
   await mission.fill('Measure native view latency')
   await page
     .getByTestId('cold-start-field')
     .getByRole('button', { name: 'Agent', exact: true })
     .click()
-  await page.getByRole('menuitem', { name: 'Codex', exact: true }).click()
-  await page.getByRole('button', { name: 'Start work', exact: true }).click()
+  await page.getByRole('menuitem', { name: /^Codex/ }).click()
+  await page.getByTestId('cold-start-launch').click()
 
   const chat = page.getByRole('tab', { name: 'Chat', exact: true }).locator('visible=true')
   const cli = page.getByRole('tab', { name: 'CLI', exact: true }).locator('visible=true')

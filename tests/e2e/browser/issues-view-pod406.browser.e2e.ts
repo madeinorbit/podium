@@ -1,6 +1,6 @@
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test'
 import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
-import { RELAY } from './_harness'
+import { deferUpdateOffers, expectCreated, RELAY } from './_harness'
 
 const HTTP = RELAY.replace(/^ws/, 'http')
 const ARTIFACT = 'artifacts/pod406-issues-runtime.png'
@@ -24,6 +24,7 @@ async function rpc<T>(
 }
 
 async function openShell(page: Page): Promise<void> {
+  await deferUpdateOffers(page)
   await page.goto(`/?server=${RELAY}&e2e=1`)
   await page.waitForFunction(() => !document.querySelector('.app-loading'), undefined, {
     timeout: 60_000,
@@ -61,7 +62,7 @@ test('POD-406: real kanban drag, create-more property menu, context menu, and pa
 
   const column = (stage: string) =>
     board
-      .locator('div.w-\\[280px\\]')
+      .getByTestId('issue-column')
       .filter({ has: page.getByRole('heading', { name: stage, exact: true }) })
       .first()
   const backlog = column('Backlog')
@@ -87,7 +88,7 @@ test('POD-406: real kanban drag, create-more property menu, context menu, and pa
 
   // Real create-more flow and a real property-menu click (P2 → P1).
   await page.getByTestId('issues-new-task').click()
-  const dialog = page.getByRole('dialog')
+  const dialog = page.getByRole('dialog', { name: 'New Task', exact: true })
   await expect(dialog.getByRole('heading', { name: 'New Task' })).toBeVisible()
   await dialog.getByRole('button', { name: /P2/ }).click()
   const propertyMenu = page.locator('[data-slot="dropdown-menu-content"]:visible')
@@ -105,7 +106,7 @@ test('POD-406: real kanban drag, create-more property menu, context menu, and pa
   await dialog.getByLabel('Title').fill(createdTitle)
   await dialog.getByRole('checkbox', { name: 'Start work now' }).uncheck()
   await dialog.getByRole('button', { name: 'Create', exact: true }).click()
-  await expect(dialog).toBeHidden({ timeout: 15_000 })
+  await expectCreated(dialog)
   await expect(backlog.getByText(createdTitle, { exact: false })).toBeVisible({ timeout: 15_000 })
 
   // Real context-menu click: the same stage tree moves the dragged issue to Review.
@@ -113,8 +114,8 @@ test('POD-406: real kanban drag, create-more property menu, context menu, and pa
   await reviewTarget.click({ button: 'right' })
   const contextMenu = page.locator('[role="menu"][aria-label="Task actions"]')
   await expect(contextMenu).toBeVisible()
-  await contextMenu.getByRole('menuitem', { name: 'Set stage' }).hover()
-  const stageMenu = page.locator('[role="menu"][aria-label="stage options"]')
+  await contextMenu.getByRole('menuitem', { name: 'Set status' }).hover()
+  const stageMenu = page.locator('[role="menu"][aria-label="status options"]')
   await expect(stageMenu).toBeVisible()
   await stageMenu.getByRole('menuitem').filter({ hasText: 'Review' }).click()
   await expect
@@ -132,17 +133,17 @@ test('POD-406: real kanban drag, create-more property menu, context menu, and pa
     )
     .toBe('review')
 
-  // Open the same issue, then real palette click on the same Set stage branch.
+  // Open the same issue, then real palette click on the same Set status branch.
   await column('Review').locator(`[data-issue-id="${dragged.id}"]`).click()
   await expect(page.locator('[data-testid="issue-page"]')).toBeVisible({ timeout: 15_000 })
   await page.keyboard.press('Control+k')
   const palette = page.locator('[aria-label="Command palette"]')
   await expect(palette).toBeVisible({ timeout: 10_000 })
   const paletteInput = palette.getByRole('combobox')
-  await paletteInput.fill('Set stage Done')
+  await paletteInput.fill('Set status Done')
   const paletteStage = palette
     .getByRole('option')
-    .filter({ hasText: 'Set stage' })
+    .filter({ hasText: 'Set status' })
     .filter({ hasText: 'Done' })
     .first()
   await expect(paletteStage).toBeVisible({ timeout: 10_000 })

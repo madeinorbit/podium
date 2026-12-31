@@ -38,13 +38,13 @@ async function openSidebar(page: Page): Promise<void> {
 
 test('selecting a sessionless closed issue updates the Task dock', async ({ page, request }) => {
   const repos = await rpc<string[]>(request, 'repos.list', undefined, 'get')
-  const repoPath = repos.find((repo) => basename(repo) === `zz-podium-e2e-repo-${PORT}`) ?? repos[0]
+  const repoPath = repos.find((repo) => basename(repo) === `zz-podium-e2e-repo-${PORT}`)
   if (!repoPath) throw new Error('harness registered no repo')
 
   const suffix = Date.now()
   const activeTitle = `Task dock active ${suffix}`
   const closedTitle = `Task dock closed ${suffix}`
-  await rpc(request, 'issues.create', { repoPath, title: activeTitle, startNow: true })
+  await rpc(request, 'issues.create', { repoPath, title: activeTitle, startNow: true, parentBranch: 'main' })
   const closed = await rpc<{ id: string }>(request, 'issues.create', {
     repoPath,
     title: closedTitle,

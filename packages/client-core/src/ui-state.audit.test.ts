@@ -232,7 +232,7 @@ describe('UI persistence ownership lint', () => {
       rawStorageAccesses(
         readFileSync(join(ROOT, 'packages/client-core/src/accounts/storage.ts'), 'utf8'),
       ),
-    ).toEqual(['localStorage.getItem', 'localStorage.setItem'])
+    ).toEqual(['localStorage.getItem', 'localStorage.setItem', 'localStorage.removeItem'])
   })
 
   it.each([

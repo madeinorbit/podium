@@ -43,6 +43,9 @@ async function sandbox(identity: Identity = { ok: false }) {
   mkdirSync(home)
   mkdirSync(bin)
   vi.stubEnv('HOME', home)
+  // A runner login otherwise takes precedence over the fake helper.
+  for (const key of ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GH_HOST'])
+    vi.stubEnv(key, undefined)
   vi.stubEnv('XDG_CONFIG_HOME', join(home, '.config'))
   const script = (name: string, text: string) => {
     const path = join(bin, name)

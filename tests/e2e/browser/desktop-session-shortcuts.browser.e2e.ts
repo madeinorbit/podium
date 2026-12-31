@@ -9,6 +9,7 @@ type ShortcutWindow = Window & {
 }
 
 test('native menu hooks focus session prompts and toggle views', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
   await openApp(page)
   await newSession(page, 'Codex')
 

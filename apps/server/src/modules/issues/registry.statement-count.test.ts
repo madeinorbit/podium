@@ -299,7 +299,7 @@ describe('issue listings: pinned statement counts at 5 and 200 issues', () => {
     await expectConstantStatements(
       pin(
         'issues.list',
-        (f) => call(f, 'list', {}),
+        (f) => call(f, 'list', { limit: 1_000 }),
         (rows, size) => expect(lengthOf(rows)).toBe(readableChildren(size) + 1),
       ),
       16,

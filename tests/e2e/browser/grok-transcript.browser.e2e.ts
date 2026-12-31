@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import { type APIRequestContext, expect, test } from '@playwright/test'
 import type { SessionMeta } from '@podium/model'
 import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
-import { newSession, openApp, openHome, RELAY } from './_harness'
+import { newSession, openApp, RELAY } from './_harness'
+import { newTaskPrompt, newTaskStart, openNewTask } from './_new-task'
 
 const REPO_ROOT = process.cwd()
 const GROK_BUCKET = join(homedir(), '.grok', 'sessions', encodeURIComponent(REPO_ROOT))
@@ -68,18 +69,18 @@ test('a fresh Grok spawn renders its transcript from the resume UUID', async ({
 }) => {
   let activeId: string | null
   if (isMobile) {
-    await openHome(page)
-    await page.getByRole('button', { name: 'Work', exact: true }).last().click()
-    await page.getByRole('button', { name: 'New work', exact: true }).click()
-    await page.getByRole('button', { name: 'Grok', exact: true }).click()
-    await page.getByRole('dialog').getByRole('button').first().click()
+    await openNewTask(page)
+    await page.getByRole('button', { name: /^Agent, / }).click()
+    await page.getByRole('button', { name: /^Grok\b/ }).click()
+    await newTaskPrompt(page).fill('Transcript binding')
+    await newTaskStart(page).click()
     await expect(page).toHaveURL(/\/mobile\/session\//, { timeout: 15_000 })
     activeId = new URL(page.url()).pathname.split('/').pop() ?? null
   } else {
     await openApp(page)
     await newSession(page, 'Grok')
     activeId = await page
-      .locator('.flex.min-h-0 > div[data-session]:visible')
+      .locator('div[data-session][data-panel-resident]:visible')
       .first()
       .getAttribute('data-session')
   }
@@ -101,8 +102,8 @@ test('a fresh Grok spawn renders its transcript from the resume UUID', async ({
   expect(session?.resume?.value).toBeTruthy()
   await seedGrokTranscript(session?.resume?.value as string)
 
-  if (isMobile) await page.getByRole('button', { name: 'Chat view' }).click()
-  else
+  // The phone opens a new session in Chat.
+  if (!isMobile)
     await page
       .locator('[role="tab"]:visible')
       .filter({ hasText: /^Chat$/ })

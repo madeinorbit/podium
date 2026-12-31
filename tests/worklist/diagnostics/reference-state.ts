@@ -126,7 +126,7 @@ export function referenceState<T extends import('@podium/client-core/api').Podiu
       }).map((row) =>
         withAgentNow(
           row,
-          'live' in runtime ? runtime.live.sessionActivityFeed.get(row.sessionId) : undefined,
+          'live' in runtime ? runtime.live?.sessionActivityFeed?.get(row.sessionId) : undefined,
         ),
       ),
     )

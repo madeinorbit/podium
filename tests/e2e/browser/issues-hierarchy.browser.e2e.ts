@@ -1,6 +1,6 @@
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test'
 import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
-import { RELAY } from './_harness'
+import { deferUpdateOffers, expectCreated, RELAY } from './_harness'
 
 /**
  * Runtime verification of the hierarchical issue tracker view (#85) against the
@@ -16,6 +16,7 @@ test.skip(({ isMobile }) => isMobile, 'desktop hierarchy board/list test')
 
 /** Open the Live UI app shell pointed at the harness relay with the e2e API. */
 async function openShell(page: Page): Promise<void> {
+  await deferUpdateOffers(page)
   await page.goto(`/?server=${RELAY}&e2e=1`)
   await page.waitForFunction(() => !document.querySelector('.app-loading'), undefined, {
     timeout: 60_000,
@@ -46,7 +47,7 @@ async function rpc<T>(
 /** Create a worktree-less Backlog issue via the composer and wait for its card. */
 async function createBacklogIssue(page: Page, title: string): Promise<void> {
   await page.getByRole('button', { name: 'New Task', exact: true }).click()
-  const dialog = page.getByRole('dialog')
+  const dialog = page.getByRole('dialog', { name: 'New Task', exact: true })
   await expect(dialog.getByRole('heading', { name: 'New Task' })).toBeVisible({ timeout: 10_000 })
   await dialog.getByLabel('Title').fill(title)
   const startNow = dialog.getByRole('checkbox', { name: 'Start work now' })
@@ -55,7 +56,7 @@ async function createBacklogIssue(page: Page, title: string): Promise<void> {
   const createBtn = dialog.getByRole('button', { name: /^Create$/ })
   await expect(createBtn).toBeEnabled({ timeout: 15_000 })
   await createBtn.click()
-  await expect(dialog).toBeHidden({ timeout: 15_000 })
+  await expectCreated(dialog)
 }
 
 test('issues hierarchy: nested children, epic badge + fraction, flatten toggle, sidebar nesting', async ({
@@ -79,7 +80,7 @@ test('issues hierarchy: nested children, epic badge + fraction, flatten toggle, 
   await createBacklogIssue(page, parentTitle)
 
   const backlogColumn = board
-    .locator('div.w-\\[280px\\]')
+    .getByTestId('issue-column')
     .filter({ has: page.getByRole('heading', { name: 'Backlog', exact: true }) })
     .first()
   const parentCard = backlogColumn.getByText(parentTitle, { exact: false })
@@ -147,7 +148,7 @@ test('issues hierarchy: nested children, epic badge + fraction, flatten toggle, 
     .filter({ hasText: parentTitle })
     .first()
   await expect(
-    parentCardBox.getByText('Epic', { exact: true }),
+    parentCardBox.getByTitle('Epic', { exact: true }),
     'the parent card grows an Epic badge',
   ).toBeVisible({ timeout: 15_000 })
   await expect(

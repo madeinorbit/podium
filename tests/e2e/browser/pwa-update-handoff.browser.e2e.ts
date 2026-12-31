@@ -61,6 +61,16 @@ function workerBuild(source: string, marker: string, activationDelayMs = 0): str
     /\{url:"index\.html",revision:"[^"]+"\}/,
     `{url:"index.html",revision:"pwa-handoff-${marker}"}`,
   )
+  // The pre-repair worker waited for a message. The current build calls
+  // skipWaiting immediately, so it cannot produce a parked old duplicate.
+  // Keep the new worker's actual activation policy for the handoff.
+  if (marker === 'old') {
+    expect(withRevision).toContain('self.skipWaiting()')
+    return withRevision.replace(
+      'self.skipWaiting()',
+      "self.addEventListener('message',e=>{if(e.data?.type==='SKIP_WAITING')self.skipWaiting()})",
+    )
+  }
   return `${withRevision}\n${
     activationDelayMs > 0
       ? `self.addEventListener('activate',event=>event.waitUntil(new Promise(resolve=>setTimeout(resolve,${activationDelayMs}))));`
@@ -161,21 +171,18 @@ test('one Reload waits for the real replacement worker and opens the new shell',
     // A script-URL change deterministically installs byte-identical old worker
     // bytes in the same scope, reproducing WebKit's parked duplicate topology.
     await page.evaluate(async () => {
-      const registration = await navigator.serviceWorker.register('/sw.js?parked-duplicate')
-      await registration.update()
-      if (registration.waiting) return
-      await new Promise<void>((resolve, reject) => {
-        const installing = registration.installing
-        if (!installing) return reject(new Error('replacement worker did not start installing'))
-        installing.addEventListener('statechange', () => {
-          if (installing.state === 'installed') resolve()
-          if (installing.state === 'redundant') {
-            reject(new Error('replacement worker became redundant during installation'))
-          }
-        })
-      })
-      if (!registration.waiting) throw new Error('replacement worker never entered waiting')
+      await navigator.serviceWorker.register('/sw.js?parked-duplicate')
     })
+    // WebKit can resolve register before exposing an installing worker. Wait
+    // for the duplicate itself to park before changing the served bytes.
+    await expect
+      .poll(() =>
+        page.evaluate(async () => {
+          const worker = (await navigator.serviceWorker.getRegistration())?.waiting
+          return worker?.state === 'installed' && worker.scriptURL.endsWith('?parked-duplicate')
+        }),
+      )
+      .toBe(true)
     writeServed(indexUrl, indexBuild(originalIndex.toString(), NEW_VERSION, 'new'))
     writeServed(swUrl, workerBuild(originalWorker.toString(), 'new', 4_000))
 
@@ -189,8 +196,9 @@ test('one Reload waits for the real replacement worker and opens the new shell',
     ).toBe('installed')
 
     let navigations = 0
-    page.on('framenavigated', (frame) => {
-      if (frame === page.mainFrame()) navigations += 1
+    // History API changes also emit framenavigated. Count full document loads.
+    page.on('request', (request) => {
+      if (request.isNavigationRequest() && request.frame() === page.mainFrame()) navigations += 1
     })
     const firstDocument = page.waitForResponse(
       (response) =>

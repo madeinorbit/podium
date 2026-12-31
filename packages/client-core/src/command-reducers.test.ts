@@ -357,6 +357,14 @@ describe('overlayForOutboxEntry projection', () => {
     // No `pinned`: an issue pin is a `pin` record (POD-6692).
     expect(keys).not.toContain('pinned')
     for (const key of keys) {
+      // Choosing a place clears the other placement field on the same row.
+      if (key === 'machineId' || key === 'cloud') {
+        const place = issueUpdateRoute(key === 'machineId' ? { machineId: 'x' } : { cloud: {} })
+        expect(place).toEqual(
+          key === 'machineId' ? { machineId: 'x', cloudPlace: null } : { machineId: null, cloudPlace: {} },
+        )
+        continue
+      }
       const issue = issueUpdateRoute({ [key]: 'x' })
       expect(Object.keys(issue).length, `${key} lands on the issue row`).toBe(
         ISSUE_SERVER_RESOLVED_UPDATE_KEYS.has(key) ? 0 : 1,

@@ -754,7 +754,10 @@ describe('long instance durable sockets', () => {
       (await import(legacySource)).buildVendoredAbduco(join(TEST_ROOT, 'legacy-abduco', 'abduco'))
     if (!bin) throw new Error('set PODIUM_TEST_ABDUCO_BIN for legacy adoption acceptance')
 
-    const instanceId = `update-e2e-${'x'.repeat(21)}`
+    // The pinned path still includes the local account and host. Leave them
+    // space on hosted runners while proving below that the old path overflows.
+    // The longest instance ID is covered independently by the host test above.
+    const instanceId = 'update-e2e'
     const sessionId = asSessionId(randomUUID())
     const oldLabel = `podium-${instanceId}-${sessionId}`
     const socketTestRoot = mkdtempSync('/tmp/podium-mi-socket-')
@@ -2010,17 +2013,9 @@ exec "$CANARY_REAL_CLI" "$@"
             `${label} fenced recovery surface`,
             120_000,
           )
-          // Restart the real target while its daemon still owes the sealed source recovery.
+          // Check the fence while the target is down. Its reconnect now
+          // reconciles the promotion proof automatically (POD-9224).
           await run(target, ['stop'])
-          await run(target, [])
-          await waitForTransfer(
-            async () => (await version(target)) !== undefined,
-            `${label} restarted target`,
-          )
-          await waitForTransfer(
-            () => daemonReady(target, sourceUrl),
-            `${label} target recovery daemon reconnected to sealed source`,
-          )
           await expect(
             sourceApi.issues.create.mutate({
               repoPath: TEST_ROOT,
@@ -2028,11 +2023,11 @@ exec "$CANARY_REAL_CLI" "$@"
               startNow: false,
             }),
           ).rejects.toThrow()
-          const recovered = await sourceApi.operations.settleAsk.mutate({
-            id: started.operationId,
-            actionId: 'server-move-recovery',
-          })
-          expect(recovered.handled).toBe(true)
+          await run(target, [])
+          await waitForTransfer(
+            async () => (await version(target)) !== undefined,
+            `${label} restarted target`,
+          )
         }
         await waitForTransfer(
           () => {

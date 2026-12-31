@@ -9,7 +9,12 @@ import {
   PeerHello,
   TOPIC_KINDS,
 } from '@podium/protocol'
-import { DaemonMessage, MACHINE_COMMAND_KINDS, MACHINE_REPORT_KINDS } from '@podium/protocol/daemon'
+import {
+  CommitNameField,
+  DaemonMessage,
+  MACHINE_COMMAND_KINDS,
+  MACHINE_REPORT_KINDS,
+} from '@podium/protocol/daemon'
 import { afterEach, expect, it } from 'vitest'
 import { z } from 'zod'
 import { EFFECT_KINDS } from './modules/effects/kind-table'
@@ -28,7 +33,15 @@ function missingBounds(roots: Map<string, unknown>): string[] {
   function visit(schema: unknown, path: string): void {
     if (!(schema instanceof z.ZodType) || seen.has(schema)) return
     seen.add(schema)
-    if (schema instanceof z.ZodString && schema.maxLength === null) gaps.push(path)
+    if (schema instanceof z.ZodString && schema.maxLength === null) {
+      // Commit names have an anchored 7–64 character bound in their grammar (POD-9320).
+      const boundedCommit =
+        schema === CommitNameField &&
+        schema._def.checks.some(
+          (check) => check.kind === 'regex' && check.regex.toString() === '/^[0-9a-f]{7,64}$/',
+        )
+      if (!boundedCommit) gaps.push(path)
+    }
     if (schema instanceof z.ZodArray && !schema._def.maxLength && !schema._def.exactLength)
       gaps.push(`${path}[]`)
     if (schema instanceof z.ZodObject) {

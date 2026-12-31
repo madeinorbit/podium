@@ -21,7 +21,7 @@ import { RELAY } from './_harness'
 test.skip(({ isMobile }) => isMobile, 'desktop verification: the expanded sidebar is desktop-only')
 
 const HTTP = RELAY.replace(/^ws/, 'http')
-const HOOKS_DIR = join(harnessEnv(Number(process.env.PORT ?? 8799)).stateDir, 'hooks')
+const HOOKS_DIR = join(harnessEnv(Number(process.env.PORT ?? 8799)).stateDir, 'hooks', 'session-instructions')
 
 async function rpc<T>(
   request: APIRequestContext,
@@ -51,7 +51,8 @@ async function newHookUrl(existing: Set<string>): Promise<string | undefined> {
   const files = await hookSettingsFiles()
   const settingsFile = [...files].find((file) => !existing.has(file))
   if (!settingsFile) return undefined
-  const settings = await readFile(join(HOOKS_DIR, settingsFile), 'utf8')
+  const settings = await readFile(join(HOOKS_DIR, settingsFile, `${settingsFile}.json`), 'utf8').catch(() => undefined)
+  if (!settings) return undefined
   return settings.match(/"url":\s*"([^"]+\/hooks\/[^"]+)"/)?.[1]
 }
 
@@ -60,7 +61,7 @@ async function openShell(page: Page): Promise<void> {
   await page.waitForFunction(() => !document.querySelector('.app-loading'), undefined, {
     timeout: 60_000,
   })
-  await page.locator('aside').first().waitFor({ state: 'visible', timeout: 60_000 })
+  await page.locator('aside.worklist-column').waitFor({ state: 'visible', timeout: 60_000 })
 }
 
 test('newest-first creation order holds while agents work; exact expanded geometry', async ({
@@ -95,7 +96,7 @@ test('newest-first creation order holds while agents work; exact expanded geomet
   await rpc<SeededIssue>(request, 'issues.create', { repoPath, title: title(3), startNow: true })
 
   await openShell(page)
-  const aside = page.locator('aside').first()
+  const aside = page.locator('aside.worklist-column')
   const rowFor = (n: number) =>
     aside
       .getByTestId('unified-issue-row')

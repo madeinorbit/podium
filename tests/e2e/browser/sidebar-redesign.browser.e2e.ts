@@ -16,7 +16,7 @@ test.skip(({ isMobile }) => isMobile, 'desktop verification: the sidebar is desk
 
 const PORT = Number(process.env.PORT ?? 8799)
 const HTTP = RELAY.replace(/^ws/, 'http')
-const HOOKS_DIR = join(harnessEnv(PORT).stateDir, 'hooks')
+const HOOKS_DIR = join(harnessEnv(PORT).stateDir, 'hooks', 'session-instructions')
 
 async function rpc<T>(
   request: APIRequestContext,
@@ -44,7 +44,7 @@ async function newHookUrl(existing: Set<string>): Promise<string | undefined> {
   const files = await hookSettingsFiles()
   for (const file of files) {
     if (existing.has(file)) continue
-    const settings = await readFile(join(HOOKS_DIR, file), 'utf8').catch(() => undefined)
+    const settings = await readFile(join(HOOKS_DIR, file, `${file}.json`), 'utf8').catch(() => undefined)
     if (!settings) continue
     const url = settings.match(/"url":\s*"([^"]+\/hooks\/[^"]+)"/)?.[1]
     if (url) return url
@@ -82,11 +82,11 @@ test('rows carry the motion grammar and the selected row grows the bridge notch'
 
   // ---- Seed one issue with real work through the stable server boundary. ----
   const repos = await rpc<string[]>(request, 'repos.list', undefined, 'get')
-  const repoPath = repos.find((repo) => basename(repo) === `zz-podium-e2e-repo-${PORT}`) ?? repos[0]
+  const repoPath = repos.find((repo) => basename(repo) === `zz-podium-e2e-repo-${PORT}`)
   if (!repoPath) throw new Error('harness registered no repo')
   const title = `E2E sidebar redesign ${Date.now()}`
   const preexistingHooks = await hookSettingsFiles()
-  await rpc(request, 'issues.create', { repoPath, title, startNow: true })
+  await rpc(request, 'issues.create', { repoPath, title, startNow: true, parentBranch: 'main' })
 
   let hookUrl: string | undefined
   await expect

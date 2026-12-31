@@ -10,7 +10,7 @@ declare global {
 
 test('native offer keeps terminal contained and expands feedback fluidly', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('podium.panelMode', 'native'))
-  await page.goto(`/?server=${RELAY}&e2e=1`)
+  await page.goto(`/?desktop=1&server=${RELAY}&e2e=1`)
   await page.waitForFunction(() => !document.querySelector('.app-loading'), undefined, {
     timeout: 45_000,
   })

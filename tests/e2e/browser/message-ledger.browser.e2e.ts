@@ -3,11 +3,11 @@
  * panel shows the active session's delivery ledger — sender → recipient,
  * status chip, urgency/lifecycle, message id — fed by `messages.ledger`.
  * Sends ride the real gate (operator capability via /trpc), so this drives
- * send → deliver/queue → ledger end-to-end in a real browser.
+ * send → dispatch → ledger end-to-end in a real browser.
  */
 import { expect, test } from '@playwright/test'
-import { makeTrpc } from '../../../apps/web/src/app/trpc'
-import { RELAY } from './_harness'
+import { serverCall } from './_phone-terminal'
+import { launchDraft, RELAY } from './_harness'
 
 test.skip(({ isMobile }) => isMobile, 'the right dock is desktop chrome')
 test.setTimeout(180_000)
@@ -24,37 +24,33 @@ test('Messages dock tab lists ledger rows for the active session', async ({ page
   if (await repoDialog.isVisible().catch(() => false)) {
     await repoDialog.getByRole('button', { name: 'Close' }).click()
   }
-  const aside = page.locator('aside').first()
+  const aside = page.locator('aside.worklist-column')
   await aside.waitFor({ state: 'visible', timeout: 60_000 })
-  // Spawn via the sidebar's `New <Agent> in <Repo>` split button (optimistic
-  // spawn navigates into the workspace and focuses the pane).
-  await aside
-    .getByRole('button', { name: /^New .+ in .+/ })
-    .first()
-    .click()
+  await launchDraft(page)
   await expect(page.locator('button[aria-label="New panel"]:visible').first()).toBeVisible({
     timeout: 30_000,
   })
 
-  const trpc = makeTrpc('http://localhost:8799')
-  let sessions: { sessionId: string }[] = []
+  // The harness can already have sessions from other cases. Wait until
+  // this specific tab exists on the server before dispatching its message.
+  const active = page.locator('.native-tab-active[data-session]')
+  await expect(active).toBeVisible({ timeout: 30_000 })
+  const sessionId = await active.getAttribute('data-session')
+  if (!sessionId) throw new Error('No active session for the ledger probe')
   await expect
     .poll(
       async () => {
-        sessions = (await trpc.sessions.list.query()) as { sessionId: string }[]
-        return sessions.length
+        const sessions: { sessionId: string }[] = await serverCall(page, 'sessions.list')
+        return sessions.some((session) => session.sessionId === sessionId)
       },
       { timeout: 30_000 },
     )
-    .toBeGreaterThan(0)
-  // Address every live session so whichever one the pane shows has traffic.
-  for (const s of sessions) {
-    await trpc.messages.send.mutate({
-      to: s.sessionId,
-      body: 'ledger probe — hello from the operator',
-      urgency: 'fyi',
-    })
-  }
+    .toBe(true)
+  await serverCall(page, 'messages.send', {
+    to: sessionId,
+    body: 'ledger probe — hello from the operator',
+    urgency: 'fyi',
+  })
 
   // Open the Messages panel from the right rail.
   await page.getByRole('button', { name: 'Messages', exact: true }).click()
@@ -64,7 +60,10 @@ test('Messages dock tab lists ledger rows for the active session', async ({ page
   const row = ledger.getByTestId('ledger-row').first()
   await expect(row).toBeVisible({ timeout: 15_000 })
   await expect(row).toContainText('operator')
-  await expect(row).toContainText(/queued|delivered/)
+  // The status chip follows the delivery machine, from dispatch to confirmation.
+  await expect(row.locator('.uppercase').first()).toHaveText(
+    /^(dispatched|reached-machine|typing|typed|accepted|confirmed)$/,
+  )
   await expect(row).toContainText('fyi')
   // Expanding a row reveals the delivery story + body.
   await row.getByRole('button').first().click()

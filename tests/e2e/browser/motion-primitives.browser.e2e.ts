@@ -1,8 +1,14 @@
 import { expect, type Page, test } from '@playwright/test'
 
-/** Two marks in the demo row, one compositor frame strip each, and nothing else
- * looping beside them. */
-const MARK_WAVES = Array.from({ length: 2 }, () => 'podium-mark-frames')
+/** The badge and timer each render an animated PNG. Reduced motion uses a still. */
+async function expectMarks(page: Page, reduced = false): Promise<void> {
+  const marks = page.getByTestId('motion-row').locator('.pod-mark img')
+  await expect(marks).toHaveCount(2)
+  for (const mark of await marks.all()) {
+    await expect(mark).toHaveAttribute('src', reduced ? /^data:image\/png;base64,/ : /^blob:/)
+    await expect.poll(() => mark.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0)
+  }
+}
 
 async function animationNames(page: Page): Promise<string[]> {
   return page
@@ -28,7 +34,7 @@ async function mountStatusSpinner(page: Page): Promise<void> {
 test('real app: spinner persists while one-shot morphs settle and timer flips to ago', async ({
   page,
 }, testInfo) => {
-  await page.goto('/?e2e=1&motion-demo=1')
+  await page.goto('/?desktop=1&e2e=1&motion-demo=1')
   await expect(page.getByRole('heading', { name: 'Motion primitives' })).toBeVisible()
   await expect(page.getByTestId('phase-label')).toHaveText('QUEUED')
   await expect.poll(() => animationNames(page)).toEqual([])
@@ -38,18 +44,20 @@ test('real app: spinner persists while one-shot morphs settle and timer flips to
   await expect(page.locator('.motion-demo-timer .pod-mark')).toBeVisible()
   await expect
     .poll(() => animationNames(page))
-    .toEqual(expect.arrayContaining(['podium-mark-frames', 'podium-ignite', 'podium-tick-in']))
+    .toEqual(expect.arrayContaining(['podium-ignite', 'podium-tick-in']))
 
   const timer = page.locator('.motion-demo-timer')
   const firstClock = await timer.textContent()
   await expect.poll(() => timer.textContent(), { timeout: 3_000 }).not.toBe(firstClock)
 
   await page.waitForTimeout(1_100)
-  await expect.poll(() => animationNames(page)).toEqual(MARK_WAVES)
+  await expectMarks(page)
+  await expect.poll(() => animationNames(page)).toEqual([])
 
   await page.getByRole('button', { name: 'Unrelated rerender' }).click()
   await expect(page.getByTestId('revision')).toHaveText('1')
-  await expect.poll(() => animationNames(page)).toEqual(MARK_WAVES)
+  await expectMarks(page)
+  await expect.poll(() => animationNames(page)).toEqual([])
 
   await page.getByRole('button', { name: 'Needs input' }).click()
   await expect(page.getByTestId('phase-label')).toHaveText('WAITING ON YOU')
@@ -77,9 +85,10 @@ test('real app: spinner persists while one-shot morphs settle and timer flips to
 
 test('real app: reduced motion freezes the spinner and removes morphs', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  await page.goto('/?e2e=1&motion-demo=1')
+  await page.goto('/?desktop=1&e2e=1&motion-demo=1')
   await page.getByRole('button', { name: 'Start work' }).click()
   await expect(page.locator('.motion-demo-timer .pod-mark')).toBeVisible()
+  await expectMarks(page, true)
   await expect.poll(() => animationNames(page)).toEqual([])
   await page.getByRole('button', { name: 'Needs input' }).click()
   await expect(page.locator('.pod-mark')).toHaveCount(0)
@@ -87,35 +96,13 @@ test('real app: reduced motion freezes the spinner and removes morphs', async ({
   await expect.poll(() => animationNames(page)).toEqual([])
 })
 
-test('real app: status spinner advances one transform strip', async ({ page }) => {
-  await page.goto('/?e2e=1&motion-demo=1')
+test('real app: status spinner stays still with both motion preferences', async ({ page }) => {
+  await page.goto('/?desktop=1&e2e=1&motion-demo=1')
   await mountStatusSpinner(page)
   const spinner = page.getByTestId('status-spinner-probe')
-  await expect
-    .poll(() =>
-      spinner.evaluate((element) =>
-        element.getAnimations({ subtree: true }).map((animation) => ({
-          name: animation instanceof CSSAnimation ? animation.animationName : '(waapi)',
-          properties:
-            animation.effect instanceof KeyframeEffect
-              ? [
-                  ...new Set(
-                    animation.effect
-                      .getKeyframes()
-                      .flatMap((frame) =>
-                        Object.keys(frame).filter(
-                          (key) =>
-                            !['offset', 'easing', 'composite', 'computedOffset'].includes(key),
-                        ),
-                      ),
-                  ),
-                ].sort()
-              : [],
-        })),
-      ),
-    )
-    .toEqual([{ name: 'status-strip-braille', properties: ['transform'] }])
-
+  await expect(spinner).toBeVisible()
+  expect(await spinner.evaluate((element) => getComputedStyle(element, '::after').content)).toContain('⣿')
+  await expect.poll(() => spinner.evaluate((element) => element.getAnimations({ subtree: true }).length)).toBe(0)
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await expect
     .poll(() =>

@@ -1,3 +1,4 @@
+import { savedAgentState } from '../saved-agent-state'
 import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 /**
  * THE DELIVERY-OUTAGE WORLD (POD-4779).
@@ -416,10 +417,14 @@ export class DeliveryWorld {
     return device
   }
 
+  agentState(sessionId: SessionId): string | undefined {
+    return savedAgentState(join(this.tmp, 'state'), sessionId)
+  }
+
   async session(
     sessionId: SessionId,
   ): Promise<
-    { status?: string; queuedMessageCount?: number; agentState?: { phase?: string } } | undefined
+    { status?: string; queuedMessageCount?: number } | undefined
   > {
     const list = (await this.api.sessions.list.query()) as { sessionId: string; status?: string }[]
     return list.find((session) => session.sessionId === sessionId)

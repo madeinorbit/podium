@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, test } from '@playwright/test'
 import { makeTrpc } from '../../../apps/web/src/app/trpc'
+import { setMyPreferences } from './_preferences'
 import { nativeAccountId } from '../../../packages/runtime/src/settings'
 import { RELAY } from './_harness'
 
@@ -9,14 +10,9 @@ test.skip(
 )
 
 async function seedSettings(): Promise<void> {
-  const trpc = makeTrpc('http://localhost:8799')
-  // settings.set (whole-blob write) is retired; the legacy workLlm this seeded
-  // migrates onto roles.background, so write the migrated shape instead.
-  await trpc.settings.updatePersonal.mutate({
-    values: {
+  await setMyPreferences(makeTrpc(RELAY.replace(/^ws/, 'http')), {
       'roles.background.accountId': nativeAccountId('codex'),
       'roles.background.model': 'gpt-5.5',
-    },
   })
 }
 

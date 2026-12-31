@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PATH_MARKER, pathHint, persistPath } from './install-path'
 
 /** A box with every shell installed, unless a test says otherwise. */
@@ -21,8 +21,10 @@ describe('persistPath [R5]', () => {
   const bin = () => join(home, '.local/bin')
   beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), 'podium-path-'))
+    vi.stubEnv('XDG_CONFIG_HOME', join(home, '.config'))
   })
   afterEach(() => {
+    vi.unstubAllEnvs()
     rmSync(home, { recursive: true, force: true })
   })
   const read = (rel: string) => readFileSync(join(home, rel), 'utf8')
@@ -141,8 +143,10 @@ describe('a real login shell finds the command afterwards [R5]', () => {
   let home: string
   beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), 'podium-path-login-'))
+    vi.stubEnv('XDG_CONFIG_HOME', join(home, '.config'))
   })
   afterEach(() => {
+    vi.unstubAllEnvs()
     rmSync(home, { recursive: true, force: true })
   })
 

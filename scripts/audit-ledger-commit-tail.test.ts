@@ -29,6 +29,9 @@ describe('the ledger-tail audit', () => {
       rowMapReadOnly('  get rows(): Map<string, IssueRow> {', 'f.ts').map((f) => f.check),
     ).toEqual(['issue-rows-readonly'])
     expect(rowMapReadOnly('  get rows(): ReadonlyMap<string, IssueRow> {', 'f.ts')).toEqual([])
+    expect(
+      rowMapReadOnly('private get rows() { return this.deps.store.assistantConnections }', 'f.ts'),
+    ).toEqual([])
   })
 
   it('refuses a hand-restated commit op but allows a deliberate Omit', () => {

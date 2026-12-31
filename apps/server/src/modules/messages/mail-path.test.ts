@@ -529,7 +529,7 @@ describe("an agent's spawn is a session.launch record", () => {
 })
 
 describe("an await's claim retirement is its own write", () => {
-  it('only the parent may retire it; the await of a working child retires nothing', async () => {
+  it('only the parent may retire it; the await of an unreported child retires nothing', async () => {
     const f = await makeFixture()
     const spawned = await relay(f, 'messages', 'spawnAgent', {
       issue: f.issueId,
@@ -547,7 +547,7 @@ describe("an await's claim retirement is its own write", () => {
       sessionId: child,
       timeoutSeconds: 0,
     })
-    expect(awaited.result).toMatchObject({ result: 'working' })
+    expect(awaited.result).toMatchObject({ done: false, result: 'unknown' })
     expect(calls()).toEqual([])
 
     const retire = vi.spyOn(f.o.reg.services.messageGate, 'retireParentNudge')

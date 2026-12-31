@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -36,11 +36,11 @@ async function bindTranscript(
   let baseUrl: string | undefined
   await expect
     .poll(async () => {
-      for (const file of await readdir(HOOKS_DIR).catch(() => [])) {
-        const settings = await readFile(join(HOOKS_DIR, file), 'utf8').catch(() => null)
-        baseUrl = settings?.match(/"url":\s*"([^"]+\/hooks\/[^"]+)"/)?.[1]
-        if (baseUrl) break
-      }
+      const settings = await readFile(
+        join(HOOKS_DIR, 'session-instructions', sessionId, `${sessionId}.json`),
+        'utf8',
+      ).catch(() => null)
+      baseUrl = settings?.match(/"url":\s*"([^"]+\/hooks\/[^"]+)"/)?.[1]
       return baseUrl
     })
     .toMatch(/^http:\/\/127\.0\.0\.1:\d+\/hooks\//)
@@ -235,9 +235,10 @@ test('chat issue references remain stable across issue updates', async ({
       await releaseDialog.getByRole('button', { name: 'Hide' }).click()
     }
     const firstMission = page.getByRole('textbox', { name: 'What do you want to work on?' })
+    if (!(await firstMission.isVisible())) await page.getByTestId('new-task-button').first().click()
     await firstMission.waitFor({ state: 'visible', timeout: 15_000 })
     await firstMission.fill(seederTitle)
-    await page.getByRole('button', { name: 'Start work' }).click()
+    await page.getByTestId('cold-start-launch').click()
     await page.locator('div[data-session][data-panel-resident]:visible').first().waitFor({
       state: 'visible',
       timeout: 20_000,
@@ -490,10 +491,10 @@ test('chat proposal reference opens reliable approval and harness controls', asy
   await expect(popup.getByRole('button', { name: 'Add to backlog' })).toBeVisible()
   await expect(popup.getByText('Copy ref')).toHaveCount(0)
 
-  const harness = popup.getByRole('combobox', { name: 'Planned agent harness' })
+  const harness = popup.getByRole('button', { name: 'Planned agent harness' })
   await expect(harness).toContainText('Claude Code')
   await harness.click()
-  await page.getByRole('option', { name: 'Codex' }).click()
+  await page.getByRole('menuitem', { name: /^Codex/ }).click()
   await expect(harness).toContainText('Codex')
 
   if (process.env.ISSUE_POPUP_SHOT) {

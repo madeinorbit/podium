@@ -46,6 +46,7 @@ async function createIssue(
     repoPath,
     title,
     startNow,
+    ...(startNow ? { parentBranch: "main" } : {}),
   })
   return issue.id
 }
@@ -69,7 +70,7 @@ test('closed rows fold locally after their result is read and focus moves away',
   request,
 }) => {
   const repos = await rpc<string[]>(request, 'repos.list', undefined, 'get')
-  const repoPath = repos.find((repo) => basename(repo) === `zz-podium-e2e-repo-${PORT}`) ?? repos[0]
+  const repoPath = repos.find((repo) => basename(repo) === `zz-podium-e2e-repo-${PORT}`)
   if (!repoPath) throw new Error('harness registered no repo')
 
   const suffix = Date.now()
@@ -190,7 +191,7 @@ test('closed rows fold locally after their result is read and focus moves away',
 
 test('sidebar rows make room, depart, then enter Closed', async ({ page, request }) => {
   const repos = await rpc<string[]>(request, 'repos.list', undefined, 'get')
-  const repoPath = repos.find((repo) => basename(repo) === `zz-podium-e2e-repo-${PORT}`) ?? repos[0]
+  const repoPath = repos.find((repo) => basename(repo) === `zz-podium-e2e-repo-${PORT}`)
   if (!repoPath) throw new Error('harness registered no repo')
 
   const suffix = Date.now()
@@ -263,7 +264,7 @@ test('sidebar rows make room, depart, then enter Closed', async ({ page, request
 
 test('snoozed issues fold, re-arrive, and expose no drag target', async ({ page, request }) => {
   const repos = await rpc<string[]>(request, 'repos.list', undefined, 'get')
-  const repoPath = repos.find((repo) => basename(repo) === `zz-podium-e2e-repo-${PORT}`) ?? repos[0]
+  const repoPath = repos.find((repo) => basename(repo) === `zz-podium-e2e-repo-${PORT}`)
   if (!repoPath) throw new Error('harness registered no repo')
 
   const suffix = Date.now()

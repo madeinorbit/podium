@@ -8,7 +8,7 @@ import { RELAY } from './_harness'
 test.skip(({ isMobile }) => isMobile, 'desktop verification: nested session rows are desktop-only')
 
 const HTTP = RELAY.replace(/^ws/, 'http')
-const HOOKS_DIR = join(harnessEnv(Number(process.env.PORT ?? 8799)).stateDir, 'hooks')
+const HOOKS_DIR = join(harnessEnv(Number(process.env.PORT ?? 8799)).stateDir, 'hooks', 'session-instructions')
 
 async function rpc<T>(
   request: APIRequestContext,
@@ -33,7 +33,8 @@ async function newHookUrl(existing: Set<string>): Promise<string | undefined> {
   const files = await hookSettingsFiles()
   const settingsFile = [...files].find((file) => !existing.has(file))
   if (!settingsFile) return undefined
-  const settings = await readFile(join(HOOKS_DIR, settingsFile), 'utf8')
+  const settings = await readFile(join(HOOKS_DIR, settingsFile, `${settingsFile}.json`), 'utf8').catch(() => undefined)
+  if (!settings) return undefined
   return settings.match(/"url":\s*"([^"]+\/hooks\/[^"]+)"/)?.[1]
 }
 
@@ -91,7 +92,7 @@ test('non-retryable usage errors remain explicit on nested session rows', async 
   await page.waitForFunction(() => !document.querySelector('.app-loading'), undefined, {
     timeout: 60_000,
   })
-  const aside = page.locator('aside').first()
+  const aside = page.locator('aside.worklist-column')
   await aside.waitFor({ state: 'visible', timeout: 60_000 })
   const issueRow = aside.getByTestId('unified-issue-row').filter({ hasText: title }).first()
   await expect(issueRow).toBeVisible({ timeout: 30_000 })

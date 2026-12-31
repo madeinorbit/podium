@@ -12,10 +12,12 @@ import {
   ISSUE,
   issueValue,
 } from '../../../../../packages/client-graph/src/test-support/device.test.fixture'
+import { realStartSteps } from '../../../../../packages/client-graph/src/test-support/empty-device.test.fixture'
 import { PoolWorkSections } from './pool-sidebar'
 
-vi.mock('@/app/store-worklist-pool', async () =>
-  (await import('@/test-support/empty-device')).emptyDevicePoolHooks,
+vi.mock(
+  '@/app/store-worklist-pool',
+  async () => (await import('@/test-support/empty-device')).emptyDevicePoolHooks,
 )
 vi.mock('@podium/client-core/react', async (original) =>
   (await import('@/test-support/empty-device')).emptyDeviceCoreHooks(await original()),
@@ -60,6 +62,7 @@ it('keeps a ready row visible while complete progress is pending, then draws its
     </ConfirmProvider>,
     {
       offline: true,
+      policy: { steps: realStartSteps().filter(({ step }) => step !== 'stubs') },
       world(server) {
         server.put('repo', 'repo-1', { id: 'repo-1', name: 'synthetic', prefix: 'TEST' })
         server.put(
@@ -100,12 +103,12 @@ it('keeps a ready row visible while complete progress is pending, then draws its
   expect(mounted.pool.tables.issue.has('done')).toBe(false)
 
   mounted.online()
-  await mounted.untilIdle()
+  await mounted.hold({ collection: 'issueProjection.stubs', part: 'stub' })
 
   expect(value.progress).toEqual({ total: 2, done: 1, working: 0, waiting: 0, todo: 1 })
   expect(screen.getByTestId('unified-issue-row')).toBe(row)
   expect(row.textContent).toContain('1/2')
   expect(mounted.requested().some((request) => request.collection === 'issueProjection.tree')).toBe(
-    true,
+    false,
   )
 })

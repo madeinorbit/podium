@@ -1,5 +1,5 @@
 import { expect, type Page, test } from '@playwright/test'
-import { podium, RELAY } from './_harness'
+import { podium, launchDraft, RELAY } from './_harness'
 
 /**
  * Regression guard for the optimistic-spawn attach bug (#119): when you click
@@ -22,7 +22,7 @@ async function openUnified(page: Page): Promise<ReturnType<Page['locator']>> {
   await page.waitForFunction(() => !document.querySelector('.app-loading'), undefined, {
     timeout: 60_000,
   })
-  const aside = page.locator('aside').first()
+  const aside = page.locator('aside.worklist-column')
   await aside.waitFor({ state: 'visible', timeout: 60_000 })
   // The unified layout is THE sidebar now — no switcher to flip.
   return aside
@@ -30,16 +30,14 @@ async function openUnified(page: Page): Promise<ReturnType<Page['locator']>> {
 
 test('optimistic spawn: the pane attaches on its own (no switch-away needed)', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 })
-  const aside = await openUnified(page)
+  await openUnified(page)
 
   // Fresh session's AgentPanel will set window.__podium; clear any stale one.
   await page.evaluate(() => {
     delete (window as unknown as { __podium?: unknown }).__podium
   })
 
-  const splitMain = aside.getByRole('button', { name: /^New .+ in .+/ })
-  await expect(splitMain).toBeEnabled({ timeout: 20_000 })
-  await splitMain.click()
+  await launchDraft(page)
 
   // The pane mounts; wait for its test API. We do NOT switch panes.
   await page.waitForFunction(() => !!(window as unknown as { __podium?: unknown }).__podium, undefined, {

@@ -23,12 +23,16 @@ test('podium dark foundation exposes canonical tokens and semantic styling at ru
     await document.fonts.ready
   })
 
+  const composer = page.getByTestId('cold-start-deck')
+  if (!(await composer.isVisible())) await page.getByTestId('new-task-button').first().click()
+  await composer.getByRole('button', { name: 'Agent', exact: true }).click()
+  await page.getByRole('menuitem', { name: /^Claude/ }).click()
   const foundation = await page.evaluate(() => {
     const root = getComputedStyle(document.documentElement)
     const body = getComputedStyle(document.body)
     const sidebar = getComputedStyle(document.querySelector('aside') as HTMLElement)
     const claudeIcon = getComputedStyle(
-      document.querySelector('[data-testid="new-agent-button"] svg') as SVGElement,
+      document.querySelector('[data-testid="cold-start-field"] [aria-label="Agent"] svg') as SVGElement,
     )
     const read = (name: string): string => root.getPropertyValue(name).trim()
 

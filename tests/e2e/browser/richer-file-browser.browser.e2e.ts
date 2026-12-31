@@ -1,8 +1,8 @@
 import { mkdir, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { harnessScratchRepo } from '../harness-env'
 import { join } from 'node:path'
 import { expect, type Page, test } from '@playwright/test'
-import { openHome } from './_harness'
+import { launchDraft, openHome } from './_harness'
 
 const RECORD_WALKTHROUGH = process.env.PODIUM_RECORD_FILE_BROWSER === '1'
 const PORT = Number(process.env.PORT ?? 8799)
@@ -34,9 +34,7 @@ async function openWorkspace(page: Page): Promise<void> {
 
   const closePrompt = page.getByRole('button', { name: 'Close the prompt' })
   if (await closePrompt.isVisible().catch(() => false)) await closePrompt.click()
-  const launch = page.getByTestId('cold-start-launch')
-  await expect(launch).toBeEnabled({ timeout: 30_000 })
-  await launch.click()
+  await launchDraft(page, /zz-podium-e2e-repo/)
   await expect(page.locator('button[aria-label="New panel"]:visible')).toBeVisible({
     timeout: 30_000,
   })
@@ -49,7 +47,7 @@ async function pauseForWalkthrough(page: Page, milliseconds = 900): Promise<void
 test('richer file browser finds and previews image and tabular files', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 820 })
   await openWorkspace(page)
-  const fixtureDir = join(tmpdir(), `zz-podium-e2e-repo-${PORT}`, 'e2e-file-browser')
+  const fixtureDir = join(harnessScratchRepo(PORT), 'e2e-file-browser')
 
   await mkdir(fixtureDir, { recursive: true })
   await writeFile(

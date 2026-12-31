@@ -105,9 +105,12 @@ test('screening card snap-back can be caught and reversed', async ({ page }) => 
   await expect(card).not.toHaveAttribute('aria-label', firstProposal, { timeout: 2_000 })
 
   const skip = page.getByRole('button', { name: 'Skip', exact: true })
-  for (let remaining = 0; remaining < 10 && (await skip.isVisible()); remaining++) {
+  let skipped = 1 // Both swipe directions skip. Only the Start button accepts.
+  while (skipped < 11 && (await skip.isVisible())) {
     await skip.click()
+    skipped++
   }
-  await expect(page.getByText('1 started', { exact: true })).toBeVisible()
+  await expect(page.getByText('0 started', { exact: true })).toBeVisible()
+  await expect(page.getByText(`${skipped} skipped`, { exact: true })).toBeVisible()
   await expect(page.getByText('0 declined', { exact: true })).toBeVisible()
 })

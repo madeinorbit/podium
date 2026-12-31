@@ -1,6 +1,6 @@
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test'
 import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
-import { RELAY } from './_harness'
+import { deferUpdateOffers, RELAY } from './_harness'
 
 const HTTP = RELAY.replace(/^ws/, 'http')
 const ARTIFACT = 'artifacts/pod853-windowed-keyboard-drag.png'
@@ -26,6 +26,7 @@ async function rpc<T>(
 }
 
 async function openTasks(page: Page): Promise<void> {
+  await deferUpdateOffers(page)
   await page.goto(`/?server=${RELAY}&e2e=1`)
   await page.waitForFunction(() => !document.querySelector('.app-loading'), undefined, {
     timeout: 60_000,
@@ -74,7 +75,11 @@ test('windowed Kanban keeps keyboard focus and pointer drag routing across its m
   for (let step = 0; step < 25; step++) await page.keyboard.press('j')
   await expect(page.getByText('1 selected')).toBeVisible()
   await page.keyboard.press('Escape')
-  await expect(page.getByText('1 selected')).toHaveCount(0)
+  const blocker = await page.evaluate(() => ({
+    overlay: document.querySelector('[role=dialog], [role=menu]')?.getAttribute('role'),
+    focused: document.activeElement?.tagName,
+  }))
+  await expect(page.getByText('1 selected'), 'Escape with ' + JSON.stringify(blocker)).toHaveCount(0)
 
   const source = backlog.locator('[data-issue-id].ring-2')
   const target = board.locator('[data-kanban-column="in_progress"]')

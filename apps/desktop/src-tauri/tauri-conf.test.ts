@@ -241,10 +241,13 @@ describe('tauri desktop config', () => {
     expect(bootstrapSource).toContain('url.host_str().is_none()')
     expect(bootstrapSource).toContain('matches!(url.path(), "blank" | "srcdoc")')
 
-    // Artifact previews are sandboxed srcdoc frames. WebKit reports their hostless document URL
-    // through the same callback as top-level navigation, so this is part of the transport contract.
-    expect(htmlFilePanelSource).toContain("const allowScripts = scope.kind === 'artifact'")
-    expect(htmlFilePanelSource).toContain("sandbox={allowScripts ? 'allow-scripts' : ''}")
+    // Repository previews use srcdoc. Artifact previews use a separate sandbox
+    // that must keep its opaque origin.
+    expect(htmlFilePanelSource).toContain("const isArtifact = scope.kind === 'artifact'")
+    expect(htmlFilePanelSource).toContain('const allowScripts = !isArtifact && scriptsRunFor === tabId')
+    expect(htmlFilePanelSource).toContain("sandbox={allowScripts ? 'allow-scripts allow-forms allow-modals' : ''}")
+    expect(htmlFilePanelSource).toContain('sandbox={ARTIFACT_SANDBOX}')
+    expect(htmlFilePanelSource).not.toMatch(/ARTIFACT_SANDBOX =\s*'[^']*allow-same-origin/)
     expect(htmlFilePanelSource).toContain('srcDoc={srcDoc}')
 
     expect(mainSource).toContain('window.__PODIUM_SERVER_TRANSPORT_BLOCKED__ = true')
@@ -542,7 +545,7 @@ describe('served-local launchMode classification (POD-2510)', () => {
 
     const sampled = watchdog.indexOf('let Ok(current) = window.url()')
     const probe = watchdog.indexOf('let healthy = match showing')
-    const decision = watchdog.indexOf('let Some(target) = watch.observe')
+    const decision = watchdog.indexOf('let target = watch.observe')
     const resampled = watchdog.indexOf('let Ok(latest) = window.url()')
     const movedGuard = watchdog.indexOf('if latest != current')
     const navigate = watchdog.indexOf('window.navigate(url)')

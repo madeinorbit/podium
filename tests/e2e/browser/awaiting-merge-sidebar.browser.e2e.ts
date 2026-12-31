@@ -11,7 +11,7 @@ test.setTimeout(120_000)
 
 const HTTP = RELAY.replace(/^ws/, 'http')
 const PORT = Number(process.env.PORT ?? 8799)
-const HOOKS_DIR = join(harnessEnv(PORT).stateDir, 'hooks')
+const HOOKS_DIR = join(harnessEnv(PORT).stateDir, 'hooks', 'session-instructions')
 
 interface WireIssue {
   id: string
@@ -46,7 +46,7 @@ async function newHookUrl(existing: Set<string>): Promise<string | undefined> {
   const files = await hookFiles()
   for (const file of files) {
     if (existing.has(file)) continue
-    const settings = await readFile(join(HOOKS_DIR, file), 'utf8').catch(() => undefined)
+    const settings = await readFile(join(HOOKS_DIR, file, `${file}.json`), 'utf8').catch(() => undefined)
     if (!settings) continue
     const url = settings.match(/"url":\s*"([^"]+\/hooks\/[^"]+)"/)?.[1]
     if (url) return url
@@ -67,7 +67,7 @@ test('done branch delta becomes still yellow ready-to-merge attention', async ({
   request,
 }) => {
   const repos = await rpc<string[]>(request, 'repos.list', undefined, 'get')
-  const repoPath = repos.find((repo) => basename(repo) === `zz-podium-e2e-repo-${PORT}`) ?? repos[0]
+  const repoPath = repos.find((repo) => basename(repo) === `zz-podium-e2e-repo-${PORT}`)
   if (!repoPath) throw new Error('harness registered no repo')
 
   const title = `Awaiting merge ${Date.now()}`
@@ -76,6 +76,7 @@ test('done branch delta becomes still yellow ready-to-merge attention', async ({
     repoPath,
     title,
     startNow: true,
+    parentBranch: 'main',
   })
 
   let issue: WireIssue | undefined

@@ -61,7 +61,8 @@ test('a Grok file attach surfaces its typed unsupported refusal', async ({
     )
     .toBe('live')
 
-  await openHome(page)
+  await page.setViewportSize({ width: 1600, height: 900 })
+  await openHome(page, 'desktop')
   const updateDialog = page.getByRole('dialog', { name: 'Podium update' })
   await updateDialog.waitFor({ state: 'visible', timeout: 5_000 }).catch(() => undefined)
   if (await updateDialog.isVisible().catch(() => false)) {
@@ -74,14 +75,13 @@ test('a Grok file attach surfaces its typed unsupported refusal', async ({
     .locator(`[data-session="${sessionId}"]:visible`)
     .first()
     .waitFor({ state: 'visible', timeout: 30_000 })
-  await expect(page.getByRole('textbox', { name: 'Message the agent…' })).toBeVisible({
-    timeout: 30_000,
-  })
-
   await page
     .locator('[role="tab"]:visible')
     .filter({ hasText: /^Chat$/ })
     .click()
+  await expect(page.getByRole('textbox', { name: 'Message the agent…' })).toBeVisible({
+    timeout: 30_000,
+  })
 
   await page.locator('input[type=file]').setInputFiles({
     name: 'attachment-evidence.png',
@@ -139,7 +139,8 @@ test('a supported attachment reaches the agent boundary after staging', async ({
     )
     .toBe('live')
 
-  await openHome(page)
+  await page.setViewportSize({ width: 1600, height: 900 })
+  await openHome(page, 'desktop')
   const updateDialog = page.getByRole('dialog', { name: 'Podium update' })
   await updateDialog.waitFor({ state: 'visible', timeout: 5_000 }).catch(() => undefined)
   if (await updateDialog.isVisible().catch(() => false)) {
@@ -152,13 +153,13 @@ test('a supported attachment reaches the agent boundary after staging', async ({
     .locator(`[data-session="${sessionId}"]:visible`)
     .first()
     .waitFor({ state: 'visible', timeout: 30_000 })
-  await expect(page.getByRole('textbox', { name: 'Message the agent…' })).toBeVisible({
-    timeout: 30_000,
-  })
   await page
     .locator('[role="tab"]:visible')
     .filter({ hasText: /^Chat$/ })
     .click()
+  await expect(page.getByRole('textbox', { name: 'Message the agent…' })).toBeVisible({
+    timeout: 30_000,
+  })
 
   await page.locator('input[type=file]').setInputFiles({
     name: 'attachment-evidence.txt',

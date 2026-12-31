@@ -602,7 +602,7 @@ describe('message delivery under real failures', { retry: 0 }, () => {
       const warm = phone.send(session, 'establishes the running agent before the cut')
       await waitTyped(world, warm.id)
       await waitFor(
-        async () => (await world.session(session))?.agentState?.phase === 'idle',
+        () => world.agentState(session) === 'idle',
         30_000,
         'the native program completes its initial turn',
         () => world.logs(),

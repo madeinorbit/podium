@@ -1,10 +1,12 @@
+import { fileURLToPath } from 'node:url'
+import { execFileSync } from 'node:child_process'
 import { readdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test'
 import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { loginTestClient } from '../../../apps/server/src/test-support/client-auth'
 import { harnessEnv } from '../harness-env'
-import { podium, RELAY } from './_harness'
+import { deferUpdateOffers, podium, RELAY } from './_harness'
 
 /**
  * POD-2414 — THE BLOCKED-SESSION BAR, DRIVEN END TO END.
@@ -27,7 +29,7 @@ import { podium, RELAY } from './_harness'
  */
 
 const HTTP = RELAY.replace(/^ws/, 'http')
-const HOOKS_DIR = join(harnessEnv(Number(process.env.PORT ?? 8799)).stateDir, 'hooks')
+const HOOKS_DIR = join(harnessEnv(Number(process.env.PORT ?? 8799)).stateDir, 'hooks', 'session-instructions')
 
 test.skip(({ isMobile }) => isMobile, 'the chat-surface bar is verified on desktop here')
 
@@ -51,7 +53,7 @@ async function rpc<T>(
 
 async function hookSettingsFiles(): Promise<Set<string>> {
   const entries = await readdir(HOOKS_DIR, { withFileTypes: true }).catch(() => [])
-  return new Set(entries.filter((entry) => entry.isFile()).map((entry) => entry.name))
+  return new Set(entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name))
 }
 
 /** The hook endpoint the harness wrote for the session it just spawned. */
@@ -59,8 +61,8 @@ async function newHookUrl(existing: Set<string>): Promise<string | undefined> {
   const files = await hookSettingsFiles()
   const settingsFile = [...files].find((file) => !existing.has(file))
   if (!settingsFile) return undefined
-  const settings = await readFile(join(HOOKS_DIR, settingsFile), 'utf8')
-  return settings.match(/"url":\s*"([^"]+\/hooks\/[^"]+)"/)?.[1]
+  const settings = await readFile(join(HOOKS_DIR, settingsFile, `${settingsFile}.json`), 'utf8').catch(() => undefined)
+  return settings?.match(/"url":\s*"([^"]+\/hooks\/[^"]+)"/)?.[1]
 }
 
 async function openChat(page: Page): Promise<void> {
@@ -80,19 +82,12 @@ async function openChat(page: Page): Promise<void> {
       },
     ])
   }
+  await deferUpdateOffers(page)
   await page.goto(`/?server=${RELAY}&e2e=1`)
   await page.waitForFunction(() => !document.querySelector('.app-loading'), undefined, {
     timeout: 60_000,
   })
-  await page.locator('aside').first().waitFor({ state: 'visible', timeout: 60_000 })
-  // The harness box routinely has an edge build available, and the update
-  // dialog is modal — it covers the sidebar this spec navigates from. Hide it
-  // (never "Update Podium": that would restart the thing under test).
-  const update = page.getByRole('dialog', { name: 'Podium update' })
-  if (await update.isVisible().catch(() => false)) {
-    await update.getByRole('button', { name: 'Hide' }).click()
-    await update.waitFor({ state: 'hidden', timeout: 15_000 }).catch(() => {})
-  }
+  await page.locator('aside.worklist-column').waitFor({ state: 'visible', timeout: 60_000 })
   const repoDialog = page.getByRole('dialog', { name: 'Find repositories' })
   if (await repoDialog.isVisible().catch(() => false)) {
     await repoDialog.getByRole('button', { name: 'Close' }).click()
@@ -129,7 +124,7 @@ test('a needs-human failure becomes a card in chat, and answering it clears the 
   const title = `Blocked session ${stamp}`
 
   const preexistingHooks = await hookSettingsFiles()
-  await rpc(request, 'issues.create', { repoPath, title, startNow: true })
+  await rpc(request, 'issues.create', { repoPath, title, startNow: true, parentBranch: 'main' })
   // The hook URL carries the session id in its path — the same id the aggregate
   // keys its rows on, so the assertions below can scope to THIS session.
   let sessionId = ''
@@ -200,12 +195,17 @@ test('a needs-human failure becomes a card in chat, and answering it clears the 
             sessionId: string
             status?: string
             spawnFailure?: string
-            agentState?: { phase: string }
           }>
         >(request, 'sessions.list', undefined, 'get')
         const found = sessions.find((candidate) => candidate.sessionId === sessionId)
         if (found?.spawnFailure) throw new Error(`session never started: ${found.spawnFailure}`)
-        return found?.agentState?.phase
+        if (!found) return undefined
+        // Playwright runs under Node. Use the same read-only Bun probe as the restart suite.
+        return execFileSync('bun', [
+          '--conditions=@podium/source', '-e',
+          "import { savedAgentState } from './saved-agent-state'; console.log(savedAgentState(process.argv[1], process.argv[2]))",
+          harnessEnv(Number(process.env.PORT ?? 8799)).stateDir, sessionId,
+        ], { cwd: fileURLToPath(new URL('../', import.meta.url)), encoding: 'utf8' }).trim()
       },
       { timeout: 60_000 },
     )

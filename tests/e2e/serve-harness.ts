@@ -243,6 +243,7 @@ if (!REAL_AGENTS) {
   for (const [name, version] of [
     ['claude', '2.1.300 (Claude Code)'],
     ['codex', 'codex-cli 0.162.1'],
+    ['grok', 'grok 1.0.92'],
   ] as const) {
     const stub = join(binDir, name)
     writeFileSync(stub, `#!/bin/sh\n[ "$1" = "--version" ] || exit 2\necho '${version}'\n`)

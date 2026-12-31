@@ -18,6 +18,7 @@ import { CLIENT_WIRE_VERSION, type ServerMessage } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '../../store'
+import { storeChatItems } from '../../test-support/chat-items'
 import { attachCommandDaemon } from '../../test-support/host-daemon'
 import { reportToServer } from '../../test-support/machine-reports'
 import { openParkCommands } from '../../test-support/park-commands'
@@ -1201,11 +1202,18 @@ describe('oracle: sendText / resumeAndSend', () => {
       agentKind: 'claude-code',
       geometry: { cols: 80, rows: 24 },
     })
+    // An empty spawn can start fresh. Give it history that would be lost without a resume ref.
+    await storeChatItems(unsupported.store, unsupportedId, [
+      { id: 'stored-1', role: 'assistant', text: 'keep this conversation' },
+    ])
     await unsupported.reg.gateway.routeDaemonFrame(unsupported.reg.sessionStore.hostMachine!.id, {
       type: 'agentExit',
       sessionId: unsupportedId,
       code: 1,
     })
+    await vi.waitFor(async () =>
+      expect((await unsupported.meta(unsupportedId)).status).toBe('exited'),
+    )
 
     expect(
       await unsupported.call.sessions.sendText({ sessionId: unsupportedId, text: 'cannot resume' }),

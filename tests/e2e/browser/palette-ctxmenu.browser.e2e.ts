@@ -1,5 +1,5 @@
 import { expect, type Page, test } from '@playwright/test'
-import { RELAY } from './_harness'
+import { deferUpdateOffers, expectCreated, RELAY } from './_harness'
 
 /**
  * THROWAWAY verification spec for issue #49: command palette (Ctrl+K) and the
@@ -8,9 +8,10 @@ import { RELAY } from './_harness'
  */
 test.skip(({ isMobile }) => isMobile, 'desktop-only verification')
 
-const SHOT = '/home/user/src/other/podium/.worktrees/issue-49-command-palette/.e2e-verify'
+const SHOT = 'test-results/palette'
 
 async function openShell(page: Page): Promise<void> {
+  await deferUpdateOffers(page)
   await page.goto(`/?server=${RELAY}&e2e=1`)
   await page.waitForFunction(() => !document.querySelector('.app-loading'), undefined, {
     timeout: 60_000,
@@ -19,23 +20,23 @@ async function openShell(page: Page): Promise<void> {
 }
 
 async function gotoIssues(page: Page) {
-  await page.locator('button[title="Issues"]').click({ timeout: 15_000 })
-  const board = page.getByRole('region', { name: 'Issues' })
+  await page.getByTestId('topbar-nav-issues').click({ timeout: 15_000 })
+  const board = page.getByRole('region', { name: 'Tasks' })
   await expect(board).toBeVisible({ timeout: 10_000 })
   return board
 }
 
 async function createBacklogIssue(page: Page, title: string): Promise<void> {
-  await page.getByRole('button', { name: 'New Issue', exact: true }).click()
-  const dialog = page.getByRole('dialog')
-  await expect(dialog.getByRole('heading', { name: 'New Issue' })).toBeVisible({ timeout: 10_000 })
+  await page.getByRole('button', { name: 'New Task', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'New Task', exact: true })
+  await expect(dialog.getByRole('heading', { name: 'New Task' })).toBeVisible({ timeout: 10_000 })
   await dialog.getByLabel('Title').fill(title)
   const startNow = dialog.getByRole('checkbox', { name: 'Start work now' })
   await startNow.uncheck()
   const createBtn = dialog.getByRole('button', { name: /^Create$/ })
   await expect(createBtn).toBeEnabled({ timeout: 15_000 })
   await createBtn.click()
-  await expect(dialog).toBeHidden({ timeout: 15_000 })
+  await expectCreated(dialog)
 }
 
 test('command palette: open, search, arrow, enter-to-issue, fallback row, two-stage escape', async ({
@@ -144,7 +145,7 @@ test('issue context menu: right-click, stage flyout updates the card, escape/out
 
   const column = (name: string) =>
     board
-      .locator('div.w-\\[280px\\]')
+      .getByTestId('issue-column')
       .filter({ has: page.getByRole('heading', { name, exact: true }) })
       .first()
   const card = column('Backlog')
@@ -155,16 +156,17 @@ test('issue context menu: right-click, stage flyout updates the card, escape/out
 
   // ---- Right-click opens the menu at the cursor ----
   await card.click({ button: 'right' })
-  const menu = page.locator('[role="menu"][aria-label="Issue actions"]')
+  const menu = page.locator('[role="menu"][aria-label="Task actions"]')
   await expect(menu).toBeVisible({ timeout: 10_000 })
   await expect(menu.getByRole('menuitem', { name: 'Open' })).toBeVisible()
-  await expect(menu.getByRole('menuitem', { name: 'Set stage' })).toBeVisible()
-  await expect(menu.getByRole('menuitem', { name: 'Set priority' })).toBeVisible()
+  await expect(menu.getByRole('menuitem', { name: 'Set status' })).toBeVisible()
+  // POD-1470 limits priority commands to the palette.
+  await expect(menu.getByRole('menuitem', { name: 'Set priority' })).toHaveCount(0)
   await page.screenshot({ path: `${SHOT}/ctxmenu-01-open.png` })
 
-  // ---- Hover "Set stage" → flyout; click a stage → card moves ----
-  await menu.getByRole('menuitem', { name: 'Set stage' }).hover()
-  const flyout = page.locator('[role="menu"][aria-label="stage options"]')
+  // ---- Hover "Set status" → flyout; click a stage → card moves ----
+  await menu.getByRole('menuitem', { name: 'Set status' }).hover()
+  const flyout = page.locator('[role="menu"][aria-label="status options"]')
   await expect(flyout).toBeVisible({ timeout: 10_000 })
   await page.screenshot({ path: `${SHOT}/ctxmenu-02-stage-flyout.png` })
   await flyout.getByRole('menuitem').filter({ hasText: 'In Progress' }).click()

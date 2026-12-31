@@ -19,6 +19,11 @@ import { newSession, openApp } from './_harness'
 
 test.describe('session snooze', () => {
   test('snooze from the toolbar; un-snooze from the worktree row', async ({ page }) => {
+    // The full toolbar deliberately omits Snooze at 768px and below.
+    // Keep the touch browser and open the desktop controls at full width.
+    if ((page.viewportSize()?.width ?? 0) <= 768) {
+      await page.setViewportSize({ width: 1280, height: 900 })
+    }
     await openApp(page)
     await newSession(page, 'Shell')
 
@@ -30,8 +35,10 @@ test.describe('session snooze', () => {
     const snooze = page.getByRole('button', { name: 'Snooze', exact: true })
     await expect(snooze.first()).toBeVisible({ timeout: 25_000 })
 
-    // Hover opens the portalled "Snooze for" menu (rendered at <body>).
-    await snooze.first().hover()
+    // SnoozeControl uses a tap on coarse pointers and hover with a mouse.
+    const touch = await page.evaluate(() => matchMedia('(hover: none)').matches)
+    if (touch) await snooze.first().tap()
+    else await snooze.first().hover()
     await expect(page.getByRole('menuitem', { name: '1 hour' })).toBeVisible({ timeout: 5_000 })
     await expect(page.getByRole('menuitem', { name: 'Until tomorrow' })).toBeVisible()
     await expect(page.getByRole('menuitem', { name: 'Until next message' })).toBeVisible()
@@ -48,7 +55,10 @@ test.describe('session snooze', () => {
     await expect(aside.getByRole('button', { name: 'Snooze', exact: true })).toHaveCount(0)
 
     // Un-snooze from the toolbar → the affordance flips back (round-trip).
-    await unsnooze.first().click()
+    if (touch) {
+      await unsnooze.first().tap()
+      await page.getByRole('menuitem', { name: 'Un-snooze' }).tap()
+    } else await unsnooze.first().click()
     await expect(page.getByRole('button', { name: /^Snoozed/ })).toHaveCount(0, { timeout: 10_000 })
     await expect(snooze.first()).toBeVisible({ timeout: 10_000 })
   })

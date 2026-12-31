@@ -13,7 +13,9 @@ export const SYNC_SUBMIT = /\/trpc\/[^?]*sync\.submit/
 
 export function submittedCommands(request: Request): SubmittedCommand[] {
   if (!SYNC_SUBMIT.test(request.url())) return []
-  return Object.values((request.postDataJSON() ?? {}) as Record<string, SubmittedCommand>)
+  const input = request.postDataJSON() ?? {}
+  return typeof input.command === 'string' ? [input] : Object.values(input)
+
 }
 
 /** Whether every command of this request renames something. */

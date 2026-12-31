@@ -7,7 +7,7 @@ test.skip(
 test.setTimeout(60_000)
 
 test('Expo pull to refresh coalesces touch travel without losing its status', async ({ page }) => {
-  await page.goto('/mobile/session/demo-perf?demo=1')
+  await page.goto('/mobile/work?demo=1')
 
   const boundary = page.locator('[data-pull-to-refresh]')
   const indicator = page.locator('[data-pull-to-refresh-indicator]')

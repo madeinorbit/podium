@@ -337,7 +337,7 @@ describe('the runtime root in React', () => {
     expect(seen.at(-1)).toEqual({
       keys: ['live', 'principal'],
       parked,
-      recovery: ['discard', 'edit', 'retry'],
+      recovery: ['discard', 'edit', 'retry', 'retryOnLatest'],
     })
     unmount()
     for (const stop of stops) expect(stop).toHaveBeenCalledTimes(2)

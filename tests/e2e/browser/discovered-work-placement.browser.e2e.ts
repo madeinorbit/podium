@@ -21,7 +21,7 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test'
 import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
-import { RELAY } from './_harness'
+import { expandFlightDeckIfFolded, RELAY } from './_harness'
 
 test.skip(({ isMobile }) => isMobile, 'desktop Flight Deck')
 test.setTimeout(180_000)
@@ -108,6 +108,7 @@ test('a started spin-off leaves the spine and keeps a way back', async ({ page, 
   await expect(issueRow).toBeVisible({ timeout: 30_000 })
   await issueRow.locator('button.flex-1').first().click()
 
+  await expandFlightDeckIfFolded(page)
   const deck = page.locator('aside[aria-label="Flight Deck"]')
   await expect(deck).toBeVisible({ timeout: 20_000 })
   await expect(deck.getByRole('heading', { name: `Placement mission ${stamp}` })).toBeVisible()

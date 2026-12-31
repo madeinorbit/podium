@@ -6,7 +6,7 @@
  * The casts below are type-only and erased at build time, so the functions passed to
  * page.evaluate() run as plain `window.__podium.…()` in the browser.
  */
-import { expect, type Page } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
 import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { loginTestClient } from '../../../apps/server/src/test-support/client-auth'
 import { CodexReadinessBoundary } from '../codex-readiness'
@@ -19,7 +19,7 @@ const HTTP = RELAY.replace(/^ws/, 'http')
 /** Keep background release offers from covering the settings interaction under test. */
 export async function deferUpdateOffers(page: Page): Promise<void> {
   await page.addLocatorHandler(
-    page.getByRole('dialog', { name: 'Podium update', exact: true }),
+    page.getByTestId('update-panel').and(page.locator('[data-state=offer]')),
     async (dialog) => {
       await dialog.getByRole('button', { name: 'Later', exact: true }).click()
     },
@@ -37,7 +37,7 @@ interface PodiumTestApi {
 type TestWindow = Window & { __podium?: PodiumTestApi }
 
 /** Open the Live UI home pointed at the harness relay, with the e2e test API enabled. */
-export async function openHome(page: Page): Promise<void> {
+export async function openHome(page: Page, surface: 'auto' | 'desktop' = 'auto'): Promise<void> {
   await deferUpdateOffers(page)
   // Force the native terminal view: these specs drive the real PTY substrate
   // (the test API lives on the mounted xterm session), so pin the panel mode
@@ -60,7 +60,10 @@ export async function openHome(page: Page): Promise<void> {
       },
     ])
   }
-  await page.goto(`/?server=${RELAY}&e2e=1`)
+  // The phone's default entry is Expo. A spec that drives the web panel
+  // controls needs the same desktop escape as a user on that viewport.
+  const desktop = surface === 'desktop' ? '&desktop=1' : ''
+  await page.goto(`/?server=${RELAY}&e2e=1${desktop}`)
   // Wait for the app to finish its cold-start load. The loading screen shows
   // "Loading Podium…" — wait until that is GONE (i.e. the .app-loading element
   // has been removed from the DOM), which means the app shell has rendered.
@@ -77,7 +80,7 @@ export async function openHome(page: Page): Promise<void> {
 
 /** Open the Live UI and enter a workspace. */
 export async function openApp(page: Page): Promise<void> {
-  await openHome(page)
+  await openHome(page, 'desktop')
   await gotoWorkspace(page)
 }
 
@@ -135,9 +138,28 @@ export async function gotoWorkspace(page: Page): Promise<void> {
   await newPanelBtn.waitFor({ state: 'visible', timeout: 15_000 })
 }
 
+/** Launch the same empty draft that the former sidebar split button created.
+ * Return the selected project label for checks that compare worklist consumers. */
+export async function launchDraft(page: Page, project?: RegExp): Promise<string> {
+  const composer = page.getByTestId('cold-start-deck')
+  if (!(await composer.isVisible())) {
+    await page.getByTestId('new-task-button').click()
+  }
+  const choice = composer.getByRole('button', { name: /^Project:/ })
+  await expect(choice).toBeVisible()
+  if (project) {
+    await choice.click()
+    await page.getByRole('menuitem', { name: project }).click()
+    await expect(choice).toContainText(project)
+  }
+  const name = (await choice.innerText()).trim()
+  await composer.getByTestId('cold-start-launch').click()
+  return name
+}
+
 /** Open the workspace through the current task-first launch path. */
 export async function openWorkspace(page: Page): Promise<void> {
-  await openHome(page)
+  await openHome(page, 'desktop')
   await gotoWorkspace(page)
 }
 
@@ -188,7 +210,8 @@ export async function newSession(
   // it left the menu open with nothing spawned, and a dispatched `New Shell`
   // spawned without activating. The item may detach mid-click, so a click error
   // is not the verdict; the attach below is.
-  await item.click({ timeout: 10_000 }).catch(() => {})
+  const disabled = await item.isDisabled()
+  const clicked = await item.click({ timeout: 10_000 }).then(() => true, () => false)
   const deadline = Date.now() + 20_000
   for (;;) {
     const active = await page.evaluate(
@@ -196,7 +219,11 @@ export async function newSession(
     )
     if (active !== undefined && !before.has(active)) break
     if (Date.now() > deadline) {
-      throw new Error(`newSession(${kind}): the new session's terminal test API never attached`)
+      const response = await page.request.get(`${HTTP}/trpc/sessions.list`, { headers: TRPC_REQUEST_HEADERS })
+      const sessions = (await response.json()).result.data as {sessionId: string; status: string}[]
+      const created = sessions.filter(row => !before.has(row.sessionId))
+      const states = created.map(row => row.status).join(',') || 'no new sessions'
+      throw new Error(`newSession(${kind}): terminal did not attach (disabled ${disabled}, clicked ${clicked}, ${states})`)
     }
     // The test API lives on the terminal view. A panel opens in Chat when the
     // account's view default says so, and that default is synced ui-state: the
@@ -250,4 +277,29 @@ export const podium = {
       prev,
       { timeout: 10_000 },
     ),
+}
+
+/** Classify a dialog refusal without including its user-supplied values in CI. */
+export async function expectCreated(dialog: Locator): Promise<void> {
+  try {
+    await expect(dialog).toBeHidden({ timeout: 15_000 })
+  } catch (cause) {
+    const message = (await dialog.locator('.text-destructive, .text-red-500, [role=alert]').allTextContents()).join(' ')
+    const categories = [
+      'unavailable', 'failed to fetch', 'unknown', 'not found', 'invalid', 'expected',
+      'not allowed', 'permission', 'forbidden', 'unauthorized', 'unsupported', 'cannot',
+      'undefined', 'not a function', 'network', 'unrecognized', 'version',
+      'workspace', 'machine', 'placement', 'project', 'repo', 'branch', 'missing', 'required',
+      'duplicate', 'previous', 'load failed', 'failed to parse', 'command', 'submit',
+      'revision', 'conflict', 'method', 'origin', 'policy', 'offline', 'fetch',
+      'mutation', 'database', 'constraint', 'key', 'read only', 'read-only', 'denied',
+      'unhandled', 'serialization', 'too long', 'must', 'at least', 'maximum', 'limit',
+      'headers', 'sign in', 'logged', 'operator', 'account', 'session', 'no procedure',
+      'not supported', 'request', 'action', 'bad input', 'replica', 'cloud',
+    ].filter(word => message.toLowerCase().includes(word))
+    const buttons = await dialog.getByRole('button', {name: /Creat/}).all()
+    const disabled = await Promise.all(buttons.map(b => b.isDisabled()))
+    throw new Error(`Create dialog still open. Matched ${await dialog.count()}, submit disabled ${disabled.join(',')}. Refusal categories ` +
+      (message ? categories.join(', ') || 'unclassified' : 'no visible refusal'), { cause })
+  }
 }

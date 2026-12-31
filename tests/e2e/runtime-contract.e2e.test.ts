@@ -27,6 +27,7 @@ import { getMachineCommand } from '../../apps/server/src/modules/machine-command
 import type { DeliveryOutcomeEvent } from '../../apps/server/src/modules/sessions/inbox'
 import { createInterruptCommand } from '../../apps/server/src/modules/sessions/interrupt-command'
 import type { AppRouter } from '../../apps/server/src/router'
+import { agentStateNow } from '../../apps/server/src/test-support/agent-state-body'
 import { startServer } from '../../apps/server/src/test-support/enrolled-server'
 import { cookieOf } from '../../apps/server/src/test-support/test-identity'
 import { applyHarnessEnv, reapHarnessSessions } from './harness-env'
@@ -204,6 +205,7 @@ writeFileSync(${JSON.stringify(readyPath)}, 'ready')
         cwd: tmp,
       })
       await waitForSessionStatus(srv, sessionId, 'live')
+      const agent = () => agentStateNow(srv.registry.sessionStore, sessionId)
       await waitFor(() => existsSync(readyPath))
 
       // ---- 0. hibernate REFUSES before the harness has minted a resume ref -
@@ -241,7 +243,7 @@ writeFileSync(${JSON.stringify(readyPath)}, 'ready')
         prompt: 'fixture opening turn',
         prompt_id: 'u-opening-turn',
       })
-      await waitFor(() => sessions.sessions.get(sessionId)?.agentState?.phase === 'working')
+      await waitFor(async () => (await agent())?.state === 'working')
       for (const [type, uuid, content] of [
         ['user', 'u-opening-turn', 'fixture opening turn'],
         ['assistant', 'a-opening-turn', 'ready'],
@@ -265,7 +267,7 @@ writeFileSync(${JSON.stringify(readyPath)}, 'ready')
         transcript_path: transcriptPath,
         cwd: tmp,
       })
-      await waitFor(() => sessions.sessions.get(sessionId)?.agentState?.phase === 'idle')
+      await waitFor(async () => (await agent())?.state === 'idle')
 
       const queue = async (id: string, text: string) => {
         expect(
@@ -292,7 +294,7 @@ writeFileSync(${JSON.stringify(readyPath)}, 'ready')
           waitingFor: 'terminal text and submit',
           input: readFileSync(inputPath, 'utf8'),
           deliveries,
-          state: sessions.sessions.get(sessionId)?.agentState,
+          status: sessions.sessions.get(sessionId)?.status,
         }),
       )
       await postHook(sessionId, {
@@ -351,7 +353,7 @@ writeFileSync(${JSON.stringify(readyPath)}, 'ready')
         transcript_path: transcriptPath,
         cwd: tmp,
       })
-      await waitFor(() => sessions.sessions.get(sessionId)?.agentState?.phase === 'idle')
+      await waitFor(async () => (await agent())?.state === 'idle')
 
       // The server first stores the row durably. Typing without a transcript
       // confirmation then comes back as unconfirmed, never delivered.
@@ -376,7 +378,7 @@ writeFileSync(${JSON.stringify(readyPath)}, 'ready')
         cwd: tmp,
         prompt: 'a turn to interrupt',
       })
-      await waitFor(() => sessions.sessions.get(sessionId)?.agentState?.phase === 'working')
+      await waitFor(async () => (await agent())?.state === 'working')
       const beforeInterrupt = readFileSync(inputPath, 'utf8').length
       const stop = await createInterruptCommand(srv.registry.sessionStore, {
         sessionId,
@@ -398,6 +400,9 @@ writeFileSync(${JSON.stringify(readyPath)}, 'ready')
         ended: 'stopped',
       })
 
+      // The interrupt acknowledgement and its saved activity report travel
+      // separately. Park refuses a session whose last report is still working.
+      await waitFor(async () => (await agent())?.state === 'idle')
       // The resume ref was minted by the real hooks. Park now succeeds, and
       // the daemon confirms that its process ended on the park command.
       expect(await sessions.hibernateSession({ sessionId })).toMatchObject({ ok: true })

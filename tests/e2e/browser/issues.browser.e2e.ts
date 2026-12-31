@@ -1,6 +1,6 @@
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test'
 import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
-import { RELAY } from './_harness'
+import { deferUpdateOffers, expectCreated, RELAY } from './_harness'
 
 /**
  * Runtime verification of the Issues board against the REAL Live UI on the harness
@@ -26,6 +26,7 @@ test.skip(
 /** Open the Live UI app shell pointed at the harness relay, with the e2e test API
  *  enabled, and wait for the cold-start load to finish. */
 async function openShell(page: Page): Promise<void> {
+  await deferUpdateOffers(page)
   await page.goto(`/?server=${RELAY}&e2e=1`)
   await page.waitForFunction(() => !document.querySelector('.app-loading'), undefined, {
     timeout: 60_000,
@@ -167,7 +168,7 @@ test('issues board: renders the stage columns, creates a Backlog issue, and move
 
   // ---- Open the New Issue dialog ----
   await page.getByRole('button', { name: 'New Task', exact: true }).click()
-  const dialog = page.getByRole('dialog')
+  const dialog = page.getByRole('dialog', { name: 'New Task', exact: true })
   await expect(dialog.getByRole('heading', { name: 'New Task' })).toBeVisible({ timeout: 10_000 })
 
   // Fill the title with a unique marker so it can't collide with a sibling spec or a
@@ -190,7 +191,7 @@ test('issues board: renders the stage columns, creates a Backlog issue, and move
   await createBtn.click()
 
   // The dialog closes on success...
-  await expect(dialog).toBeHidden({ timeout: 15_000 })
+  await expectCreated(dialog)
 
   // ...and the new card appears under Backlog (live via the normalized issue feed).
   // Scope to the actual column container (each is a fixed-width column) rather
@@ -223,25 +224,18 @@ test('issues board: renders the stage columns, creates a Backlog issue, and move
   const statusTrigger = page.getByTestId('issue-aside').getByTestId('status-trigger')
   await expect(statusTrigger).toContainText('Backlog')
 
-  // --- Menu behavior (deferred Task 7 runtime verification) ---
-  // (a) opening the menu focuses its type-ahead filter input.
+  // The shared status picker lists the options directly (POD-1074).
   await statusTrigger.click()
   const menu = page.locator('[data-slot="dropdown-menu-content"]')
-  const filterInput = menu.locator('input').first()
-  await expect(filterInput).toBeFocused({ timeout: 10_000 })
-  // (b) typing filters the options — "Planning" survives, "Backlog" is filtered out.
-  // (Option accessible names double up the StageGlyph aria-label, so match by text.)
-  await filterInput.fill('Planning')
-  await expect(menu.getByRole('menuitem').filter({ hasText: 'Planning' })).toBeVisible()
-  await expect(menu.getByRole('menuitem').filter({ hasText: 'Backlog' })).toHaveCount(0)
-  // (c) Escape closes the menu WITHOUT navigating Back — the issue page stays open.
-  await filterInput.press('Escape')
+  await expect(menu.getByRole('menuitem', { name: 'Planning' })).toBeVisible()
+  await expect(menu.getByRole('menuitem', { name: 'Backlog' })).toBeVisible()
+  // Escape must leave the task page open.
+  await page.keyboard.press('Escape')
   await expect(menu).toHaveCount(0, { timeout: 10_000 })
   await expect(issuePage).toBeVisible()
 
-  // Now actually change the stage: reopen, filter, and click "Planning".
+  // Now actually change the stage: reopen and click "Planning".
   await statusTrigger.click()
-  await page.locator('[data-slot="dropdown-menu-content"] input').first().fill('Planning')
   await page
     .locator('[data-slot="dropdown-menu-content"]')
     .getByRole('menuitem')
@@ -281,7 +275,7 @@ test('issues composer: set a property pill, Create more keeps the dialog open fo
 
   // ---- Open the Linear-style composer ----
   await page.getByRole('button', { name: 'New Task', exact: true }).click()
-  const dialog = page.getByRole('dialog')
+  const dialog = page.getByRole('dialog', { name: 'New Task', exact: true })
   await expect(dialog.getByRole('heading', { name: 'New Task' })).toBeVisible({ timeout: 10_000 })
 
   // Keep the issues worktree-less so no git op runs (harness parity).
@@ -322,7 +316,7 @@ test('issues composer: set a property pill, Create more keeps the dialog open fo
   await dialog.getByLabel('Title').fill(title2)
   await expect(createBtn).toBeEnabled({ timeout: 15_000 })
   await createBtn.click()
-  await expect(dialog).toBeHidden({ timeout: 15_000 })
+  await expectCreated(dialog)
 
   // Both issues landed on the board under Backlog (live via the broadcast).
   await expect(
@@ -346,7 +340,7 @@ test('issues composer: deferred issue keeps the default agent, composer pick is 
   await expect(board).toBeVisible({ timeout: 10_000 })
 
   await page.getByRole('button', { name: 'New Task', exact: true }).click()
-  const dialog = page.getByRole('dialog')
+  const dialog = page.getByRole('dialog', { name: 'New Task', exact: true })
   await expect(dialog.getByRole('heading', { name: 'New Task' })).toBeVisible({ timeout: 10_000 })
 
   const repoPill = dialog.getByRole('button', { name: 'podium' })
@@ -366,9 +360,15 @@ test('issues composer: deferred issue keeps the default agent, composer pick is 
   await expect(agentPicker).not.toContainText('default')
   await agentPicker.click({ timeout: 10_000 })
   await expect(menu.getByRole('menuitem', { name: 'Claude Code', exact: true })).toBeVisible()
-  await menu.getByRole('menuitem', { name: 'Cursor', exact: true }).click({ timeout: 10_000 })
-  // The picker keeps its "Agent" accessible name; the pick shows as its text.
-  await expect(dialog.getByRole('button', { name: 'Agent' })).toContainText('Cursor')
+  // The available providers depend on this harness's inventory.
+  const alternative = menu
+    .getByRole('menuitem', { disabled: false })
+    .filter({ hasNotText: 'Claude Code' })
+    .first()
+  const label = (await alternative.innerText()).split('\n')[0]?.trim()
+  if (!label) throw new Error('No alternative agent label')
+  await alternative.click({ timeout: 10_000 })
+  await expect(agentPicker).toContainText(label)
 
   const title = `E2E agent default ${Date.now()}`
   await dialog.getByLabel('Title').fill(title)
@@ -379,7 +379,7 @@ test('issues composer: deferred issue keeps the default agent, composer pick is 
   const createBtn = dialog.getByRole('button', { name: /^Create$/ })
   await expect(createBtn).toBeEnabled({ timeout: 15_000 })
   await createBtn.click()
-  await expect(dialog).toBeHidden({ timeout: 15_000 })
+  await expectCreated(dialog)
 
   const backlogColumn = board
     .getByTestId('issue-column')
@@ -417,7 +417,7 @@ test('issues board: flag an issue for human, badge appears live, then resolve', 
 
   // ---- Create a Backlog issue (startNow=false → no worktree op) ----
   await page.getByRole('button', { name: 'New Task', exact: true }).click()
-  const dialog = page.getByRole('dialog')
+  const dialog = page.getByRole('dialog', { name: 'New Task', exact: true })
   await expect(dialog.getByRole('heading', { name: 'New Task' })).toBeVisible({ timeout: 10_000 })
   const title = `E2E needs-human ${Date.now()}`
   await dialog.getByLabel('Title').fill(title)
@@ -427,7 +427,7 @@ test('issues board: flag an issue for human, badge appears live, then resolve', 
   const createBtn = dialog.getByRole('button', { name: /^Create$/ })
   await expect(createBtn).toBeEnabled({ timeout: 15_000 })
   await createBtn.click()
-  await expect(dialog).toBeHidden({ timeout: 15_000 })
+  await expectCreated(dialog)
 
   const backlogColumn = board
     .getByTestId('issue-column')
@@ -491,7 +491,7 @@ test('issue page: add a comment and it appears in the activity feed', async ({ p
 
   // ---- Create a Backlog issue (startNow=false → no worktree op) ----
   await page.getByRole('button', { name: 'New Task', exact: true }).click()
-  const dialog = page.getByRole('dialog')
+  const dialog = page.getByRole('dialog', { name: 'New Task', exact: true })
   await expect(dialog.getByRole('heading', { name: 'New Task' })).toBeVisible({ timeout: 10_000 })
   const title = `E2E comment ${Date.now()}`
   await dialog.getByLabel('Title').fill(title)
@@ -501,7 +501,7 @@ test('issue page: add a comment and it appears in the activity feed', async ({ p
   const createBtn = dialog.getByRole('button', { name: /^Create$/ })
   await expect(createBtn).toBeEnabled({ timeout: 15_000 })
   await createBtn.click()
-  await expect(dialog).toBeHidden({ timeout: 15_000 })
+  await expectCreated(dialog)
 
   const backlogColumn = board
     .getByTestId('issue-column')
@@ -541,7 +541,7 @@ test('issue page: add a sub-issue inline and the child row appears with a 0/1 co
 
   // ---- Create a parent Backlog issue (startNow=false → no worktree op) ----
   await page.getByRole('button', { name: 'New Task', exact: true }).click()
-  const dialog = page.getByRole('dialog')
+  const dialog = page.getByRole('dialog', { name: 'New Task', exact: true })
   await expect(dialog.getByRole('heading', { name: 'New Task' })).toBeVisible({ timeout: 10_000 })
   const parentTitle = `E2E parent ${Date.now()}`
   await dialog.getByLabel('Title').fill(parentTitle)
@@ -551,7 +551,7 @@ test('issue page: add a sub-issue inline and the child row appears with a 0/1 co
   const createBtn = dialog.getByRole('button', { name: /^Create$/ })
   await expect(createBtn).toBeEnabled({ timeout: 15_000 })
   await createBtn.click()
-  await expect(dialog).toBeHidden({ timeout: 15_000 })
+  await expectCreated(dialog)
 
   const backlogColumn = board
     .getByTestId('issue-column')
@@ -590,7 +590,7 @@ test('issue page: add a sub-issue inline and the child row appears with a 0/1 co
 /** Create a worktree-less Backlog issue via the composer and wait for its card. */
 async function createBacklogIssue(page: Page, title: string): Promise<void> {
   await page.getByRole('button', { name: 'New Task', exact: true }).click()
-  const dialog = page.getByRole('dialog')
+  const dialog = page.getByRole('dialog', { name: 'New Task', exact: true })
   await expect(dialog.getByRole('heading', { name: 'New Task' })).toBeVisible({ timeout: 10_000 })
   await dialog.getByLabel('Title').fill(title)
   const startNow = dialog.getByRole('checkbox', { name: 'Start work now' })
@@ -599,7 +599,7 @@ async function createBacklogIssue(page: Page, title: string): Promise<void> {
   const createBtn = dialog.getByRole('button', { name: /^Create$/ })
   await expect(createBtn).toBeEnabled({ timeout: 15_000 })
   await createBtn.click()
-  await expect(dialog).toBeHidden({ timeout: 15_000 })
+  await expectCreated(dialog)
 }
 
 test('issues keyboard: j / j / Enter opens the second issue in board order', async ({ page }) => {

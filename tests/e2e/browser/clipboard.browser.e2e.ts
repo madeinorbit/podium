@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { newSession, openApp, podium } from './_harness'
+import { newSession, openApp } from './_harness'
 
 // Copy OUT of a native terminal pane (#24). Two paths, both must land in the
 // system clipboard:
@@ -47,18 +47,22 @@ test('drag-select + copy chord puts the selection on the clipboard', async ({ pa
   const box = await screenBox(page)
   const rowY = Math.round(box.y + 8)
   await page.mouse.move(Math.round(box.x + 4), rowY)
+  // keyecho enables application mouse tracking. Shift selects in xterm.
+  await page.keyboard.down('Shift')
   await page.mouse.down()
   await page.mouse.move(Math.round(box.x + box.w * 0.6), rowY, { steps: 8 })
   await page.mouse.up()
+  await page.keyboard.up('Shift')
 
   // Select-alone should already have copied (PRIMARY-style)…
-  const afterSelect = await page.evaluate(() => navigator.clipboard.readText())
-  // …and the explicit chord must work regardless.
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('keyecho')
+  // …and the explicit chord must independently copy it.
+  await page.evaluate(() => navigator.clipboard.writeText('SENTINEL'))
   await page.keyboard.press('Control+Shift+C')
   await expect
     .poll(async () => page.evaluate(() => navigator.clipboard.readText()), { timeout: 5_000 })
     .toContain('keyecho')
-  expect(afterSelect, 'mouse-selection alone should copy').toContain('keyecho')
+
 
   // The Mac chord: Cmd+C (metaKey). The selection survives the earlier copies,
   // so reset the clipboard and prove the chord repopulates it by itself.
@@ -94,14 +98,20 @@ test('selection copy still works with NO async Clipboard API (plain-http origins
   const box = await screenBox(page)
   const rowY = Math.round(box.y + 8)
   await page.mouse.move(Math.round(box.x + 4), rowY)
+  // keyecho enables application mouse tracking. Shift selects in xterm.
+  await page.keyboard.down('Shift')
   await page.mouse.down()
   await page.mouse.move(Math.round(box.x + box.w * 0.6), rowY, { steps: 8 })
   await page.mouse.up()
+  await page.keyboard.up('Shift')
   await page.keyboard.press('Control+Shift+C')
 
   // This page has no clipboard API by construction — read from a sibling page.
   const reader = await context.newPage()
-  await reader.goto('/health')
+  await reader.route('**/clipboard-reader', (route) =>
+    route.fulfill({ contentType: 'text/html', body: '<title>Reader</title>' }),
+  )
+  await reader.goto('/clipboard-reader')
   await reader.bringToFront()
   await expect
     .poll(async () => reader.evaluate(() => navigator.clipboard.readText()), { timeout: 5_000 })
@@ -126,7 +136,9 @@ test('OSC 52 from the PTY lands on the system clipboard', async ({ page, context
 
   // Ctrl+Y (0x19) → keyecho answers with ESC ] 52 ; c ; <base64> BEL, which must
   // survive PTY → abduco → daemon → relay → xterm and land on the clipboard.
-  await podium.send(page, '\x19')
+  // OSC 52 writes require recent trusted input to the focused terminal.
+  await page.locator('.xterm-helper-textarea:visible').focus()
+  await page.keyboard.press('Control+y')
 
   await expect
     .poll(async () => page.evaluate(() => navigator.clipboard.readText()), { timeout: 10_000 })

@@ -157,11 +157,10 @@ test('worktree Files tree: .superpowers ready.html renders relative assets', asy
       `printf '<h1>READY_HTML_WORKTREE</h1><img src="./hero.svg" alt="Hero">\n' > ./.superpowers/e2e-ready-html/ready.html`,
     )
 
-    const openRight = page.getByRole('button', { name: 'Open right panel' })
-    if (await openRight.isVisible().catch(() => false)) await openRight.click()
-    await page.getByRole('tab', { name: 'Files' }).click()
-
-    const dock = page.locator('aside').last()
+    const dock = page.locator('[data-right-dock-panel="files"]')
+    if (!(await dock.isVisible())) {
+      await page.getByTestId('right-rail').getByRole('button', { name: 'Files', exact: true }).click()
+    }
     await dock.getByRole('button', { name: '.superpowers' }).click({ timeout: 15_000 })
     await dock.getByRole('button', { name: 'e2e-ready-html' }).click({ timeout: 15_000 })
     await dock.getByRole('button', { name: 'ready.html' }).click({ timeout: 15_000 })
