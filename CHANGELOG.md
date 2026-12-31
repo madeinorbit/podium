@@ -24,7 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 - **Superagent**, with its panel, chats and settings. Start a normal agent instead.
-- **Telegram** (use browser notifications or the ntfy app instead) and **Shipping**, a Labs feature (merge from the agent's offer or in the phone web app instead).
+- **Telegram** (use the ntfy app instead, or notifications in your browser; the Mac app cannot show them yet) and **Shipping**, a Labs feature (merge from the agent's offer or in the phone web app instead).
 
 ### Fixed
 - **Long chats** scroll much more steadily, without gaps or blank rows between messages.
