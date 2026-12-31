@@ -191,11 +191,11 @@ test('real two-member invitations, reset links, and one-device sign-out', async 
       .toBe(false)
     expect((await (await bob.request.get(`${origin}/auth/status`)).json()).authed).toBe(true)
     await shot('09-one-device-signed-out', bob)
-    await bob.goto(`${origin}/mobile/settings`)
-    await expect(bob.getByText('Connected devices', { exact: true })).toBeVisible({
+    await bob.goto(`${origin}/mobile/settings/devices`)
+    await expect(bob.getByText('Where you’re signed in', { exact: true })).toBeVisible({
       timeout: 45_000,
     })
-    await bob.getByText('Connected devices', { exact: true }).scrollIntoViewIfNeeded()
+    await bob.getByText('Where you’re signed in', { exact: true }).scrollIntoViewIfNeeded()
     await shot('11-phone-client-devices', bob)
     await settings(page, 'access')
     await expect(page.getByRole('heading', { name: 'Access', exact: true })).toBeVisible()
@@ -287,7 +287,7 @@ test('reported account capabilities show mail and providers without host-only co
   const devicePath = resolve(evidence, `${info.project.name}-account-devices.png`)
   await page.screenshot({ path: devicePath, fullPage: true, animations: 'disabled' })
   await info.attach('account-devices', { path: devicePath, contentType: 'image/png' })
-  await page.goto(`${origin}/mobile/settings`)
+  await page.goto(`${origin}/mobile/settings/devices`)
   const accountDevices = page.getByRole('link', { name: 'Manage all account devices' })
   await expect(accountDevices).toBeVisible({ timeout: 45_000 })
   await accountDevices.scrollIntoViewIfNeeded()
