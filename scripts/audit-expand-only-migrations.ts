@@ -1235,6 +1235,14 @@ export const CHAINS: readonly MigrationChain[] = [
           tables: ['changes'],
         },
       ],
+      [
+        'apps/server/src/migrations/drizzle/20261231001312_task-log-removed-stage/migration.sql',
+        {
+          reason:
+            'POD-9552: moves task records the change log kept in the stages remove-shipper (20261210094252) took away to the stage it gave the tasks. No build since can write either stage, so no row the build before this one writes is touched.',
+          tables: ['changes'],
+        },
+      ],
     ]),
   },
   {
@@ -1252,6 +1260,14 @@ export const CHAINS: readonly MigrationChain[] = [
         {
           reason:
             'POD-9552: adds the last activity to session records the change log kept from before the final values. The build before this one has written the field into every record since it exists (level 1), so no row it writes is touched, and it reads the field already.',
+          tables: ['changes'],
+        },
+      ],
+      [
+        'apps/server/src/migrations/pg/drizzle/20261231001312_task-log-removed-stage/migration.sql',
+        {
+          reason:
+            'POD-9552: moves task records the change log kept in the stages remove-shipper (20261210094252) took away to the stage it gave the tasks. No build since can write either stage, so no row the build before this one writes is touched.',
           tables: ['changes'],
         },
       ],
