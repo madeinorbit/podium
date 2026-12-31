@@ -148,7 +148,7 @@ test('issues hierarchy: nested children, epic badge + fraction, flatten toggle, 
     .filter({ hasText: parentTitle })
     .first()
   await expect(
-    parentCardBox.getByText('Epic', { exact: true }),
+    parentCardBox.getByTitle('Epic', { exact: true }),
     'the parent card grows an Epic badge',
   ).toBeVisible({ timeout: 15_000 })
   await expect(

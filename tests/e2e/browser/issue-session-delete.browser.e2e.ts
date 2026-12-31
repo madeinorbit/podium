@@ -36,7 +36,7 @@ test('sidebar issue delete removes its sessions and the tracker can restore the 
   const issueMenu = page.locator('[role="menu"][aria-label="Task actions"]')
   await expect(issueMenu).toBeVisible({ timeout: 10_000 })
 
-  await issueMenu.getByRole('menuitem', { name: 'Delete', exact: true }).click()
+  await issueMenu.getByRole('menuitem', { name: 'Delete…', exact: true }).click()
   const confirmation = page.getByRole('alertdialog', { name: 'Delete this task?' })
   await expect(confirmation).toContainText('Tasks and sessions can be restored')
   await confirmation.getByRole('button', { name: 'Delete', exact: true }).click()
@@ -60,7 +60,7 @@ test('sidebar issue delete removes its sessions and the tracker can restore the 
   await deletedCard.click({ button: 'right' })
   await expect(issueMenu).toBeVisible({ timeout: 10_000 })
   await expect(issueMenu.getByRole('menuitem', { name: 'Restore', exact: true })).toBeVisible()
-  await expect(issueMenu.getByRole('menuitem', { name: 'Delete', exact: true })).toHaveCount(0)
+  await expect(issueMenu.getByRole('menuitem', { name: 'Delete…', exact: true })).toHaveCount(0)
   await issueMenu.getByRole('menuitem', { name: 'Restore', exact: true }).click()
 
   await expect(deletedCard).toHaveCount(0, { timeout: 15_000 })

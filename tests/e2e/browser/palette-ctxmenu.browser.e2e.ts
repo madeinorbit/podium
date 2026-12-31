@@ -160,7 +160,8 @@ test('issue context menu: right-click, stage flyout updates the card, escape/out
   await expect(menu).toBeVisible({ timeout: 10_000 })
   await expect(menu.getByRole('menuitem', { name: 'Open' })).toBeVisible()
   await expect(menu.getByRole('menuitem', { name: 'Set status' })).toBeVisible()
-  await expect(menu.getByRole('menuitem', { name: 'Set priority' })).toBeVisible()
+  // POD-1470 limits priority commands to the palette.
+  await expect(menu.getByRole('menuitem', { name: 'Set priority' })).toHaveCount(0)
   await page.screenshot({ path: `${SHOT}/ctxmenu-01-open.png` })
 
   // ---- Hover "Set status" → flyout; click a stage → card moves ----
