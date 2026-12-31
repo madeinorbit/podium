@@ -1,5 +1,5 @@
 import type { SessionId } from '@podium/model'
-import type { DaemonMessage } from '@podium/protocol/daemon'
+import { CHAT_HISTORY_NO_PAGE, type DaemonMessage } from '@podium/protocol/daemon'
 import { describe, expect, test } from 'vitest'
 import { ChatHistoryCallAborted, ChatHistoryCalls } from './calls'
 
@@ -48,6 +48,30 @@ describe('history backfill calls', () => {
       expiresAt: 1,
     })
     await expect(token).resolves.toMatchObject({ token: 't' })
+  })
+
+  test('the newest item of a session is a question of its own on the list (POD-9567)', async () => {
+    const { sent, client } = calls()
+    const s = 's' as SessionId
+    const known = client.newestOf(s)
+    expect(sent).toEqual([
+      {
+        type: 'chatHistoryListRequest',
+        requestId: 'q1',
+        after: CHAT_HISTORY_NO_PAGE,
+        newestOf: 's',
+      },
+    ])
+    const list = { type: 'chatHistoryList' as const, ok: true, sessions: [] }
+    client.answer({ ...list, requestId: 'q1', newest: {} })
+    await expect(known).resolves.toEqual({})
+    // An older server answers the list it knows, without the field.
+    const older = client.newestOf(s)
+    client.answer({ ...list, requestId: 'q2' })
+    await expect(older).resolves.toBeUndefined()
+    const refused = client.newestOf(s)
+    client.answer({ ...list, requestId: 'q3', ok: false, reason: 'not here' })
+    await expect(refused).rejects.toThrow('not here')
   })
 
   test('a problem goes only to a server that reads it; an older one gets no frame (POD-9195)', async () => {

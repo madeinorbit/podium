@@ -1,3 +1,11 @@
+import { MemoryBlobStorage } from '@podium/blob-store/memory'
+import {
+  type AgentSessionHandle,
+  ReadOnGate,
+  type ReadOnOutcome,
+  type ReadOnStart,
+  readOnOnce,
+} from '@podium/harness/driver/host'
 import { asSessionId, firstAdminMemberId, type SessionId, type TranscriptItem } from '@podium/model'
 import {
   CAP_MACHINE_QUERIES_V1,
@@ -6,12 +14,16 @@ import {
   type InteractionEvent,
   MACHINE_QUERY_KINDS as K,
 } from '@podium/protocol'
-import type { ControlMessage, RuntimeEvent } from '@podium/protocol/daemon'
+import type { ControlMessage, DaemonMessage, RuntimeEvent } from '@podium/protocol/daemon'
+import { fixtureCommitWriter } from '@podium/sync/testing'
 import { TRPCError } from '@trpc/server'
 import { sql as drizzleSql } from 'drizzle-orm'
 import { describe, expect, it, vi } from 'vitest'
+import { ChatHold } from '../../../daemon/src/chat-hold'
+import { createSessionItemFlow } from '../../../daemon/src/runtime/session-item-flow'
 import { knownPathsFor } from '../file-relay-policy'
 import { SessionRegistry } from '../live/relay'
+import { ChatHistoryService } from '../modules/chat-history/service'
 import { MurmurLabelTopic } from '../modules/concertmaster/labels/murmur-labels'
 import { prepareFileRead } from '../modules/files/machine-queries'
 import { defineHousekeepingJobs } from '../modules/housekeeping/jobs'
@@ -20,6 +32,7 @@ import { InteractionService } from '../modules/interactions/service'
 import { storedSessionDeps } from '../modules/interactions/stored-session'
 import { createJobKinds } from '../modules/jobs/kinds'
 import { MachineQueryRefused } from '../modules/machine-queries'
+import { CHAT_COPY_RUNTIME_ITEMS } from '../modules/sessions/chat-copy'
 import { SYSTEM_INBOX_PRINCIPAL } from '../modules/sessions/inbox'
 import type { ParkedRuntimeEvent } from '../modules/sessions/projection-failure'
 import {
@@ -3270,8 +3283,8 @@ describe('the conversation item store behind the gate (POD-9053)', () => {
         await accepted(turn(generation, file, 1, 2, 'started'))
         await accepted(turn(generation, file, 1, 3, 'completed'))
       }
-      // A restart inherits the new file and epoch, including the closed turn.
-      await refused(bind(8, 'sandbox-again'), 'turn-epoch-regressed')
+      // A restart that kept its count inherits the new file and epoch, including the closed turn.
+      // (One that starts its count again is taken too: POD-9567, below.)
       await accepted({ ...bind(8, 'sandbox-again'), turnEpoch: 1 })
       await refused(turn(8, 'sandbox-again', 1, 2, 'started'), 'terminal-epoch-closed')
       await accepted(turn(8, 'sandbox-again', 2, 2, 'started'))
@@ -3339,10 +3352,23 @@ describe('the conversation item store behind the gate (POD-9053)', () => {
         turnEpoch: 0,
         closedTurnEpoch: null,
       })
-      expect(await gate.record(sessionId, item('stray', 1, 'codex-rollout:9:44', 3))).toEqual({
-        kind: 'rejected',
-        reason: 'unproven-segment-rotation',
+      // The proof is consumed: a third file moves nothing. Its finished item is kept (POD-9567).
+      const settled = await store.events.runtimeEventCheckpoint(sessionId)
+      const stray = (seq: number, event: RuntimeEvent): RuntimeEvent => ({
+        ...event,
+        cursor: { segmentId: 'codex-rollout:9:44', components: { seq } },
+        observerGeneration: 3,
       })
+      expect(
+        await gate.record(
+          sessionId,
+          stray(1, turnEvent({ at: AT, seq: 1, turnEpoch: 1, ev: 'started' })),
+        ),
+      ).toEqual({ kind: 'rejected', reason: 'unproven-segment-rotation' })
+      expect(
+        await gate.record(sessionId, item('stray', 1, 'codex-rollout:9:44', 3)),
+      ).toMatchObject({ kind: 'item-stored' })
+      expect(await store.events.runtimeEventCheckpoint(sessionId)).toEqual(settled)
     } finally {
       await f.close()
     }
@@ -3434,6 +3460,545 @@ describe('the conversation item store behind the gate (POD-9053)', () => {
     } finally {
       await f.close()
     }
+  })
+
+  /**
+   * AFTER AN UPDATE THE CHAT GOES ON (POD-9567). A daemon that stored no checkpoint starts its
+   * counts of hooks and turns again; only the offset in the agent's own file goes on. The numbers
+   * are the ones of the session that froze when 0.4.0 was updated to 0.5.0-edge.1.
+   */
+  describe('a daemon that counts from the start again (POD-9567)', () => {
+    const segmentOf = (path: string, inode = '7') =>
+      `claude:native:${Buffer.from(JSON.stringify({ path, device: '1', inode })).toString('base64url')}`
+    const FILE = segmentOf('/transcript.jsonl')
+
+    async function updated(checkpoint: {
+      segmentId?: string
+      components: Record<string, number>
+      turnEpoch: number
+      closedTurnEpoch: number | null
+    }) {
+      const f = await gateFixture()
+      const { segmentId = FILE, components, ...turns } = checkpoint
+      await storeSql(f.store).transaction(
+        async () =>
+          await f.store.events.saveRuntimeEventCheckpoint({
+            sessionId: f.sessionId,
+            observerGeneration: 1,
+            cursor: { segmentId, components },
+            updatedAt: AT,
+            ...turns,
+          }),
+      )
+      const of = (
+        event: RuntimeEvent,
+        components: Record<string, number>,
+        segment = FILE,
+        observerGeneration = 2,
+      ): RuntimeEvent => ({
+        ...event,
+        observerGeneration,
+        cursor: { segmentId: segment, components },
+      })
+      const outcome = async (deliveryId: string, event: RuntimeEvent) => {
+        await f.send(deliveryId, event)
+        const [ack] = f.ack(deliveryId)
+        return ack?.rejectionReason ?? ack?.outcome
+      }
+      return { ...f, of, outcome }
+    }
+
+    it.each([
+      {
+        machine: 'the server machine',
+        before: { transcript: 450135, hook: 80, seq: 1_798_697_400_502 },
+        after: 499072,
+      },
+      {
+        machine: 'the joined machine',
+        before: { transcript: 208362, hook: 4, seq: 1_798_697_409_822 },
+        after: 522910,
+      },
+    ])('takes what a working agent does after the update: $machine', async ({ before, after }) => {
+      const f = await updated({ components: before, turnEpoch: 3, closedTurnEpoch: 2 })
+      try {
+        const seq = before.seq + 60_000
+        const item = (key: string) => itemAt({ key, seq: 0, turnEpoch: 0 })
+        // The first item before any hook, then items and hooks of the running turn.
+        expect(await f.outcome('a', f.of(item('a'), { transcript: after, seq }))).toBe('committed')
+        expect(
+          await f.outcome('b', f.of(item('b'), { transcript: after + 10, hook: 1, seq: seq + 1 })),
+        ).toBe('committed')
+        const turn = (ev: 'started' | 'failed') => turnEvent({ at: AT, seq: 0, turnEpoch: 1, ev })
+        expect(
+          await f.outcome(
+            'started',
+            f.of(turn('started'), { transcript: after + 10, hook: 2, seq: seq + 2 }),
+          ),
+        ).toBe('committed')
+        expect(
+          await f.outcome(
+            'failed',
+            f.of(turn('failed'), { transcript: after + 20, hook: 3, seq: seq + 3 }),
+          ),
+        ).toBe('committed')
+        expect(await f.stored()).toEqual(['a', 'b'])
+        // The turn that fails still asks a person: its number is lower than the old count.
+        await vi.waitFor(async () =>
+          expect(
+            (await f.registry.services.interactions.listOpen(f.sessionId)).map((ask) => ask.status),
+          ).toEqual(['asked']),
+        )
+        expect(await f.store.events.runtimeEventCheckpoint(f.sessionId)).toMatchObject({
+          observerGeneration: 2,
+          turnEpoch: 1,
+          closedTurnEpoch: 1,
+          cursor: { components: { transcript: after + 20, hook: 3 } },
+        })
+        // The replaced daemon's late events stay refused; an item of it is stored, nothing moves.
+        expect(
+          await f.outcome(
+            'late',
+            f.of(
+              turnEvent({ at: AT, seq: 0, turnEpoch: 4, ev: 'started' }),
+              { transcript: after + 90, hook: 99, seq: seq + 9 },
+              FILE,
+              1,
+            ),
+          ),
+        ).toBe('stale-observer-generation')
+      } finally {
+        await f.close()
+      }
+    })
+
+    it('goes on from a place noted before the agent’s file existed', async () => {
+      // Real values too: 0.4.0 noted the first hook, and never moved the checkpoint on.
+      const missing = (native: string) =>
+        `claude:${native}:${Buffer.from(
+          JSON.stringify({ path: '/transcript.jsonl', device: 'missing', inode: 'missing' }),
+        ).toString('base64url')}`
+      const f = await updated({
+        segmentId: missing('native'),
+        components: { transcript: 0, hook: 1, seq: 1_798_700_860_370 },
+        turnEpoch: 1,
+        closedTurnEpoch: null,
+      })
+      try {
+        const now = { transcript: 571634, hook: 2, seq: 1_798_700_900_000 }
+        const completed = turnEvent({ at: AT, seq: 0, turnEpoch: 1, ev: 'completed' })
+        // Another conversation's file is still another file.
+        expect(
+          await f.outcome('other', f.of(completed, now, FILE.replace('claude:native:', 'claude:x:'))),
+        ).toBe('unproven-segment-rotation')
+        expect(
+          await f.outcome('item', f.of(itemAt({ key: 'a', seq: 0, turnEpoch: 1 }), now)),
+        ).toBe('committed')
+        expect(
+          await f.outcome('completed', f.of(completed, { ...now, hook: 3, seq: now.seq + 1 })),
+        ).toBe('committed')
+        expect(await f.store.events.runtimeEventCheckpoint(f.sessionId)).toMatchObject({
+          observerGeneration: 2,
+          closedTurnEpoch: 1,
+          cursor: { segmentId: FILE },
+        })
+        // A real file is not given up for one that could not be read.
+        expect(
+          await f.outcome(
+            'unread',
+            f.of(
+              turnEvent({ at: AT, seq: 0, turnEpoch: 2, ev: 'started' }),
+              { transcript: 0, hook: 1, seq: now.seq + 2 },
+              missing('native'),
+              3,
+            ),
+          ),
+        ).toBe('unproven-segment-rotation')
+      } finally {
+        await f.close()
+      }
+    })
+
+    it('takes a run of waiting items in one commit, in order', async () => {
+      const f = await updated({
+        components: { transcript: 450135, hook: 80, seq: 9 },
+        turnEpoch: 3,
+        closedTurnEpoch: 3,
+      })
+      try {
+        const events = ['a', 'b', 'c'].map((key, at) =>
+          f.of(itemAt({ key, seq: 0, turnEpoch: 0 }), { transcript: 499072 + at, hook: 1, seq: at }),
+        )
+        const results = await f.registry.live.sessions.runtimeEventGate.recordBatch(
+          f.sessionId,
+          events,
+        )
+        expect(results.map((result) => result.kind)).toEqual(['accepted', 'accepted', 'accepted'])
+        expect(await f.stored()).toEqual(['a', 'b', 'c'])
+        expect(await f.store.events.runtimeEventCheckpoint(f.sessionId)).toMatchObject({
+          observerGeneration: 2,
+          turnEpoch: 0,
+          closedTurnEpoch: null,
+        })
+      } finally {
+        await f.close()
+      }
+    })
+
+    it('goes on for an agent whose program reports no position in its file', async () => {
+      const f = await gateFixture()
+      try {
+        const segment = `driver:${f.sessionId}`
+        const send = async (
+          deliveryId: string,
+          observerGeneration: number,
+          event: RuntimeEvent,
+          seq: number,
+        ) => {
+          await f.send(deliveryId, {
+            ...event,
+            observerGeneration,
+            cursor: { segmentId: segment, components: { seq } },
+          })
+          return f.ack(deliveryId)[0]?.rejectionReason ?? f.ack(deliveryId)[0]?.outcome
+        }
+        const turn = (turnEpoch: number, ev: 'started' | 'completed') =>
+          turnEvent({ at: AT, seq: 0, turnEpoch, ev })
+        for (const [at, epoch] of [1, 2].entries()) {
+          await send(`s${epoch}`, 1, turn(epoch, 'started'), at * 2 + 1)
+          await send(`c${epoch}`, 1, turn(epoch, 'completed'), at * 2 + 2)
+        }
+        // The restarted daemon's first word is that it took the session over, before any turn.
+        const adopted: RuntimeEvent = {
+          t: 'process',
+          ev: { ev: 'adopted', bindingVersion: 1 },
+          at: AT,
+          provenance: 'live',
+          cursor: { segmentId: segment, components: {} },
+          observerGeneration: 2,
+          turnEpoch: 0,
+        }
+        expect(await send('adopted', 2, adopted, 3)).toBe('committed')
+        expect(await send('again-1', 2, turn(1, 'started'), 4)).toBe('committed')
+        expect(await send('again-2', 2, turn(1, 'completed'), 5)).toBe('committed')
+        // A closed turn of the new count stays closed.
+        expect(await send('again-3', 2, turn(1, 'started'), 6)).toBe('terminal-epoch-closed')
+      } finally {
+        await f.close()
+      }
+    })
+
+    it('an idle session starts its next turn after the update, whatever its number', async () => {
+      const f = await updated({
+        components: { transcript: 100, hook: 5, seq: 1 },
+        turnEpoch: 1,
+        closedTurnEpoch: 1,
+      })
+      try {
+        const turn = (ev: 'started' | 'completed') => turnEvent({ at: AT, seq: 0, turnEpoch: 1, ev })
+        expect(
+          await f.outcome('started', f.of(turn('started'), { transcript: 100, hook: 1, seq: 2 })),
+        ).toBe('committed')
+        expect(
+          await f.outcome('completed', f.of(turn('completed'), { transcript: 140, hook: 2, seq: 3 })),
+        ).toBe('committed')
+      } finally {
+        await f.close()
+      }
+    })
+
+    it('a daemon that kept its counts goes on with them, and closed turns stay closed', async () => {
+      const f = await updated({
+        components: { transcript: 100, hook: 5, seq: 1 },
+        turnEpoch: 4,
+        closedTurnEpoch: 4,
+      })
+      try {
+        expect(
+          await f.outcome(
+            'item',
+            f.of(itemAt({ key: 'a', seq: 0, turnEpoch: 4 }), { transcript: 120, hook: 5, seq: 2 }),
+          ),
+        ).toBe('committed')
+        expect(await f.store.events.runtimeEventCheckpoint(f.sessionId)).toMatchObject({
+          turnEpoch: 4,
+          closedTurnEpoch: 4,
+        })
+        expect(
+          await f.outcome(
+            'completed',
+            f.of(turnEvent({ at: AT, seq: 0, turnEpoch: 4, ev: 'completed' }), {
+              transcript: 130,
+              hook: 6,
+              seq: 3,
+            }),
+          ),
+        ).toBe('terminal-epoch-closed')
+      } finally {
+        await f.close()
+      }
+    })
+
+    it('refuses a file that went backwards, but keeps the finished item it carried', async () => {
+      const components = { transcript: 450135, hook: 80, seq: 9 }
+      const f = await updated({ components, turnEpoch: 3, closedTurnEpoch: 2 })
+      try {
+        const back = { transcript: 1000, hook: 200, seq: 10 }
+        const completed = turnEvent({ at: AT, seq: 0, turnEpoch: 3, ev: 'completed' })
+        expect(await f.outcome('turn', f.of(completed, back))).toBe('cursor-not-after-checkpoint')
+        expect(await f.outcome('item', f.of(itemAt({ key: 'a', seq: 0, turnEpoch: 3 }), back))).toBe(
+          'committed',
+        )
+        expect(await f.stored()).toEqual(['a'])
+        expect(await f.store.events.runtimeEventCheckpoint(f.sessionId)).toMatchObject({
+          observerGeneration: 1,
+          cursor: { components },
+        })
+      } finally {
+        await f.close()
+      }
+    })
+
+    /**
+     * WHAT THE AGENT WROTE DURING THE UPDATE ARRIVES TOO: the daemon's own item flow and read-on,
+     * asking the server's own answer, through this gate into the item store.
+     */
+    describe('what the server never got', () => {
+      const written = (n: number): TranscriptItem => ({
+        id: `item-${n}`,
+        cursor: `c:${n}`,
+        role: 'assistant',
+        text: `step ${n}`,
+        ts: new Date(Date.parse(AT) + n * 9_000).toISOString(),
+      })
+
+      /**
+       * The daemon after the update, on its link: `position` is what it stored of itself, if
+       * anything. The outbox and its replay are the connection's, in small.
+       */
+      function daemonAfter(
+        f: Awaited<ReturnType<typeof updated>>,
+        position: TranscriptItem | undefined,
+      ) {
+        const service = new ChatHistoryService({
+          store: f.store,
+          files: new MemoryBlobStorage().forWorkspace(f.store.workspaceId as never),
+          writer: fixtureCommitWriter(),
+        })
+        const file: TranscriptItem[] = []
+        const stored = { at: position, checked: false }
+        let asked = 0
+        let seq = 1_798_697_500_000
+        type Row = Extract<DaemonMessage, { type: 'runtimeEvent' }> & { deliveryId: string }
+        const outbox: Row[] = []
+        const sent = new Set<string>()
+        const sends: Promise<unknown>[] = []
+        const send = (row: Row) => {
+          if (sent.has(row.deliveryId) || hold.keeps(row)) return
+          sent.add(row.deliveryId)
+          sends.push(f.send(row.deliveryId, row.event))
+        }
+        const hold = new ChatHold({
+          checked: () => stored.checked,
+          released: () => {
+            hold.letGo()
+            for (const row of outbox) send(row)
+          },
+          replaced: (id) =>
+            void outbox.splice(
+              outbox.findIndex((row) => row.deliveryId === id),
+              1,
+            ),
+        })
+        hold.linkUp()
+        const emit = (item: TranscriptItem) => {
+          if (holder.readOnGate.hold(item)) return
+          stored.at = item
+          const event = {
+            ...f.of(itemAt({ key: item.id, seq: 0, turnEpoch: 0 }), {
+              transcript: 499072 + file.length,
+              hook: 1,
+              seq: ++seq,
+            }),
+            item: { kind: 'complete', item },
+          } as RuntimeEvent
+          const row: Row = {
+            type: 'runtimeEvent',
+            sessionId: f.sessionId,
+            deliveryId: `d-${seq}`,
+            event,
+          }
+          outbox.push(row)
+          send(row)
+        }
+        const holder: { readOnGate: ReadOnGate; readingOn?: Promise<ReadOnOutcome> } = {
+          readOnGate: new ReadOnGate(),
+        }
+        const flow = createSessionItemFlow(
+          {
+            startFor: () =>
+              stored.at
+                ? { kind: 'after', key: stored.at.id, cursor: stored.at.cursor! }
+                : { kind: 'end' },
+            markStarted: () => {},
+            advance: (_id, item) => {
+              stored.at = item as TranscriptItem
+            },
+            checked: () => stored.checked,
+            markChecked: () => {
+              stored.checked = true
+            },
+          },
+          {
+            answers: () => true,
+            hold,
+            newestOf: async (sessionId) => {
+              asked += 1
+              const answer = await service.list(f.store.hostMachine!.id, {
+                type: 'chatHistoryListRequest',
+                requestId: 'r',
+                newestOf: sessionId,
+              })
+              return answer.newest
+            },
+          },
+        )
+        const handle = {
+          binding: { sessionId: f.sessionId, driver: 'claude-terminal', family: 'terminal' },
+          readOn: (start: ReadOnStart) =>
+            readOnOnce(holder, {
+              start,
+              history: async () => ({ items: [...file], hasMore: false }),
+              emit,
+              current: () => true,
+            }),
+        } as unknown as AgentSessionHandle
+        return {
+          /** The agent writes an item; with a daemon watching it is also a live one. */
+          writes: (n: number, watched: boolean) => {
+            file.push(written(n))
+            if (watched) emit(written(n))
+          },
+          adopt: () => flow.adopted(handle),
+          checked: async () => await vi.waitFor(() => expect(stored.checked).toBe(true)),
+          sent: async () => await Promise.all(sends),
+          asked: () => asked,
+        }
+      }
+
+      const keys = (from: number, to: number) =>
+        Array.from({ length: to - from + 1 }, (_, at) => `item-${from + at}`)
+
+      it('comes in before the new items, once, right after an update from 0.4.0', async () => {
+        const f = await updated({
+          components: { transcript: 450135, hook: 80, seq: 1_798_697_400_502 },
+          turnEpoch: 1,
+          closedTurnEpoch: null,
+        })
+        try {
+          // 0.4.0 kept the items in its event log only; the copy of them still runs.
+          for (let n = 1; n <= 8; n++)
+            await f.store.events.appendEvent({
+              ts: AT,
+              kind: RUNTIME_EVENT_LOG_KIND,
+              subject: f.sessionId,
+              payload: {
+                ...itemAt({ key: `item-${n}`, seq: n, turnEpoch: 1 }),
+                item: { kind: 'complete', item: written(n) },
+              },
+            })
+          await f.store.database.jobs.schedule({
+            workspace: f.store.workspaceId,
+            kind: CHAT_COPY_RUNTIME_ITEMS.kind,
+            key: '',
+            lane: 'worker',
+            dueAt: Date.now() + 3_600_000,
+            payloadJson: null,
+          })
+          const daemon = daemonAfter(f, undefined)
+          for (let n = 1; n <= 12; n++) daemon.writes(n, false)
+          const adopting = daemon.adopt()
+          // The agent goes on while the daemon asks.
+          daemon.writes(13, true)
+          await adopting
+          daemon.writes(14, true)
+          await daemon.checked()
+          daemon.writes(15, true)
+          await daemon.sent()
+          expect(await f.stored()).toEqual(keys(9, 15))
+          // From then on its own position is enough.
+          await daemon.adopt()
+          expect(daemon.asked()).toBe(1)
+          expect(await f.stored()).toEqual(keys(9, 15))
+        } finally {
+          await f.close()
+        }
+      })
+
+      it('heals a chat 0.5.0-edge.1 froze, though the daemon believes it sent everything', async () => {
+        const f = await updated({
+          components: { transcript: 450135, hook: 80, seq: 1_798_697_400_502 },
+          turnEpoch: 1,
+          closedTurnEpoch: null,
+        })
+        try {
+          await storeSql(f.store).transaction(
+            async () =>
+              await f.store.chatItems.append(
+                f.sessionId,
+                Array.from({ length: 8 }, (_, at) => written(at + 1)),
+              ),
+          )
+          const daemon = daemonAfter(f, written(51))
+          for (let n = 1; n <= 51; n++) daemon.writes(n, false)
+          await daemon.adopt()
+          await daemon.checked()
+          daemon.writes(52, true)
+          await daemon.sent()
+          expect(await f.stored()).toEqual(keys(1, 52))
+        } finally {
+          await f.close()
+        }
+      })
+    })
+
+    it('knows the same file under another label, and refuses another file', async () => {
+      const f = await updated({
+        // What a 0.4.0 daemon that had reconnected once called the file.
+        segmentId: `${FILE}:after:${'a'.repeat(64)}`,
+        components: { transcript: 450135, hook: 80, seq: 9 },
+        turnEpoch: 3,
+        closedTurnEpoch: 2,
+      })
+      try {
+        const completed = turnEvent({ at: AT, seq: 0, turnEpoch: 3, ev: 'completed' })
+        const on = { transcript: 499072, hook: 1, seq: 10 }
+        expect(
+          await f.outcome('other', f.of(completed, on, segmentOf('/another.jsonl', '8'))),
+        ).toBe('unproven-segment-rotation')
+        // Its items are the session's all the same: what the agent wrote is never lost.
+        expect(
+          await f.outcome(
+            'other-item',
+            f.of(
+              itemAt({ key: 'a', seq: 0, turnEpoch: 3 }),
+              on,
+              segmentOf('/another.jsonl', '8'),
+            ),
+          ),
+        ).toBe('committed')
+        expect(
+          await f.outcome('back', f.of(completed, { ...on, transcript: 1000 }, FILE)),
+        ).toBe('cursor-not-after-checkpoint')
+        // Moved to another folder by the agent: still the same file.
+        expect(await f.outcome('same', f.of(completed, on, segmentOf('/moved.jsonl')))).toBe(
+          'committed',
+        )
+        expect(await f.stored()).toEqual(['a'])
+      } finally {
+        await f.close()
+      }
+    })
   })
 
   it('stores a complete item the terminal-epoch-closed rule refused, and acknowledges it (acceptance 3)', async () => {

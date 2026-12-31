@@ -16,7 +16,10 @@
  *   (an old daemon never asks, so nothing reaches it that it cannot read). The server answers
  *   {@link CHAT_HISTORY_LIST_PAGE} sessions of this machine whose history is not handled yet,
  *   newest first, each with where its source is and the key and seq of its lowest stored item.
- *   `next` asks for the following page.
+ *   `next` asks for the following page. With `newestOf` the same question asks for the other
+ *   end of one chat (POD-9567): the newest item the server stored, from which a daemon that
+ *   cannot know what the server took reads the agent's file on. A server from before that field
+ *   answers without `newest`, which says that it does not know the question.
  * - `chatHistoryResult` → `chatHistoryResultSaved`: what the daemon found, which the machine
  *   role writes to the session row (`sessions.history_state`), or why it keeps failing
  *   (`sessions.history_problem`; only on a link with {@link CAP_CHAT_HISTORY_PROBLEM_V1}).
@@ -99,6 +102,8 @@ export const ChatHistoryListRequestMessage = z.object({
   requestId: RequestId,
   /** The previous page's `next`; absent for the first page. */
   after: z.string().min(1).max(512).optional(),
+  /** Only say which item of this session is the newest stored; no page is wanted. */
+  newestOf: SessionIdField.optional(),
 })
 export type ChatHistoryListRequestMessage = z.infer<typeof ChatHistoryListRequestMessage>
 
@@ -115,6 +120,21 @@ export const ChatHistoryJoin = z.object({
   ts: z.string().min(1).max(64).optional(),
 })
 export type ChatHistoryJoin = z.infer<typeof ChatHistoryJoin>
+
+/** The place of a stored item in its source: what the daemon's read-on starts after. */
+export const ChatItemPlace = z.object({
+  key: z.string().min(1).max(512),
+  cursor: z.string().min(1).max(2048).optional(),
+  /** Finds it in a source that names it differently (`itemFingerprint` of the read-on). */
+  fingerprint: z.string().min(1).max(512),
+  /** The item's own time (ISO 8601), when it has one. */
+  ts: z.string().min(1).max(64).optional(),
+})
+export type ChatItemPlace = z.infer<typeof ChatItemPlace>
+
+/** The `after` of a question that wants no page: behind the oldest session there can be, so a
+ *  server that does not know `newestOf` reads none either. */
+export const CHAT_HISTORY_NO_PAGE = 'WyIwMDAxLTAxLTAxVDAwOjAwOjAwLjAwMFoiLCIiXQ' as const
 
 /** One session of a list page, with what the daemon needs to find its source. */
 export const ChatHistorySession = z.object({
@@ -145,6 +165,8 @@ export const ChatHistoryListMessage = z.object({
     .nonnegative()
     .max(24 * 60 * 60 * 1000)
     .optional(),
+  /** The answer to `newestOf`; without a place nothing of the session is stored. */
+  newest: z.object({ place: ChatItemPlace.optional() }).optional(),
   reason: z.string().max(2000).optional(),
 })
 export type ChatHistoryListMessage = z.infer<typeof ChatHistoryListMessage>

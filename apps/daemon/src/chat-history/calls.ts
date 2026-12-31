@@ -7,13 +7,14 @@
  */
 import { randomUUID } from 'node:crypto'
 import type { SessionId } from '@podium/model'
-import type {
-  ChatHistoryListMessage,
-  ChatHistoryProblem,
-  ChatHistoryResultSavedMessage,
-  ChatHistoryState,
-  DaemonMessage,
-  MachineUploadTokenMessage,
+import {
+  CHAT_HISTORY_NO_PAGE,
+  type ChatHistoryListMessage,
+  type ChatHistoryProblem,
+  type ChatHistoryResultSavedMessage,
+  type ChatHistoryState,
+  type DaemonMessage,
+  type MachineUploadTokenMessage,
 } from '@podium/protocol/daemon'
 
 type Answer = MachineUploadTokenMessage | ChatHistoryListMessage | ChatHistoryResultSavedMessage
@@ -60,6 +61,28 @@ export class ChatHistoryCalls {
       'chatHistoryList',
       signal,
     ) as Promise<ChatHistoryListMessage>
+  }
+
+  /**
+   * The newest item the server stored of a session (POD-9567): undefined from a server that does
+   * not know the question. Rejects when it could not answer it.
+   */
+  async newestOf(
+    sessionId: SessionId,
+    signal?: AbortSignal,
+  ): Promise<ChatHistoryListMessage['newest']> {
+    const answer = (await this.ask(
+      {
+        type: 'chatHistoryListRequest',
+        requestId: this.id(),
+        after: CHAT_HISTORY_NO_PAGE,
+        newestOf: sessionId,
+      },
+      'chatHistoryList',
+      signal,
+    )) as ChatHistoryListMessage
+    if (!answer.ok) throw new Error(answer.reason ?? 'the server could not answer')
+    return answer.newest
   }
 
   result(

@@ -1,0 +1,1 @@
+ALTER TABLE `item_positions` ADD `server_checked` integer DEFAULT 0 NOT NULL;

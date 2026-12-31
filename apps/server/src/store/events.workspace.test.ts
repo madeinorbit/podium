@@ -122,7 +122,7 @@ describe('the events repository reads only its own workspace', () => {
         tag,
       )
       // The same session, each workspace's own failure: A's in turn 1, B's in turn 2.
-      expect(await ev.hasCausalTurnFailure(sid(1), 1)).toBe(true)
+      expect(await ev.hasCausalTurnFailure(sid(1), 1)).toBe(tag === 'a')
       expect(await ev.hasCausalTurnFailure(sid(1), 2)).toBe(tag === 'b')
       const after = await ev.listRuntimeEventsAfter(0)
       expect(after.map((r) => r.id)).toEqual(seeded[tag].events.slice(2))

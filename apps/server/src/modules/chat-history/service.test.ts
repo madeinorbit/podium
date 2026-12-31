@@ -14,6 +14,7 @@ import {
   type SessionId,
   type TranscriptItem,
 } from '@podium/model'
+import { CHAT_HISTORY_NO_PAGE } from '@podium/protocol/daemon'
 import { type ChatPackRow, encodeChatPack } from '@podium/runtime/chat-pack'
 import { fixtureCommitWriter, fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
@@ -383,5 +384,48 @@ describe('chat history service', () => {
     await report(elsewhere, 'not-sent')
     expect(await stored(s)).toEqual(['done', undefined])
     expect(await stored(elsewhere)).toEqual([undefined, undefined])
+  })
+})
+
+describe('where a session’s chat stands (POD-9567)', () => {
+  const ask = (service: ChatHistoryService, newestOf: SessionId, machineId = MACHINE) =>
+    service.list(machineId, {
+      type: 'chatHistoryListRequest',
+      requestId: 'q',
+      after: CHAT_HISTORY_NO_PAGE,
+      newestOf,
+    })
+
+  it('names the newest stored item, for the session’s own machine only', async () => {
+    const { store, service } = await fixture()
+    const id = await session(store, 'stands', 1, { status: 'live' })
+    const answer = { type: 'chatHistoryList', requestId: 'q', ok: true, sessions: [] }
+    expect(await ask(service, id)).toEqual({ ...answer, newest: {} })
+    await storeSql(store).transaction(
+      async () =>
+        await store.chatItems.append(id, [
+          item('one', at(1)),
+          { ...item('two', at(2)), cursor: 'c:2' },
+        ]),
+    )
+    expect(await ask(service, id)).toEqual({
+      ...answer,
+      newest: { place: { key: 'two', cursor: 'c:2', ...content('two', at(2)) } },
+    })
+    expect(await ask(service, id, asMachineId('another'))).toMatchObject({ ok: false })
+    expect(await ask(service, asSessionId('nobody'))).toMatchObject({ ok: false })
+  })
+
+  it('a server that does not know the question reads no page for it either', async () => {
+    const { store, service } = await fixture()
+    await session(store, 'listed', 1)
+    // What such a server sees: the request without the field it drops.
+    expect(
+      await service.list(MACHINE, {
+        type: 'chatHistoryListRequest',
+        requestId: 'q',
+        after: CHAT_HISTORY_NO_PAGE,
+      }),
+    ).toEqual({ type: 'chatHistoryList', requestId: 'q', ok: true, sessions: [] })
   })
 })

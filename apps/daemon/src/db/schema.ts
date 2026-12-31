@@ -378,6 +378,12 @@ export const itemPositions = sqliteTable('item_positions', {
    * records no id for a message or a thought).
    */
   itemFingerprint: text('item_fingerprint'),
+  /**
+   * 1 once the session was read on from the server's own newest item, or when it began under this
+   * daemon (POD-9567). Until then the position says only what was sent, and the daemon asks the
+   * server first: 0.5.0-edge.1 moved it past items the server had refused.
+   */
+  serverChecked: integer('server_checked').notNull().default(0),
   /** Milliseconds since the epoch of the last write of this row. */
   updatedAt: integer('updated_at').notNull(),
 })

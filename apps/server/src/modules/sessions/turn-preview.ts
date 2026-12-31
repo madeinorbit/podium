@@ -89,6 +89,8 @@ interface ParkedText {
 type TextDelta = Extract<Extract<RuntimeEvent, { t: 'item' }>['item'], { kind: 'delta' }>
 
 interface SessionPreview {
+  /** The daemon process whose turns are counted here: another one may count from the start. */
+  generation: number
   turnEpoch: number
   /** The newest epoch whose start the gate accepted (POD-6280), or -1. */
   admitted: number
@@ -140,6 +142,15 @@ export class TurnPreviewAccumulator {
    * plane would show previews that never went away.
    */
   record(sessionId: SessionId, event: RuntimeEvent): void | Promise<void> {
+    const held = this.sessions.get(sessionId)
+    if (held && event.observerGeneration > held.generation) this.forget(sessionId)
+    const folded = this.fold(sessionId, event)
+    const state = this.sessions.get(sessionId)
+    if (state) state.generation = Math.max(state.generation, event.observerGeneration)
+    return folded
+  }
+
+  private fold(sessionId: SessionId, event: RuntimeEvent): void | Promise<void> {
     if (event.t === 'turn') {
       if (event.ev.ev === 'completed' || event.ev.ev === 'failed') this.fence(sessionId, event)
       else if (event.ev.ev === 'started') this.admit(sessionId, event.turnEpoch)
@@ -483,6 +494,7 @@ const textOf = (row: TurnPreviewItem | undefined): string => (isTextRow(row) ? r
 
 /** A session the accumulator has seen nothing of: no turn admitted, none fenced. */
 const blankState = (): SessionPreview => ({
+  generation: -1,
   turnEpoch: -1,
   admitted: -1,
   seq: 0,

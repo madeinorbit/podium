@@ -1,7 +1,7 @@
 /**
  * THE MACHINE ROLE'S SIDE OF THE HISTORY BACKFILL (POD-9060; design POD-9047).
  *
- * A daemon asks, over its link, for three things; each is answered from the database (and, for
+ * A daemon asks, over its link, for four things; each is answered from the database (and, for
  * a packed session, its lowest pack file), and nothing is held between two frames:
  *
  * - an upload token (`machineUploadTokenRequest`), signed with the workspace's key;
@@ -13,6 +13,7 @@
  *   finished, no page is served: a history range numbered now could meet the rows it copies.
  *   While the person keeps transcripts off the server (`copies.ts`), no session is named: what is
  *   not handled stays on its machine and is read from there (`older-on-machine.ts`);
+ * - the newest stored item of one session (the same request with `newestOf`, POD-9567);
  * - what became of one session (`chatHistoryResult`), written to `sessions.history_state` once,
  *   only for a session of that machine. The column is part of the synced session record, so the
  *   write is a ledger commit on the daemon's writer (`sessions.daemon`): the commit drains the
@@ -40,6 +41,7 @@ import {
   type ChatHistoryResultMessage,
   type ChatHistoryResultSavedMessage,
   type ChatHistorySession,
+  type ChatItemPlace,
   type MachineUploadTokenMessage,
   type MachineUploadTokenRequestMessage,
 } from '@podium/protocol/daemon'
@@ -47,6 +49,7 @@ import { chatPackSha256, decodeChatPackWithHeader } from '@podium/runtime/chat-p
 import type { LedgerWriter } from '@podium/sync'
 import type { SessionStore } from '../../store'
 import type { ChatHistoryCandidate, ChatHistoryCursor } from '../../store/chat-history'
+import { chatItemKey } from '../../store/chat-items'
 import { scheduleJob } from '../jobs/schedule'
 import { CHAT_COPY_RUNTIME_ITEMS } from '../sessions/chat-copy'
 import { keepsTranscriptCopies } from './copies'
@@ -61,13 +64,27 @@ export const CHAT_HISTORY_COPY_WAIT_MS = 10 * 60 * 1000
 /** A pass of a machine's backfill reports many sessions: the fill from the raw copy starts after. */
 const CHAT_HISTORY_FROM_COPY_DELAY_MS = 60 * 1000
 
+/** How many of a session's newest events are looked through for its newest item (see newestOf):
+ *  a few first, since a machine asks for every session it holds right after an update. */
+const NEWEST_ITEM_EVENTS = [32, 512]
+/** The longest cursor the answer names; the key finds the item without it. */
+const CURSOR_MAX = 2048
+
 /** Session states with a process: a running session with no stored item is left out. */
 const RUNNING = new Set(['starting', 'live'])
 
 export interface ChatHistoryServiceDeps {
   readonly store: Pick<
     SessionStore,
-    'chatHistory' | 'conversations' | 'database' | 'secrets' | 'settings' | 'workspaceId'
+    | 'chatHistory'
+    | 'chatItems'
+    | 'conversations'
+    | 'database'
+    | 'events'
+    | 'secrets'
+    | 'sessions'
+    | 'settings'
+    | 'workspaceId'
   >
   /**
    * The writer of a daemon's reports about its sessions (`sessions.daemon`): the result's row
@@ -98,6 +115,18 @@ function parsedItem(body: string | undefined): TranscriptItem | undefined {
 function contentOf(item: TranscriptItem | undefined): Pick<ChatHistoryJoin, 'fingerprint' | 'ts'> {
   if (!item) return {}
   return { fingerprint: itemFingerprint(item), ...(item.ts ? { ts: item.ts } : {}) }
+}
+
+/** Where an item stands in its source, or undefined when nothing names it. */
+function placeOf(item: TranscriptItem): ChatItemPlace | undefined {
+  const keyed = chatItemKey(item)
+  if ('refused' in keyed) return undefined
+  return {
+    key: keyed.key,
+    ...(item.cursor && item.cursor.length <= CURSOR_MAX ? { cursor: item.cursor } : {}),
+    fingerprint: itemFingerprint(item),
+    ...(item.ts ? { ts: item.ts } : {}),
+  }
 }
 
 /** The list cursor as the daemon carries it: opaque to it. */
@@ -179,17 +208,18 @@ export class ChatHistoryService {
     const answer = (
       fields: Omit<ChatHistoryListMessage, 'type' | 'requestId'>,
     ): ChatHistoryListMessage => ({ type: 'chatHistoryList', requestId: msg.requestId, ...fields })
+    if (msg.newestOf !== undefined) {
+      const newest = await this.newestOf(machineId, msg.newestOf as SessionId)
+      return newest
+        ? answer({ ok: true, sessions: [], newest })
+        : answer({ ok: false, sessions: [], reason: 'not a session of this machine' })
+    }
     const after = decodeCursor(msg.after)
     if (after === 'bad') return answer({ ok: false, sessions: [], reason: 'bad cursor' })
     const store = this.deps.store
     if (!(await keepsTranscriptCopies(store)))
       return answer({ ok: true, sessions: [], reason: 'transcripts stay on their machines' })
-    const copying = await store.database.jobs.get(
-      store.workspaceId,
-      CHAT_COPY_RUNTIME_ITEMS.kind,
-      '',
-    )
-    if (copying)
+    if (await this.copying())
       return answer({
         ok: true,
         sessions: [],
@@ -215,6 +245,44 @@ export class ChatHistoryService {
         ? { next: encodeCursor({ createdAt: last.createdAt, id: last.sessionId }) }
         : {}),
     })
+  }
+
+  /**
+   * WHERE A SESSION'S CHAT STANDS HERE (POD-9567): its newest stored item, for a daemon that
+   * cannot know what this server took from the daemon before it. Right after an update from
+   * before the item store, the items still only in the event log are being copied in the
+   * background: until the session has a row of its own, the newest is then read from the log.
+   * Undefined for a session that is not this machine's.
+   */
+  private async newestOf(
+    machineId: MachineId,
+    sessionId: SessionId,
+  ): Promise<NonNullable<ChatHistoryListMessage['newest']> | undefined> {
+    const store = this.deps.store
+    const row = await store.sessions.loadSession(sessionId)
+    if (!row || row.deletedAt || row.machineId !== machineId) return undefined
+    const stored = (await store.chatItems.newest(sessionId, 1)).items.at(-1)
+    let newest = stored?.item
+    // The copy numbers what it brings from 0 down; a row above is the live path's, and newer.
+    if ((stored === undefined || stored.seq < 1) && (await this.copying()))
+      for (const events of NEWEST_ITEM_EVENTS) {
+        const logged = (await store.events.listRuntimeEvents(sessionId, events))
+          .flatMap((event) =>
+            event.t === 'item' && event.item.kind === 'complete' ? [event.item.item] : [],
+          )
+          .at(-1)
+        if (!logged) continue
+        newest = logged
+        break
+      }
+    const place = newest && placeOf(newest)
+    return place ? { place } : {}
+  }
+
+  /** The copy of the event log's items into the store (POD-9054) has not finished. */
+  private async copying(): Promise<boolean> {
+    const { database, workspaceId } = this.deps.store
+    return Boolean(await database.jobs.get(workspaceId, CHAT_COPY_RUNTIME_ITEMS.kind, ''))
   }
 
   /** What the daemon needs for one candidate, or undefined to leave it out of this page. */

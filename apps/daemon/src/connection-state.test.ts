@@ -48,7 +48,12 @@ import {
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RawData } from 'ws'
 import { buildReport } from './build-report'
-import { createDaemonConnection as createConnection, describeSocketError } from './connection-state'
+import { ChatHold } from './chat-hold'
+import {
+  createDaemonConnection as createConnection,
+  type DaemonConnectionDeps,
+  describeSocketError,
+} from './connection-state'
 import type { DaemonOptions, ReconnectTimers } from './daemon-options'
 import { releaseTestReportStores, testReportStore } from './fixtures/report-store'
 import { loadIdentity } from './identity'
@@ -2879,7 +2884,7 @@ describe('the accepted outcome on the daemon link (POD-4886)', () => {
     sessionId: asSessionId('s'),
     event: { ...envelope, t: 'delivery', rowId: 'row', outcome: 'delivered' },
   }
-  const link = (serverCaps: string[]) => {
+  const link = (serverCaps: string[], chatHold?: DaemonConnectionDeps['chatHold']) => {
     const delivered: DaemonMessage[] = []
     let hello: PeerHello | undefined
     const outbox = createRuntimeEventOutbox(testReportStore(temp()))
@@ -2910,6 +2915,7 @@ describe('the accepted outcome on the daemon link (POD-4886)', () => {
       sendApplicationFrame: vi.fn(() => true),
       queueDrainOutbox: createQueueDrainOutbox(testReportStore(temp())),
       runtimeEventOutbox: outbox,
+      ...(chatHold ? { chatHold } : {}),
       onConnected: vi.fn(),
       onTerminal: vi.fn(),
     })
@@ -2934,6 +2940,68 @@ describe('the accepted outcome on the daemon link (POD-4886)', () => {
     expect(l.conn.acceptsChatHistoryProblems()).toBe(true)
     await l.conn.close()
     expect(l.conn.acceptsChatHistoryProblems()).toBe(false)
+  })
+
+  it('keeps a chat’s messages off the link while the server is asked, then sends them in order (POD-9567)', async () => {
+    const s = asSessionId('s')
+    const item = (deliveryId: string): Extract<DaemonMessage, { type: 'runtimeEvent' }> => ({
+      type: 'runtimeEvent',
+      deliveryId,
+      sessionId: s,
+      event: {
+        ...envelope,
+        t: 'item',
+        item: { kind: 'complete', item: { id: deliveryId, role: 'assistant', text: '' } },
+      },
+    })
+    const hold = new ChatHold({
+      checked: () => false,
+      released: () => l.conn.sendReleasedEvents(),
+      replaced: () => {},
+    })
+    const l = link([CAP_CHAT_HISTORY_PROBLEM_V1], hold)
+    l.outbox.enqueue({ ...item('before-the-link'), deliveryId: 'before-the-link' })
+    await l.conn.start()
+    hold.ask(s)
+    l.conn.send(item('live'))
+    // Everything that is not a message of the chat goes at once.
+    l.conn.send(settled)
+    expect(l.delivered).toEqual([settled])
+    hold.release(s)
+    l.conn.send(item('right-after'))
+    await vi.waitFor(() => expect(l.delivered).toHaveLength(4))
+    expect(
+      l.delivered.map((frame) => (frame.type === 'runtimeEvent' ? frame.deliveryId : frame.type)),
+    ).toEqual(['settled', 'before-the-link', 'live', 'right-after'])
+    await l.conn.close()
+  })
+
+  it('holds nothing for a server that never heard of the older-chats list (POD-9567)', async () => {
+    const released = vi.fn()
+    const hold = new ChatHold({ checked: () => false, released, replaced: () => {} })
+    const l = link([], hold)
+    const item = (deliveryId: string) => ({
+      type: 'runtimeEvent' as const,
+      deliveryId,
+      sessionId: asSessionId('s'),
+      event: {
+        ...envelope,
+        t: 'item' as const,
+        item: {
+          kind: 'complete' as const,
+          item: { id: deliveryId, role: 'assistant' as const, text: '' },
+        },
+      },
+    })
+    l.outbox.enqueue(item('before-the-link'))
+    await l.conn.start()
+    hold.ask(asSessionId('s'))
+    l.conn.send(item('live'))
+    expect(
+      l.delivered.map((frame) => (frame.type === 'runtimeEvent' ? frame.deliveryId : frame.type)),
+    ).toEqual(['before-the-link', 'live'])
+    expect(released).not.toHaveBeenCalled()
+    await l.conn.close()
   })
 
   it('sends no accepted frame to a server that does not read it, and every frame it sends is one that server parses', async () => {

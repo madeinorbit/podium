@@ -92,6 +92,7 @@ import {
 } from '@podium/runtime/workspace-target'
 import WebSocket, { type RawData } from 'ws'
 import { deliveryCaps, settingsCaps } from './build-report'
+import type { ChatHold } from './chat-hold'
 import type { DaemonOptions, ReconnectTimers } from './daemon-options'
 import { savePairingToken, savePinnedUpdatePubkey } from './identity'
 import { createItemHold } from './item-hold'
@@ -260,6 +261,8 @@ export interface DaemonConnectionDeps {
    * snapshot of its open items behind the events that came before them.
    */
   readonly onRuntimeEventsReplayed?: () => void
+  /** Messages of a chat that wait for older ones the server is missing (`chat-hold.ts`). */
+  readonly chatHold?: Pick<ChatHold, 'linkUp' | 'linkDown' | 'keeps' | 'letGo'>
   /** Finished chat items started or stopped waiting for a newer server (`item-hold.ts`). */
   readonly onItemsHeld?: (holding: boolean) => void
   readonly openSocket?: (url: string) => SocketLike
@@ -340,6 +343,8 @@ export interface DaemonConnection {
   activateEndpoint(transferId: string): void
   acknowledgeQueueDrainReport(reportId: string): void
   acknowledgeRuntimeEvent(deliveryId: string): void
+  /** Send the messages the chat hold let go (`chat-hold.ts`). */
+  sendReleasedEvents(): void
   close(): Promise<void>
 }
 
@@ -435,6 +440,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
   let acknowledgementDeadline: { generation: number; handle: unknown } | undefined
   let queueDrainRetryTimer: unknown | undefined
   let runtimeEventRetryTimer: unknown | undefined
+  let releaseTimer: unknown | undefined
   let runtimeEventRetryMs = RUNTIME_EVENT_RETRY_MIN_MS
   /** Retry ticks fired on this link; each send records the tick it went out in. */
   let runtimeEventRetryTick = 0
@@ -472,6 +478,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     if (!linkEstablished) return
     linkEstablished = false
     try {
+      deps.chatHold?.linkDown()
       deps.onLinkLost?.()
     } catch (err) {
       log.warn('link-loss cleanup failed', { err })
@@ -727,7 +734,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       deps.runtimeEventOutbox.acknowledge(event.deliveryId)
       return false
     }
-    if (itemHold.keeps(event)) return false
+    if (itemHold.keeps(event) || deps.chatHold?.keeps(event)) return false
     sendConnected(event)
     runtimeEventSentAtTick.set(event.deliveryId, runtimeEventRetryTick)
     return true
@@ -740,6 +747,20 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     runtimeEventRetryMs = RUNTIME_EVENT_RETRY_MIN_MS
     for (const event of deps.runtimeEventOutbox.pending()) sendRuntimeEvent(event)
     scheduleRuntimeEventRetry()
+  }
+
+  /** Messages of a chat may go that waited (`chat-hold.ts`): send what never went out. */
+  const sendReleased = (): void => {
+    if (state !== 'connected' || releaseTimer !== undefined) return
+    // Several sessions are released together after an update: one read of the outbox for all.
+    releaseTimer = timers.setTimeout(() => {
+      releaseTimer = undefined
+      if (state !== 'connected') return
+      deps.chatHold?.letGo()
+      for (const event of deps.runtimeEventOutbox.pending())
+        if (!runtimeEventSentAtTick.has(event.deliveryId)) sendRuntimeEvent(event)
+      scheduleRuntimeEventRetry()
+    }, 0)
   }
 
   /** A retry tick: resend only events sent before the previous tick. */
@@ -1169,6 +1190,9 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     linkUpAt = clock()
     acceptedCaps = new Set(caps)
     itemHold.linked(serverWire)
+    // Only a server that knows the older-chats list can be asked where a chat stands. One from
+    // before it (0.4.0, updated after its machines) would never answer: nothing waits for it.
+    if (acceptedCaps.has(CAP_CHAT_HISTORY_PROBLEM_V1)) deps.chatHold?.linkUp()
     const recoveredAfterMs =
       reconnectBackoffMs === RECONNECT_MIN_MS ? undefined : reconnectBackoffMs
     // READ BEFORE THEY ARE CLEARED. Both of these describe the outage that just
@@ -2089,6 +2113,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       deps.queueDrainOutbox.acknowledge(reportId)
       if (deps.queueDrainOutbox.pending().length === 0) stopQueueDrainRetry()
     },
+    sendReleasedEvents: sendReleased,
     acknowledgeRuntimeEvent(deliveryId) {
       deps.runtimeEventOutbox.acknowledge(deliveryId)
       runtimeEventSentAtTick.delete(deliveryId)

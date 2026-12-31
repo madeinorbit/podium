@@ -69,12 +69,20 @@
         ],
         "next": "next",
         "waitMs": 1,
+        "newest": {
+          "place": {
+            "key": "newest.place.key",
+            "cursor": "newest.place.cursor",
+            "fingerprint": "newest.place.fingerprint",
+            "ts": "newest.place.ts"
+          }
+        },
         "reason": "reason"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"chatHistoryList\",\"requestId\":\"requestId\",\"ok\":true,\"sessions\":[{\"sessionId\":\"sessions[0].sessionId\",\"agentKind\":\"claude-code\",\"cwd\":\"sessions[0].cwd\",\"resume\":{\"kind\":\"sessions[0].resume.kind\",\"value\":\"sessions[0].resume.value\"},\"pathHint\":\"sessions[0].pathHint\",\"join\":{\"key\":\"sessions[0].join.key\",\"seq\":1,\"fingerprint\":\"sessions[0].join.fingerprint\",\"ts\":\"sessions[0].join.ts\"}}],\"next\":\"next\",\"waitMs\":1,\"reason\":\"reason\"}"
+      "encoded": "{\"type\":\"chatHistoryList\",\"requestId\":\"requestId\",\"ok\":true,\"sessions\":[{\"sessionId\":\"sessions[0].sessionId\",\"agentKind\":\"claude-code\",\"cwd\":\"sessions[0].cwd\",\"resume\":{\"kind\":\"sessions[0].resume.kind\",\"value\":\"sessions[0].resume.value\"},\"pathHint\":\"sessions[0].pathHint\",\"join\":{\"key\":\"sessions[0].join.key\",\"seq\":1,\"fingerprint\":\"sessions[0].join.fingerprint\",\"ts\":\"sessions[0].join.ts\"}}],\"next\":\"next\",\"waitMs\":1,\"newest\":{\"place\":{\"key\":\"newest.place.key\",\"cursor\":\"newest.place.cursor\",\"fingerprint\":\"newest.place.fingerprint\",\"ts\":\"newest.place.ts\"}},\"reason\":\"reason\"}"
     },
     {
       "schema": "ChatHistoryListRequestMessage",
@@ -94,12 +102,13 @@
       "wire": {
         "type": "chatHistoryListRequest",
         "requestId": "requestId",
-        "after": "after"
+        "after": "after",
+        "newestOf": "newestOf"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"chatHistoryListRequest\",\"requestId\":\"requestId\",\"after\":\"after\"}"
+      "encoded": "{\"type\":\"chatHistoryListRequest\",\"requestId\":\"requestId\",\"after\":\"after\",\"newestOf\":\"newestOf\"}"
     },
     {
       "schema": "ChatHistoryProblem",
@@ -242,6 +251,32 @@
       "parseChanged": {},
       "parseDropped": {},
       "encoded": "\"done\""
+    },
+    {
+      "schema": "ChatItemPlace",
+      "variant": "minimal",
+      "wire": {
+        "key": "key",
+        "fingerprint": "fingerprint"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"key\":\"key\",\"fingerprint\":\"fingerprint\"}"
+    },
+    {
+      "schema": "ChatItemPlace",
+      "variant": "full",
+      "wire": {
+        "key": "key",
+        "cursor": "cursor",
+        "fingerprint": "fingerprint",
+        "ts": "ts"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"key\":\"key\",\"cursor\":\"cursor\",\"fingerprint\":\"fingerprint\",\"ts\":\"ts\"}"
     },
     {
       "schema": "MachineUploadTokenMessage",

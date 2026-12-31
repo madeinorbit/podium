@@ -485,6 +485,22 @@ describe('turn preview — replay and teardown', () => {
   })
 })
 
+describe('turn preview — a daemon that counts its turns again (POD-9567)', () => {
+  it('shows the new count’s first turn, though the old count had closed a higher one', () => {
+    const w = world()
+    const of = (generation: number, event: RuntimeEvent) =>
+      ({ ...event, observerGeneration: generation }) as RuntimeEvent
+    w.fold.record(SESSION, of(1, turnStart(57)))
+    w.fold.record(SESSION, of(1, delta(57, 'a', 'old')))
+    w.fold.record(SESSION, of(2, turnStart(1)))
+    // What the replaced daemon was writing is gone from the screen.
+    expect(w.sent.at(-1)).toMatchObject({ done: true, items: [] })
+    w.tick(1000)
+    w.fold.record(SESSION, of(2, delta(1, 'b', 'new')))
+    expect(w.sent.at(-1)).toMatchObject({ turnEpoch: 1, items: [{ itemId: 'b', text: 'new' }] })
+  })
+})
+
 describe('turn preview — a thought being written (POD-9068)', () => {
   beforeEach(() => {
     seq = 0
