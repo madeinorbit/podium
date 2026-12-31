@@ -12,8 +12,8 @@
  * lower than the server's checkpoint and every event of a working session was refused.
  */
 import type { ProviderCursor } from '@podium/protocol'
-import { parseClaudeTranscriptSegmentId } from '../adapters/claude-code/state-provider'
-import { compareProviderCursor } from '../observer'
+import { parseClaudeTranscriptSegmentId } from './adapters/claude-code/state-provider'
+import { compareProviderCursor } from './observer'
 
 /**
  * The components that are byte offsets in the agent's own file: Claude's, Codex's and Grok's.
