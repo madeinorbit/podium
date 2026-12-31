@@ -29,6 +29,10 @@ export interface RowTurn {
   readonly turn?: string
   /** Typed into that turn, and not recorded in it yet: the next turn may still be the row's. */
   readonly provisional?: true
+  /** Typed completely: the agent holds the message, or has it in its conversation. */
+  readonly taken?: true
+  /** The agent has the message in its conversation: it runs, or ran. */
+  readonly recorded?: true
   /** The row ended without reaching the agent: no turn of it will open. */
   readonly neverRan?: true
 }
@@ -39,6 +43,8 @@ interface Entry {
   turn?: string
   /** The turn is certain: no later one takes its place. */
   fixed: boolean
+  taken?: true
+  recorded?: true
   neverRan?: true
 }
 
@@ -100,6 +106,8 @@ export function createRowTurns(deps: RowTurnsDeps): RowTurns {
       return {
         ...(entry.turn !== undefined ? { turn: entry.turn } : {}),
         ...(entry.turn !== undefined && !entry.fixed ? { provisional: true } : {}),
+        ...(entry.taken ? { taken: true } : {}),
+        ...(entry.recorded ? { recorded: true } : {}),
         ...(entry.neverRan ? { neverRan: true } : {}),
       }
     },
@@ -124,7 +132,9 @@ export function createRowTurns(deps: RowTurnsDeps): RowTurns {
           journal.record(outcome)
           const entry = sessions.get(sessionId)?.get(outcome.rowId)
           if (!entry) return
+          entry.taken = true
           if (outcome.outcome === 'accepted') return
+          if (outcome.outcome === 'delivered') entry.recorded = true
           const mayHaveRun =
             outcome.outcome === 'delivered' ||
             (outcome.outcome === 'failed' && outcome.cause === 'unconfirmed')

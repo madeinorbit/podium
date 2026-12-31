@@ -145,6 +145,7 @@ function daemon(
       return 'typed'
     },
     processCheckMs: opts.processCheckMs ?? 20,
+    quietMs: 60,
   })
   kinds.register('session.interrupt', {
     ...command,
@@ -491,6 +492,97 @@ describe('the session.interrupt machine command on the daemon', () => {
       d.state.restore(SESSION, idleAfter(T1, T2))
       await d.runner.idle()
       expect(d.store.get('effect:eff_1')?.result).toEqual({ ended: 'stopped' })
+    })
+
+    /** A second message waits in the agent's own queue while turn T0 runs (POD-9609). */
+    describe('it waits in the queue of the agent itself', () => {
+      const held = { t: 'delivery', rowId: ROW, outcome: 'accepted', held: 'memory' } as const
+      const recorded = { t: 'delivery', rowId: ROW, outcome: 'delivered' } as const
+      const waiting = async () => {
+        const d = daemon()
+        d.state.restore(SESSION, working(T0))
+        d.journal.start(ROW)
+        d.journal.record(held)
+        d.runner.onCommand(stop(d, 1, { turn: T0, rowId: ROW, queued: true }))
+        await until(() => d.interrupt.mock.calls.length === 1)
+        return d
+      }
+      const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+      it('its turn follows with no pause in the state: that is stopped too', async () => {
+        const d = await waiting()
+        // Claude: the first turn is cut and the message starts 10 ms later; the state stays
+        // `working` under the first turn's marker, and only the message's record tells.
+        await pause(10)
+        d.journal.record(recorded)
+        await until(() => d.interrupt.mock.calls.length === 2)
+        d.state.restore(SESSION, {
+          ...idleAfter(T0, T1),
+          idle: { kind: 'interrupted' },
+        } as AgentRuntimeState)
+        await d.runner.idle()
+        expect(d.interrupt).toHaveBeenCalledTimes(2)
+        expect(d.store.get('effect:eff_1')?.result).toEqual({ ended: 'stopped' })
+      })
+
+      it('it is still being typed at the press: no key between its bytes, then both turns stop', async () => {
+        const d = daemon()
+        d.state.restore(SESSION, working(T0))
+        d.cancelDelivery = typing()
+        d.runner.onCommand(stop(d, 1, { turn: T0, rowId: ROW, queued: true }))
+        await until(() => (d.cancelDelivery?.mock.calls.length ?? 0) > 0)
+        d.journal.start(ROW)
+        await pause(120)
+        expect(d.interrupt).not.toHaveBeenCalled()
+        d.journal.record(held)
+        await until(() => d.interrupt.mock.calls.length === 1)
+        d.state.restore(SESSION, idleAfter(T0, T1))
+        await pause(100)
+        d.state.restore(SESSION, working(T1))
+        d.journal.record(recorded)
+        await until(() => d.interrupt.mock.calls.length === 2)
+        d.state.restore(SESSION, {
+          ...idleAfter(T1, T2),
+          idle: { kind: 'interrupted' },
+        } as AgentRuntimeState)
+        await d.runner.idle()
+        expect(d.store.get('effect:eff_1')?.result).toEqual({ ended: 'stopped' })
+      })
+
+      it('its turn follows 10 ms after the end of the first: that is stopped too', async () => {
+        const d = await waiting()
+        d.state.restore(SESSION, idleAfter(T0, T1))
+        await pause(10)
+        d.state.restore(SESSION, working(T1))
+        d.journal.record(recorded)
+        await until(() => d.interrupt.mock.calls.length === 2)
+        d.state.restore(SESSION, {
+          ...idleAfter(T1, T2),
+          idle: { kind: 'interrupted' },
+        } as AgentRuntimeState)
+        await d.runner.idle()
+        expect(d.store.get('effect:eff_1')?.result).toEqual({ ended: 'stopped' })
+      })
+
+      it('it was answered to its end all the same: `already`, for nothing stopped it', async () => {
+        const d = await waiting()
+        d.state.restore(SESSION, { ...idleAfter(T0, T1), idle: { kind: 'done' } } as never)
+        await d.runner.idle()
+        expect(d.interrupt).toHaveBeenCalledTimes(1)
+        expect(d.store.get('effect:eff_1')?.result).toEqual({ ended: 'already' })
+      })
+
+      it('the running turn had taken it in: one stop ends both', async () => {
+        const d = await waiting()
+        d.state.restore(SESSION, {
+          ...idleAfter(T0, T1),
+          idle: { kind: 'interrupted' },
+        } as AgentRuntimeState)
+        d.journal.record(recorded)
+        await d.runner.idle()
+        expect(d.interrupt).toHaveBeenCalledTimes(1)
+        expect(d.store.get('effect:eff_1')?.result).toEqual({ ended: 'stopped' })
+      })
     })
 
     it('typed, but its turn never opens: `deadline`, never `stopped`', async () => {

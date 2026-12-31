@@ -23,6 +23,10 @@
  * - the named turn, if it still runs, is stopped as ever;
  * - a message not typed yet is withdrawn from the delivery queue: `stopped`;
  * - a message being typed is never cut off half-way: its turn is waited for, then stopped;
+ * - a message being typed into the running turn, or waiting in the agent's own queue, cannot be
+ *   withdrawn: the agent runs it 10 to 20 ms after that turn was cut. Both are stopped (POD-9609,
+ *   `stopWithWaiting`), once the message is typed: a stop key pressed between its bytes is lost and
+ *   garbles it;
  * - the message's turn is stopped if it runs. Any other turn (one the agent started itself, another
  *   person's message) is left alone: `already`.
  *
@@ -54,6 +58,14 @@ const log = createLogger('daemon:session-interrupt')
 /** How often the wait checks that the session's process is still there. */
 export const SESSION_INTERRUPT_PROCESS_CHECK_MS = 500
 
+/** How long no turn may run after the agent recorded a message before its work is over. */
+export const SESSION_INTERRUPT_QUIET_MS = 1_500
+/** The same for a message it has not recorded: that many times longer, since it may still come. */
+const UNRECORDED_QUIET_FACTOR = 4
+/** The longest a stop waits for a message to be typed (0.4 s, measured), and how often it looks. */
+const TYPING_MAX_MS = 3_000
+const TYPING_CHECK_MS = 50
+
 export interface SessionInterruptCommandDeps {
   /** The driver handle holding the session; `undefined` once its process is gone. */
   handle(
@@ -71,6 +83,7 @@ export interface SessionInterruptCommandDeps {
   /** Which turn each typed message opened. */
   rowTurns: Pick<RowTurns, 'of'>
   processCheckMs?: number
+  quietMs?: number
 }
 
 const result = (ended: SessionInterruptCommandResult['ended']): SessionInterruptCommandResult => ({
@@ -104,6 +117,7 @@ export function sessionInterruptCommand(
   deps: SessionInterruptCommandDeps,
 ): CommandKindDefinition<SessionInterruptCommandBody> {
   const processCheckMs = deps.processCheckMs ?? SESSION_INTERRUPT_PROCESS_CHECK_MS
+  const quietMs = deps.quietMs ?? SESSION_INTERRUPT_QUIET_MS
 
   /**
    * The turn this daemon last asked each session to stop: a second press finds it over because the
@@ -144,6 +158,7 @@ export function sessionInterruptCommand(
     /** Wait until `check` answers; it looks at every state change and at a slow tick. */
     const waitUntil = async (
       check: () => CommandRunOutcome | 'go-on' | undefined,
+      everyMs = processCheckMs,
     ): Promise<CommandRunOutcome | 'go-on'> =>
       await new Promise((resolve) => {
         let done = false
@@ -166,7 +181,7 @@ export function sessionInterruptCommand(
           }
         }
         const onAbort = () => finish({ state: 'cancelled' })
-        const tick = setInterval(look, processCheckMs)
+        const tick = setInterval(look, everyMs)
         tick.unref?.()
         const timer = setTimeout(() => finish(deadline()), Math.max(0, until - Date.now()))
         timer.unref?.()
@@ -176,8 +191,8 @@ export function sessionInterruptCommand(
         look()
       })
 
-    /** Ask the driver to stop, and wait until `turn` has ended or the process is gone. */
-    const stopTurn = async (turn: string | undefined): Promise<CommandRunOutcome | 'go-on'> => {
+    /** Ask the driver to stop; its refusal, when it refuses. */
+    const ask = async (turn: string | undefined): Promise<CommandRunOutcome | undefined> => {
       const handle = deps.handle(sessionId)
       if (!handle) return refused('not_running')
       if (turn !== undefined) lastAsked.set(sessionId, turn)
@@ -186,10 +201,15 @@ export function sessionInterruptCommand(
       } catch (error) {
         return refused(refusalReason(error))
       }
-      return await waitUntil(() =>
-        turnEnded(deps.state(sessionId), turn) || !deps.handle(sessionId) ? 'go-on' : undefined,
-      )
+      return undefined
     }
+
+    /** Ask the driver to stop, and wait until `turn` has ended or the process is gone. */
+    const stopTurn = async (turn: string | undefined): Promise<CommandRunOutcome | 'go-on'> =>
+      (await ask(turn)) ??
+      (await waitUntil(() =>
+        turnEnded(deps.state(sessionId), turn) || !deps.handle(sessionId) ? 'go-on' : undefined,
+      ))
 
     /** The turn running now, by its marker; `undefined` when none runs or it has no marker. */
     const running = (): string | undefined => {
@@ -199,9 +219,47 @@ export function sessionInterruptCommand(
         : undefined
     }
 
+    /** How the message's work ended: `done` is an answer given to its end, which nothing stopped. */
+    const cutOrDone = (): CommandRunOutcome =>
+      deps.state(sessionId)?.outcome === 'done' ? ALREADY : STOPPED
+
+    /**
+     * Stop the running turn and the one a message on its way into the agent, or in the agent's own
+     * queue, opens right after it.
+     * The state may show no pause between the two (Claude goes from working to working), and then
+     * keeps the first turn's marker. What tells them apart is the message itself: the agent records
+     * it when it starts on it, so once it is recorded a turn still running is the message's. One
+     * check later, so that a turn that took it in and is just ending is not asked twice.
+     */
+    const stopWithWaiting = async (rowId: string, turn: string): Promise<CommandRunOutcome> => {
+      const no = await ask(turn)
+      if (no) return no
+      let quietSince: number | undefined
+      let recordedSince: number | undefined
+      const first = await waitUntil(() => {
+        if (!deps.handle(sessionId)) return STOPPED
+        const at = Date.now()
+        const row = deps.rowTurns.of(sessionId, rowId)
+        if (turnEnded(deps.state(sessionId), undefined)) {
+          quietSince ??= at
+          const settled = row?.recorded || row?.neverRan
+          const quiet = settled ? quietMs : quietMs * UNRECORDED_QUIET_FACTOR
+          return at - quietSince >= quiet ? cutOrDone() : undefined
+        }
+        quietSince = undefined
+        if (!row?.recorded) return undefined
+        recordedSince ??= at
+        return at - recordedSince >= processCheckMs ? 'go-on' : undefined
+      })
+      if (first !== 'go-on') return first
+      const second = await stopTurn(running() ?? turn)
+      return second === 'go-on' ? cutOrDone() : second
+    }
+
     const stopMessage = async (rowId: string): Promise<CommandRunOutcome> => {
       let stopped = false
       let withdrawn = false
+      let typingSince: number | undefined
       for (;;) {
         if (context.signal.aborted) return { state: 'cancelled' }
         const handle = deps.handle(sessionId)
@@ -229,7 +287,13 @@ export function sessionInterruptCommand(
         const target = [named, row?.turn].find(
           (turn) => turn !== undefined && !turnEnded(deps.state(sessionId), turn),
         )
-        if (target !== undefined) {
+        const beingTyped = coming && !row?.taken
+        if (beingTyped) typingSince ??= Date.now()
+        const typing = beingTyped && Date.now() - (typingSince ?? 0) < TYPING_MAX_MS
+        if (target !== undefined && coming && !typing) {
+          return await stopWithWaiting(rowId, now ?? target)
+        }
+        if (target !== undefined && !typing) {
           const outcome = await stopTurn(now ?? target)
           if (outcome !== 'go-on') return outcome
           if (!deps.handle(sessionId)) return STOPPED
@@ -247,11 +311,14 @@ export function sessionInterruptCommand(
         }
         // Being typed, or its session is still starting: look again at the next change or tick.
         let looked = false
-        const waited = await waitUntil(() => {
-          if (looked) return 'go-on'
-          looked = true
-          return undefined
-        })
+        const waited = await waitUntil(
+          () => {
+            if (looked) return 'go-on'
+            looked = true
+            return undefined
+          },
+          typing ? TYPING_CHECK_MS : processCheckMs,
+        )
         if (waited !== 'go-on') return waited
       }
     }
