@@ -36,7 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A stopped session whose folder was deleted** starts again, in the task's worktree or the project folder.
 - **Teams:** members can no longer read the questions of another member's private session, or move that session to a task of their own.
 - **"Open in browser"** shows an artifact in any browser without a sign-in. The link works for 12 to 24 hours, for everyone who has it.
-- **Desktop app:** links, window controls and app updates work again on hosted Podium. Downloads no longer replace Podium with the file.
+- **Desktop app:** downloads no longer replace Podium with the file.
 
 ### Upgrading from 0.4.0
 - **The first start takes longer** (about 45 seconds for a 2 GB database on a small server with an SSD) and needs free disk of about 2.5× `podium.db`; with less, the update stops and 0.4.0 keeps running.
