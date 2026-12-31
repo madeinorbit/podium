@@ -31,24 +31,26 @@ test('Messages dock tab lists ledger rows for the active session', async ({ page
     timeout: 30_000,
   })
 
-  let sessions: { sessionId: string }[] = []
+  // The harness can already have sessions from other cases. Wait until
+  // this specific tab exists on the server before dispatching its message.
+  const active = page.locator('.native-tab-active[data-session]')
+  await expect(active).toBeVisible({ timeout: 30_000 })
+  const sessionId = await active.getAttribute('data-session')
+  if (!sessionId) throw new Error('No active session for the ledger probe')
   await expect
     .poll(
       async () => {
-        sessions = await serverCall(page, 'sessions.list')
-        return sessions.length
+        const sessions: { sessionId: string }[] = await serverCall(page, 'sessions.list')
+        return sessions.some((session) => session.sessionId === sessionId)
       },
       { timeout: 30_000 },
     )
-    .toBeGreaterThan(0)
-  // Address every live session so whichever one the pane shows has traffic.
-  for (const s of sessions) {
-    await serverCall(page, 'messages.send', {
-      to: s.sessionId,
-      body: 'ledger probe — hello from the operator',
-      urgency: 'fyi',
-    })
-  }
+    .toBe(true)
+  await serverCall(page, 'messages.send', {
+    to: sessionId,
+    body: 'ledger probe — hello from the operator',
+    urgency: 'fyi',
+  })
 
   // Open the Messages panel from the right rail.
   await page.getByRole('button', { name: 'Messages', exact: true }).click()
