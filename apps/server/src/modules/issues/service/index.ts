@@ -101,6 +101,7 @@ export type IssueAttentionCapability = Pick<
   | 'setIssueTucked'
   | 'recordIssuePin'
   | 'recordParticipation'
+  | 'recordSent'
   | 'joinIssue'
   | 'dismissAssignment'
   | 'collaborators'

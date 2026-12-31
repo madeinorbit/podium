@@ -10,21 +10,20 @@ import { describe, expect, it } from 'vitest'
 import { messageTestWriter } from '../../test-support/message-writer'
 import { mailHarness } from './characterization-support'
 
-const me = firstAdminMemberId()
-const person = { actor: actorUser(me), onBehalfOf: me }
-
 async function harness() {
   const h = await mailHarness()
+  const me = await firstAdminMemberId(h.store)
+  const person = { actor: actorUser(me), onBehalfOf: me }
   const issue = await h.createIssue({ title: 'work' })
   h.put({ sessionId: asSessionId('s1'), issueId: issue.id, status: 'live' })
   const toSession = { to: { kind: 'session' as const, id: 's1' }, body: 'go on' }
   const state = async () => await h.store.issues.getIssueUserState(me, issue.id)
-  return { h, issue, toSession, state }
+  return { h, me, person, issue, toSession, state }
 }
 
 describe('the last message a person sent to a task', () => {
   it('is recorded for a message to its session, at the message’s own time', async () => {
-    const { h, toSession, state } = await harness()
+    const { h, person, toSession, state } = await harness()
     const { message } = await h.svc.send(
       messageTestWriter(),
       { kind: 'operator', attribution: person },
@@ -34,7 +33,7 @@ describe('the last message a person sent to a task', () => {
   })
 
   it('is recorded for a message to the task itself', async () => {
-    const { h, issue, state } = await harness()
+    const { h, person, issue, state } = await harness()
     await h.svc.send(
       messageTestWriter(),
       { kind: 'operator', attribution: person },
@@ -44,7 +43,7 @@ describe('the last message a person sent to a task', () => {
   })
 
   it('does not count what an agent or an assistant sends for them', async () => {
-    const { h, toSession, state } = await harness()
+    const { h, me, person, toSession, state } = await harness()
     const agent = { actor: actorAgent(asAgentIdentityId('s9')), onBehalfOf: me }
     await h.svc.send(
       messageTestWriter(),
@@ -60,7 +59,7 @@ describe('the last message a person sent to a task', () => {
   })
 
   it('and the markers do not overwrite each other', async () => {
-    const { h, issue, toSession, state } = await harness()
+    const { h, me, person, issue, toSession, state } = await harness()
     const writer = messageTestWriter()
     await h.svc.send(writer, { kind: 'operator', attribution: person }, toSession)
     const sent = (await state())?.lastSentAt

@@ -3563,7 +3563,7 @@ export class IssuesRepository {
     const current =
       (known !== undefined ? known : await this.getIssueUserState(userId, issueId)) ??
       NO_STORED_USER_STATE
-    const pick = <K extends keyof StoredIssueUserState>(key: K) =>
+    const pick = <K extends Exclude<keyof StoredIssueUserState, 'lastSentAt'>>(key: K) =>
       (patch[key] !== undefined ? patch[key] : current[key]) ?? null
     const next = {
       readAt: pick('readAt'),
