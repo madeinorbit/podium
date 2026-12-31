@@ -74,8 +74,16 @@
     <script data-app-start-fallback-script>
       (() => {
         var fallback = document.getElementById('app-start-fallback')
-        window.setTimeout(function () {
-          if (fallback && fallback.isConnected) fallback.hidden = false
+        var latest = Date.now() + 30000
+        // Not while files are still on their way: over a slow connection the first
+        // visit takes longer than this, and a refused file is asked for again
+        // (packages/client-core/src/first-load/repair.js).
+        window.setTimeout(function show() {
+          if (!fallback || !fallback.isConnected) return
+          var repairing = document.documentElement.dataset.firstLoad === 'repairing'
+          var loading = document.readyState !== 'complete' && Date.now() < latest
+          if (repairing || loading) window.setTimeout(show, 500)
+          else fallback.hidden = false
         }, 4000)
       })()
     </script>

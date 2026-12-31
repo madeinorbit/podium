@@ -10,7 +10,9 @@
  *     installations, which breaks `instanceof` inside it (POD-2469);
  *   - a service worker that saves a file without a revision, which Chromium now
  *     and then fails to hand to the page (POD-9221, `dontCacheBustURLsMatching`
- *     in apps/web/vite.config.ts).
+ *     in apps/web/vite.config.ts);
+ *   - a page that asks for so many files at once that a proxy refuses some of
+ *     them, and the app does not start (POD-9570).
  * It sets no size limit and checks no module's placement: the build stopped
  * limiting bundle size in POD-6423.
  *
@@ -92,6 +94,20 @@ if (unrevisioned > 0) {
     `sw.js saves ${unrevisioned} file(s) without a revision. Chromium aborts such a file when ` +
       `the worker collects garbage while it streams, and the app does not start (POD-9221). ` +
       `Keep dontCacheBustURLsMatching in apps/web/vite.config.ts matching nothing.`,
+  )
+}
+
+/** A Cloudflare quick tunnel refuses above 200 at once, for all open pages together. */
+const FIRST_LOAD_FILES = 40
+const firstLoad = readFileSync(join(dist, 'index.html'), 'utf8').match(
+  /<script\b[^>]*\ssrc=|<link\b[^>]*\srel="(?:modulepreload|stylesheet)"/g,
+)
+if ((firstLoad?.length ?? 0) > FIRST_LOAD_FILES) {
+  errors.push(
+    `index.html asks for ${firstLoad?.length} scripts and styles at once, more than ` +
+      `${FIRST_LOAD_FILES}. A Cloudflare quick tunnel refuses requests above 200 at once, and ` +
+      `then the app does not start (POD-9570). Keep codeSplitting in apps/web/vite.config.ts ` +
+      `collecting everything the entry imports.`,
   )
 }
 

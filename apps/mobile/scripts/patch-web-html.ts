@@ -150,6 +150,15 @@ let patched = html.replace(
 )
 if (patched === html) throw new Error('patch-web-html: viewport meta not found in dist/index.html')
 
+// Ahead of every file it repairs: a refused script is asked for again (POD-9570).
+const repair = readFileSync(
+  join(import.meta.dir, '../../../packages/client-core/src/first-load/repair.js'),
+  'utf8',
+)
+const beforeRepair = patched
+patched = patched.replace('<head>', () => `<head>\n    <script>${repair}</script>`)
+if (patched === beforeRepair) throw new Error('patch-web-html: <head> not found in dist/index.html')
+
 const beforeHead = patched
 patched = patched.replace('</head>', `${head}\n  </head>`)
 if (patched === beforeHead) throw new Error('patch-web-html: </head> not found in dist/index.html')

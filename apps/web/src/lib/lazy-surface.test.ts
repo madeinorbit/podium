@@ -56,3 +56,20 @@ it('bounds a failed warmup and allows a later request to retry', async () => {
   expect(await read()).toBe('ready')
   expect(registry.snapshot().unloaded).toBe(0)
 })
+
+it('warms a few surfaces at a time, so a page behind a proxy is not refused', async () => {
+  const registry = new LazySurfaceRegistry()
+  let open = 0
+  let peak = 0
+  for (let count = 0; count < 20; count += 1) {
+    registry.register(async () => {
+      open += 1
+      peak = Math.max(peak, open)
+      await new Promise((resolve) => setTimeout(resolve, 1))
+      open -= 1
+    })
+  }
+  await registry.warm()
+  expect(registry.snapshot().unloaded).toBe(0)
+  expect(peak).toBe(2)
+})

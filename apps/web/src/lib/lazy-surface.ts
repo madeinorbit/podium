@@ -5,6 +5,8 @@ interface Surface {
   loaded: boolean
 }
 
+const WARM_AT_ONCE = 2
+
 /** Lazy declarations register without fetching; idle warming follows new declarations. */
 export class LazySurfaceRegistry {
   private readonly surfaces = new Set<Surface>()
@@ -41,7 +43,14 @@ export class LazySurfaceRegistry {
       for (const surface of batch) attempted.add(surface)
       // Importing a route evaluates its nested lazy declarations. Continue until
       // those imports have also finished, without looping on unavailable code.
-      await Promise.allSettled(batch.map((surface) => surface.load()))
+      // Few at a time: each brings files of its own, and a proxy may refuse
+      // requests when there are too many at once (POD-9570).
+      const work = async (): Promise<void> => {
+        for (let next = batch.shift(); next; next = batch.shift()) {
+          await next.load().catch(() => {})
+        }
+      }
+      await Promise.all(Array.from({ length: WARM_AT_ONCE }, work))
     }
   }
 
