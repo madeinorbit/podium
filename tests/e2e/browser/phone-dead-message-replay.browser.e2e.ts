@@ -94,8 +94,9 @@ test('a send to a deleted session posts once, toasts once, and leaves no queued 
   // commit re-sends before any reply completes.
   let resumeAndSendPosts = 0
   let resumeAndSendRequests = 0
-  // A send is `sessions.sendText` or `sessions.resumeAndSend` on `sync.submit`.
+  // Count both command routes and sync submissions.
   const isSend = (sent: Request) =>
+    /\/trpc\/[^?]*sessions\.(sendText|resumeAndSend)\b/.test(sent.url()) ||
     submittedCommands(sent).some(({ command }) =>
       /^sessions\.(sendText|resumeAndSend)$/.test(command),
     )

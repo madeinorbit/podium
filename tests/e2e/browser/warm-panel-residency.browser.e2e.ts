@@ -19,7 +19,7 @@ interface ResidencySample {
   hubTerminalAttaches: number
   hubTranscriptSubscriptions: number
   heapBytes: number | null
-  afterGc: {
+  afterGc: null | {
     mountedPanels: number
     panelDomNodes: number
     documentDomNodes: number
@@ -85,8 +85,12 @@ async function domSample(page: Page): Promise<Omit<ResidencySample, 'visits' | '
 
 async function sample(page: Page, visits: number): Promise<ResidencySample> {
   await page.waitForTimeout(500)
-  const cdp = await page.context().newCDPSession(page)
   const settled = await domSample(page)
+  // WebKit exposes the DOM counters but no CDP or forced GC.
+  if (page.context().browser()?.browserType().name() !== 'chromium') {
+    return { visits, ...settled, afterGc: null }
+  }
+  const cdp = await page.context().newCDPSession(page)
   const settledHeap = (await cdp.send('Runtime.getHeapUsage')) as { usedSize?: number }
   await cdp.send('HeapProfiler.collectGarbage')
   await page.waitForTimeout(100)
@@ -157,7 +161,7 @@ test('measures warm-panel residency at the required visit counts', async ({ page
   const report = {
     phase,
     measuredAt: new Date().toISOString(),
-    browser: 'chromium-desktop',
+    browser: test.info().project.name,
     viewport: { width: 1440, height: 900 },
     samples,
     warmSwitch: {
