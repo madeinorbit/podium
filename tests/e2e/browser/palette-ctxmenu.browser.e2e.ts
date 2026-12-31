@@ -19,16 +19,16 @@ async function openShell(page: Page): Promise<void> {
 }
 
 async function gotoIssues(page: Page) {
-  await page.locator('button[title="Issues"]').click({ timeout: 15_000 })
-  const board = page.getByRole('region', { name: 'Issues' })
+  await page.getByTestId('topbar-nav-issues').click({ timeout: 15_000 })
+  const board = page.getByRole('region', { name: 'Tasks' })
   await expect(board).toBeVisible({ timeout: 10_000 })
   return board
 }
 
 async function createBacklogIssue(page: Page, title: string): Promise<void> {
-  await page.getByRole('button', { name: 'New Issue', exact: true }).click()
+  await page.getByRole('button', { name: 'New Task', exact: true }).click()
   const dialog = page.getByRole('dialog')
-  await expect(dialog.getByRole('heading', { name: 'New Issue' })).toBeVisible({ timeout: 10_000 })
+  await expect(dialog.getByRole('heading', { name: 'New Task' })).toBeVisible({ timeout: 10_000 })
   await dialog.getByLabel('Title').fill(title)
   const startNow = dialog.getByRole('checkbox', { name: 'Start work now' })
   await startNow.uncheck()
@@ -144,7 +144,7 @@ test('issue context menu: right-click, stage flyout updates the card, escape/out
 
   const column = (name: string) =>
     board
-      .locator('div.w-\\[280px\\]')
+      .getByTestId('issue-column')
       .filter({ has: page.getByRole('heading', { name, exact: true }) })
       .first()
   const card = column('Backlog')

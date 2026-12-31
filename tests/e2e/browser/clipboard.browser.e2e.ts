@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { newSession, openApp, podium } from './_harness'
+import { newSession, openApp } from './_harness'
 
 // Copy OUT of a native terminal pane (#24). Two paths, both must land in the
 // system clipboard:
@@ -101,7 +101,10 @@ test('selection copy still works with NO async Clipboard API (plain-http origins
 
   // This page has no clipboard API by construction — read from a sibling page.
   const reader = await context.newPage()
-  await reader.goto('/health')
+  await reader.route('**/clipboard-reader', (route) =>
+    route.fulfill({ contentType: 'text/html', body: '<title>Reader</title>' }),
+  )
+  await reader.goto('/clipboard-reader')
   await reader.bringToFront()
   await expect
     .poll(async () => reader.evaluate(() => navigator.clipboard.readText()), { timeout: 5_000 })
@@ -126,7 +129,9 @@ test('OSC 52 from the PTY lands on the system clipboard', async ({ page, context
 
   // Ctrl+Y (0x19) → keyecho answers with ESC ] 52 ; c ; <base64> BEL, which must
   // survive PTY → abduco → daemon → relay → xterm and land on the clipboard.
-  await podium.send(page, '\x19')
+  // OSC 52 writes require recent trusted input to the focused terminal.
+  await page.locator('.xterm-helper-textarea:visible').focus()
+  await page.keyboard.press('Control+y')
 
   await expect
     .poll(async () => page.evaluate(() => navigator.clipboard.readText()), { timeout: 10_000 })

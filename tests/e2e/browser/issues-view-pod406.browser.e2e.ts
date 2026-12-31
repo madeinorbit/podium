@@ -61,7 +61,7 @@ test('POD-406: real kanban drag, create-more property menu, context menu, and pa
 
   const column = (stage: string) =>
     board
-      .locator('div.w-\\[280px\\]')
+      .getByTestId('issue-column')
       .filter({ has: page.getByRole('heading', { name: stage, exact: true }) })
       .first()
   const backlog = column('Backlog')
