@@ -2448,7 +2448,7 @@ describe('hosted sign-in profile activation', () => {
     await waitFor(() =>
       expect(seams.hostedBegin).toHaveBeenCalledExactlyOnceWith(
         movedTo,
-        movedTo + '/account/sign-in',
+        'https://accounts.example/account/sign-in',
         'ws_cloud',
       ),
     )

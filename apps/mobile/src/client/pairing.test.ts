@@ -294,7 +294,11 @@ describe('server preflight', () => {
         .fn()
         .mockResolvedValue(
           new Response(
-            JSON.stringify({ wireVersion: future, minSupportedVersion: future, instanceId: 'future' }),
+            JSON.stringify({
+              wireVersion: future,
+              minSupportedVersion: future,
+              instanceId: 'future',
+            }),
             { status: 200 },
           ),
         ),
