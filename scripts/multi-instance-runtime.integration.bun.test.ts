@@ -63,6 +63,7 @@ import { readParentResult, writeParentRequest } from '@podium/runtime/parent-con
 import { saveCachedSessionToken } from '@podium/runtime/session-token'
 import { openDatabase } from '@podium/runtime/sqlite'
 import { longestDurableLabelFor, unixSocketPathFits } from '@podium/runtime/unix-socket'
+import { serverControlSocketPath } from '@podium/runtime/user-socket'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
 import {
   buildBundlesDir,
@@ -400,6 +401,14 @@ async function version(spec: InstanceSpec): Promise<Record<string, unknown> | un
   } catch {
     return undefined
   }
+}
+/** The process counters, which only the server's local control socket answers. */
+async function localVersion(spec: InstanceSpec): Promise<Record<string, unknown>> {
+  const response = await fetch('http://localhost/v1/version', {
+    unix: serverControlSocketPath({ root: spec.stateDir, instanceId: spec.id }),
+  } as RequestInit)
+  if (!response.ok) throw new Error(`control socket /v1/version answered ${response.status}`)
+  return (await response.json()) as Record<string, unknown>
 }
 async function endpointIsListening(port: number): Promise<boolean> {
   try {
@@ -1660,8 +1669,11 @@ exec "$CANARY_REAL_CLI" "$@"
       console.log(
         JSON.stringify({ compiledSelfUpdate: 'booted', installKind: initial?.installKind }),
       )
-      expect(initial).toMatchObject({
+      expect(initial).not.toHaveProperty('process')
+      expect(await localVersion(spec)).toMatchObject({
         process: { liveHost: null, registriesConstructed: 0 },
+      })
+      expect(initial).toMatchObject({
         components: {
           machine: { ready: true, pid: expect.any(Number) },
           sync: { ready: true, pid: expect.any(Number) },
