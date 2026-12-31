@@ -74,8 +74,11 @@ describe('CLI table ↔ server registry FIELD drift (#347)', () => {
     //    UI reconciles against (POD-1722). Same class as mutationId — supplied by
     //    a transport that already holds the row it is reconciling, which a CLI
     //    invocation never does. A flag would let a human forge either identity;
-    //  - origin: DERIVED from the caller, never accepted (#198/#348).
-    for (const k of ['linear', 'mutationId', 'id', 'startSessionId']) serverKeys.delete(k)
+    //  - origin: DERIVED from the caller, never accepted (#198/#348);
+    //  - attachments: ids of uploads an app's dialog holds before the task exists. The CLI
+    //    attaches files to a filed task: `podium issue artifact <id> --add <file>`.
+    for (const k of ['linear', 'mutationId', 'id', 'startSessionId', 'attachments'])
+      serverKeys.delete(k)
     expect(serverKeys.has('origin')).toBe(false) // forgeable-provenance regression guard
     const cliKeys = mapCliKeys(cliShape('create'))
     expect([...cliKeys].sort()).toEqual([...serverKeys].sort())

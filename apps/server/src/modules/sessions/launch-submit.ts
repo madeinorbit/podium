@@ -16,6 +16,7 @@ import {
   type SessionId,
   type UserId,
 } from '@podium/model'
+import type { RuntimeAttachmentRef } from '@podium/protocol/daemon'
 import { TRPCError } from '@trpc/server'
 import type { ApiServices } from '../../api-services'
 import {
@@ -222,6 +223,8 @@ export interface DirectSpawn {
   readonly cwd: string
   readonly agentKind?: string
   readonly initialPrompt?: string
+  /** Uploads of `ownerUserId` on its issue, carried by the first prompt. */
+  readonly attachments?: readonly RuntimeAttachmentRef[]
   readonly model?: string
   readonly effort?: string
   readonly forceUnknownModel?: boolean
@@ -267,6 +270,7 @@ export async function spawnThroughLaunchRecord(
       cwd: spawn.cwd,
       ...(spawn.title ? { title: spawn.title } : {}),
       ...(spawn.initialPrompt ? { initialPrompt: spawn.initialPrompt } : {}),
+      ...(spawn.attachments?.length ? { attachments: [...spawn.attachments] } : {}),
       ...(spawn.model ? { model: spawn.model } : {}),
       ...(spawn.effort ? { effort: spawn.effort } : {}),
       ...(spawn.forceUnknownModel ? { forceUnknownModel: true } : {}),

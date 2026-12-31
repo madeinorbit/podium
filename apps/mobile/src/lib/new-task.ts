@@ -29,8 +29,7 @@ export function newTaskSubmitState(args: {
       !args.driverUnavailable &&
       !(args.shell && args.attachmentCount > 0) &&
       (hasPrompt || args.attachmentCount === 0),
-    canSave: idle && args.hasProject && hasPrompt && args.attachmentCount === 0,
-    ...(args.attachmentCount ? { saveReason: 'Attachments go with Start' } : {}),
+    canSave: idle && args.hasProject && hasPrompt,
   }
 }
 

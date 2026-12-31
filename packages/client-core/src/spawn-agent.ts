@@ -61,6 +61,9 @@ export interface SpawnIssueAgentArgs {
   target: SpawnTarget
   title: string
   description: string
+  /** Files uploaded for this task and held on the server: they join it when it is filed, and
+   *  its first prompt carries them. */
+  attachments?: RuntimeAttachmentRef[]
   brief?: string
   parentBranch?: string
   /** The agent it starts, and what every device paints while it waits. */
@@ -354,6 +357,7 @@ export function issueStartEffect(
       ...launchPlacement(args.target),
       title: args.title,
       description: args.description,
+      ...(args.attachments?.length ? { attachments: args.attachments } : {}),
       ...(args.brief ? { brief: args.brief } : {}),
       ...(args.parentBranch ? { parentBranch: args.parentBranch } : {}),
       ...(args.inheritAgent ? {} : { defaultAgent: args.agentKind }),

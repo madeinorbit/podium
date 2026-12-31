@@ -2,9 +2,9 @@
 import * as _podium_model from '@podium/model';
 import { MachineId, IssueId, UserId, SessionId, UserRole, ArtifactId, IssueProjection, AgentKind, CredentialId, UpdateChannel, MachinePresenceSource, SandboxProvider, CloudMachineSize, SandboxChoiceOffer, EffectRecordWire, TranscriptItem, IssueJoinVia, UsageBucketWire, HarnessAgent, AssistantConnectionId, RepoId } from '@podium/model';
 import { z } from 'zod';
-import * as TRPC from '@trpc/server';
 import * as Protocol from '@podium/protocol';
 import { ConvergenceState, MobileWebIdentity } from '@podium/protocol';
+import * as TRPC from '@trpc/server';
 
 /**
  * THE VAULT (credential management design §7, "Encryption").
@@ -1822,6 +1822,9 @@ type Input_issues_close = {
 type Input_issues_create = {
     agentProfile?: string | undefined;
     assignee?: string | undefined;
+    attachments?: undefined | {
+        id: string;
+    }[];
     audience?: "agent" | "human" | undefined;
     brief?: string | undefined;
     cloud?: undefined | {

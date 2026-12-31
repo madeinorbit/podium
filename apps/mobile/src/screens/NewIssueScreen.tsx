@@ -487,6 +487,7 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
     }
     setDraft(reserved)
     try {
+      const refs = attachments.ready().flatMap((file) => file.ref ?? [])
       const issue = await issueWrites(trpc).create.mutate({
         ...newTaskInput({
           repoPath: checkout?.path ?? selectedRepo.path,
@@ -498,6 +499,7 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
           launch: { defaultModel: AUTO, defaultEffort: AUTO, machineId: null },
         }),
         ...(cloud ? { machineId: CLOUD_PLACE, cloud: picker.place } : {}),
+        ...(refs.length ? { attachments: refs } : {}),
         id: asIssueId(reserved.createIssueId),
         mutationId: asMutationId(reserved.createMutationId),
       })
@@ -735,11 +737,6 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
         error={draft.launchError || error}
         attachments={attachments.attachments}
         onRemoveAttachment={attachments.remove}
-        filesHint={
-          WEB && status.saveReason
-            ? 'Files go to the agent when you start. A task saved to the backlog cannot carry them.'
-            : undefined
-        }
         bottomInset={insets.bottom}
         topInset={Platform.OS === 'ios' ? headerHeight : 0}
         keyboardLift={keyboardLift}

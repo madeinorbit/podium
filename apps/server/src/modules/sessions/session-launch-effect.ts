@@ -63,6 +63,7 @@ import type { PreparedSandbox } from '../cloud/placement'
 import { sandboxFailureSentence } from '../cloud/sandbox-starts'
 import { credentialRefusalIn } from '../credentials/refusal-error'
 import type { EffectExecutor, EffectOutcome } from '../effects/registry'
+import { settleChatUploads } from '../files/upload-move'
 import { applyIssueWorktreeEnd } from '../issues/issue-worktree-end'
 import { type CreateInput, createSessionNow, resumeSessionNow } from './command-plane'
 import { LAUNCH_FAULT, LAUNCH_REFUSED } from './launch-error'
@@ -274,6 +275,15 @@ export function registerSessionLaunchEffect(deps: SessionLaunchEffectDeps): void
     }
     if (input.spawnAgent !== undefined) {
       try {
+        // The task's files are at rest in it before the prompt that carries them is queued.
+        if (input.attachments?.length && input.issueId !== undefined) {
+          const ownerUserId = asUserId(input.spawnAgent.ownerUserId)
+          await settleChatUploads(
+            deps.store,
+            input.issueId,
+            input.attachments.map(({ id }) => ({ uploadId: id, ownerUserId })),
+          )
+        }
         return {
           status: 'succeeded',
           result: await spawnAgentNow(parts(), sessionId, input, input.spawnAgent, own),
@@ -463,6 +473,7 @@ async function spawnAgentNow(
     cwd: input.cwd,
     ...(input.agentKind !== undefined ? { agentKind: input.agentKind } : {}),
     ...(input.initialPrompt ? { initialPrompt: input.initialPrompt } : {}),
+    ...(input.attachments?.length ? { initialAttachments: input.attachments } : {}),
     ...(input.model !== undefined ? { model: input.model } : {}),
     ...(input.effort !== undefined ? { effort: input.effort } : {}),
     ...(input.forceUnknownModel ? { forceUnknownModel: true } : {}),

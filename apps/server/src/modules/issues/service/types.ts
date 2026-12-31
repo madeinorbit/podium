@@ -248,6 +248,8 @@ export interface IssueDeps {
     /** Deliberately spawn with a model slug the live catalog doesn't list. */
     forceUnknownModel?: boolean
     initialPrompt?: string
+    /** The files its first prompt carries: uploads of `ownerUserId` on the issue. */
+    attachments?: readonly import('@podium/protocol/daemon').RuntimeAttachmentRef[]
     spawnedBy?: string
     machineId?: MachineId
     ownerUserId?: import('@podium/model').UserId
@@ -533,6 +535,8 @@ export interface CreateIssueInput
   /** Internal/server-selected initial stage; callers cannot forge proposal acceptance. */
   stage?: 'proposed' | 'backlog'
   startNow: boolean
+  /** Uploads the creator attached, claimed into the issue in its create's own transaction. */
+  uploads?: readonly import('../../files/upload-move').UploadClaim[]
   /** Server-derived ownership and attribution; never accepted from public schemas. */
   ownerUserId?: import('@podium/model').UserId
   visibility?: import('@podium/model').VisibilityClass

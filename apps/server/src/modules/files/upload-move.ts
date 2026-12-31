@@ -1,6 +1,9 @@
 import { randomBytes } from 'node:crypto'
+import { attachmentKindFor } from '@podium/harness/driver'
 import { createLogger } from '@podium/logger'
 import { asArtifactId, type IssueId, type UserId } from '@podium/model'
+import { assetTypeForExtension } from '@podium/protocol'
+import type { RuntimeAttachmentRef } from '@podium/protocol/daemon'
 import { composedLedgerOf } from '../../ledger-composition'
 import type { SessionStore } from '../../store'
 import { spanOpen } from '../../store/executor/executor'
@@ -54,18 +57,15 @@ export async function chatUploadsAtRest(
   return true
 }
 
-/** Begin every file together, then await ONE bounded result for the whole message or launch. */
-export async function claimChatUploads(
+/**
+ * Record every claim and ask the background worker for the moves: rows only, so a new task's
+ * create does it in its own write. Nothing waits here; a reader sees `moving` until it is done.
+ */
+export async function beginChatUploadClaims(
   store: SessionStore,
   issueId: IssueId,
   inputs: readonly UploadClaim[],
 ): Promise<void> {
-  if (spanOpen()) {
-    // The synced send's prerequisite already waited after its own commit. Inside the
-    // message write only an at-rest replay is allowed: no scheduling, storage or wait.
-    if (await chatUploadsAtRest(store, issueId, inputs)) return
-    outsideWrite()
-  }
   await store.transact(async () => {
     const issue = await store.issues.getIssue(issueId)
     if (!issue || issue.deletedAt) throw new IssueRefusal(UPLOAD_MOVE_UNAVAILABLE)
@@ -96,6 +96,68 @@ export async function claimChatUploads(
       })
     }
   })
+}
+
+/**
+ * The files `ownerUserId` attached when they made the task, for its first agent. Read before the
+ * task has had a session, so none of them came from a chat. Only the uploader may hand a file to
+ * an agent, so a start by somebody else gets none. A file still on its way into the task counts;
+ * one whose day-old upload row is gone is named by its panel entry.
+ */
+export async function creationUploads(
+  store: SessionStore,
+  issueId: IssueId,
+  ownerUserId: UserId,
+): Promise<RuntimeAttachmentRef[]> {
+  const files = new Map<string, RuntimeAttachmentRef>()
+  const add = (id: string, filename: string, mediaType: string) =>
+    files.set(id, { id, filename, mediaType, kind: attachmentKindFor(mediaType) })
+  for (const entry of (await store.issues.panel.read(issueId)).artifacts) {
+    if (!entry.chatUploadId || !entry.artifactId || entry.chatUploadOwner !== ownerUserId) continue
+    const name = entry.title ?? entry.entry ?? entry.path
+    add(entry.chatUploadId, name, mediaTypeOfName(name))
+  }
+  for (const row of await store.pendingUploads.claimedBy(issueId)) {
+    if (row.ownerUserId !== ownerUserId || row.move === 'releasing') continue
+    add(row.id, row.filename, row.mediaType)
+  }
+  return [...files.values()].slice(0, CREATION_UPLOADS_MAX)
+}
+
+/** The bound of a message's attachments (`sessions.create`, `issues.create`). */
+const CREATION_UPLOADS_MAX = 20
+
+/** A panel entry keeps no media type: its name says it. */
+const mediaTypeOfName = (name: string): string =>
+  assetTypeForExtension(name.slice(name.lastIndexOf('.') + 1).toLowerCase())?.split(';')[0] ??
+  'application/octet-stream'
+
+/** Wait for the files that are still on their way into the task; the others need nothing. */
+export async function settleChatUploads(
+  store: SessionStore,
+  issueId: IssueId,
+  inputs: readonly UploadClaim[],
+): Promise<void> {
+  const { artifacts } = await store.issues.panel.read(issueId)
+  const missing = inputs.filter(
+    ({ uploadId }) => !artifacts.some((a) => a.chatUploadId === uploadId && a.artifactId),
+  )
+  if (missing.length > 0) await claimChatUploads(store, issueId, missing)
+}
+
+/** Begin every file together, then await ONE bounded result for the whole message or launch. */
+export async function claimChatUploads(
+  store: SessionStore,
+  issueId: IssueId,
+  inputs: readonly UploadClaim[],
+): Promise<void> {
+  if (spanOpen()) {
+    // The synced send's prerequisite already waited after its own commit. Inside the
+    // message write only an at-rest replay is allowed: no scheduling, storage or wait.
+    if (await chatUploadsAtRest(store, issueId, inputs)) return
+    outsideWrite()
+  }
+  await beginChatUploadClaims(store, issueId, inputs)
   const read = async (): Promise<'moving' | 'done'> => {
     let moving = false
     for (const { uploadId, ownerUserId } of inputs) {

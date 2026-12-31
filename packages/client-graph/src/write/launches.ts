@@ -398,6 +398,7 @@ export class PoolLaunches {
       target: args.target,
       title: args.title,
       description: args.description,
+      ...(args.attachments?.length ? { attachments: args.attachments } : {}),
       ...(args.brief !== undefined ? { brief: args.brief } : {}),
       ...(args.parentBranch !== undefined ? { parentBranch: args.parentBranch } : {}),
       agentKind: args.agentKind,
