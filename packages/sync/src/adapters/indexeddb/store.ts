@@ -1283,7 +1283,7 @@ export class IndexedDbSyncStore {
         }
         // Attach both rejection handlers before the first request event: a
         // failure earlier in a batch can abort before its last request fires.
-        await Promise.all([enqueueWrites(tx, draft.ops), completion])
+        await Promise.all([enqueueWrites(tx, draft.ops, draft.touchedOutbox), completion])
       } catch (error) {
         if (error instanceof SyncCommitConflict) throw error
         try {

@@ -50,6 +50,8 @@ export interface IdbObjectStoreLike {
 export interface IdbTransactionLike {
   objectStore(name: string): IdbObjectStoreLike
   abort(): void
+  /** Absent in browsers before 2021. */
+  commit?(): void
   error: { name: string; message: string } | null
   oncomplete: ((this: unknown, ev: unknown) => void) | null
   onerror: ((this: unknown, ev: unknown) => void) | null

@@ -112,6 +112,36 @@ function page(shared: IdbFactoryLike) {
   }
 }
 
+/** Notes the scope of every transaction that asked for its commit. */
+function watchCommits(shared: IdbFactoryLike, commits: string[][]): IdbFactoryLike {
+  const open = shared.open.bind(shared)
+  shared.open = (name, version) => {
+    const request = open(name, version)
+    const seen = new WeakSet<object>()
+    return new Proxy(request, {
+      get(target, key) {
+        const value = Reflect.get(target, key, target)
+        if (key !== 'result' || seen.has(value as object)) return value
+        const db = value as typeof request.result
+        seen.add(db)
+        const begin = db.transaction.bind(db)
+        db.transaction = (names, mode) => {
+          const tx = begin(names, mode)
+          const commit = tx.commit?.bind(tx)
+          tx.commit = () => {
+            commits.push([names].flat())
+            commit?.()
+          }
+          return tx
+        }
+        return db
+      },
+      set: (target, key, value) => Reflect.set(target, key, value, target),
+    })
+  }
+  return shared
+}
+
 const open = (
   factory: IdbFactoryLike,
   options: { guard?: PageTransactions; onDegraded?: (event: DurabilityDegradation) => void } = {},
@@ -200,6 +230,27 @@ describe('a page kept in the back/forward cache (POD-9596)', () => {
     expect(await saved).toMatchObject({ ok: true })
     expect(store.durability()).toBe('durable')
     expect((await readDurable(shared)).outbox).toHaveLength(2)
+  })
+
+  it('asks for the commit of a queued change with its last write, and not for a cache write', async () => {
+    const shared = freshFactory()
+    const commits: string[][] = []
+    const store = await open(watchCommits(shared, commits))
+    const view = store.viewFor(PRINCIPAL)
+    view.cache.applyAtomic({
+      operations: [
+        { kind: 'upsert', entity: 'session', entityId: 's1', value: {}, provenance: { seq: 1 } },
+      ],
+      cursor: { feedId: 'feed', epoch: 'e1', seq: 1 },
+    })
+    await store.settled()
+    expect(commits).toEqual([])
+    await view.outbox.apply({
+      put: [QUEUED],
+      expect: [{ mutationId: QUEUED.mutationId, expect: 'absent' }],
+    })
+    expect(commits).toEqual([['outbox']])
+    expect((await readDurable(shared)).outbox).toHaveLength(1)
   })
 
   it('gives up after a bounded wait when a page holds the database all the same', async () => {
