@@ -21,7 +21,8 @@
  * the session's messages stay in the outbox meanwhile (`chat-hold.ts`), so the missed ones go
  * first; all of them come from the agent's one file and are stored once, by key.
  *
- * A server that does not know the question, or takes longer than `ASK_MAX_MS`, changes nothing:
+ * A server from before the older-chats list (0.4.0) is not asked, and nothing is held for it. One
+ * that does not know the question, or takes longer than `ASK_MAX_MS`, changes nothing:
  * the messages go, of the sessions still in line too ({@link ASKS_AT_ONCE} are asked about at a
  * time), and they are checked at a later link. By then the server may have newer
  * messages than the missing ones, which are not sent out of their order.
@@ -50,7 +51,8 @@ export const CHECK_MAX_MS = 30_000
 
 /** The server's side of a session's chat, asked over the link. */
 export interface ServerChat {
-  linked(): boolean
+  /** A server that can be asked is linked. */
+  answers(): boolean
   /** Undefined from a server that does not know the question. Rejects when it could not answer
    *  for this session, or when `signal` aborts. */
   newestOf(sessionId: SessionId, signal: AbortSignal): Promise<ChatHistoryListMessage['newest']>
@@ -201,7 +203,7 @@ export function createSessionItemFlow(
       const first = read(handle, positions.startFor(sessionId))
       if (toCheck && family === 'terminal') {
         unchecked.set(sessionId, { handle, first, asking: false })
-        if (server.linked()) void check(server, sessionId)
+        if (server.answers()) void check(server, sessionId)
       } else if (toCheck) {
         await first
         positions.markChecked(sessionId)
@@ -211,7 +213,7 @@ export function createSessionItemFlow(
     },
     linkUp() {
       silent = false
-      if (server) for (const sessionId of unchecked.keys()) void check(server, sessionId)
+      if (server?.answers()) for (const sessionId of unchecked.keys()) void check(server, sessionId)
     },
   }
 }

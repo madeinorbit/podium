@@ -2959,7 +2959,7 @@ describe('the accepted outcome on the daemon link (POD-4886)', () => {
       released: () => l.conn.sendReleasedEvents(),
       replaced: () => {},
     })
-    const l = link([], hold)
+    const l = link([CAP_CHAT_HISTORY_PROBLEM_V1], hold)
     l.outbox.enqueue({ ...item('before-the-link'), deliveryId: 'before-the-link' })
     await l.conn.start()
     hold.ask(s)
@@ -2973,6 +2973,34 @@ describe('the accepted outcome on the daemon link (POD-4886)', () => {
     expect(
       l.delivered.map((frame) => (frame.type === 'runtimeEvent' ? frame.deliveryId : frame.type)),
     ).toEqual(['settled', 'before-the-link', 'live', 'right-after'])
+    await l.conn.close()
+  })
+
+  it('holds nothing for a server that never heard of the older-chats list (POD-9567)', async () => {
+    const released = vi.fn()
+    const hold = new ChatHold({ checked: () => false, released, replaced: () => {} })
+    const l = link([], hold)
+    const item = (deliveryId: string) => ({
+      type: 'runtimeEvent' as const,
+      deliveryId,
+      sessionId: asSessionId('s'),
+      event: {
+        ...envelope,
+        t: 'item' as const,
+        item: {
+          kind: 'complete' as const,
+          item: { id: deliveryId, role: 'assistant' as const, text: '' },
+        },
+      },
+    })
+    l.outbox.enqueue(item('before-the-link'))
+    await l.conn.start()
+    hold.ask(asSessionId('s'))
+    l.conn.send(item('live'))
+    expect(
+      l.delivered.map((frame) => (frame.type === 'runtimeEvent' ? frame.deliveryId : frame.type)),
+    ).toEqual(['before-the-link', 'live'])
+    expect(released).not.toHaveBeenCalled()
     await l.conn.close()
   })
 

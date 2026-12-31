@@ -16,7 +16,8 @@
  *   {@link filled} takes the first copies out of the outbox. So a replay after a broken link
  *   sends each message once and in order, and a fill that broke off is done again.
  *
- * A server that does not know the question answers without it, and the session is released.
+ * On a link to a server that does not know the older-chats list nothing is held. One that knows
+ * the list but not this question answers without it, and the session is released.
  */
 import type { SessionId } from '@podium/model'
 import type { DaemonMessage } from '@podium/protocol/daemon'
@@ -58,7 +59,8 @@ export class ChatHold {
     },
   ) {}
 
-  /** A new link, before anything is sent on it. */
+  /** A new link whose server can be asked, before anything is sent on it. Without this call
+   *  nothing is held. */
   linkUp(): void {
     this.linkDown()
     this.linked = true

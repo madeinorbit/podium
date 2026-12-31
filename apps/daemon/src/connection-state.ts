@@ -1190,7 +1190,9 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     linkUpAt = clock()
     acceptedCaps = new Set(caps)
     itemHold.linked(serverWire)
-    deps.chatHold?.linkUp()
+    // Only a server that knows the older-chats list can be asked where a chat stands. One from
+    // before it (0.4.0, updated after its machines) would never answer: nothing waits for it.
+    if (acceptedCaps.has(CAP_CHAT_HISTORY_PROBLEM_V1)) deps.chatHold?.linkUp()
     const recoveredAfterMs =
       reconnectBackoffMs === RECONNECT_MIN_MS ? undefined : reconnectBackoffMs
     // READ BEFORE THEY ARE CLEARED. Both of these describe the outage that just

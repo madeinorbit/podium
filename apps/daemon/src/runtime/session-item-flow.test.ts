@@ -18,14 +18,14 @@ function world(
   input: {
     own?: ReadOnStart
     checked?: boolean
-    linked?: boolean
+    canAnswer?: boolean
     family?: string
     filled?: boolean
     answers?: (ChatHistoryListMessage['newest'] | Error)[]
     outcome?: ReadOnOutcome
   } = {},
 ) {
-  const state = { checked: input.checked ?? false, linked: input.linked ?? true }
+  const state = { checked: input.checked ?? false, answers: input.canAnswer ?? true }
   const answers = [...(input.answers ?? [])]
   const did: string[] = []
   const starts: ReadOnStart[] = []
@@ -40,7 +40,7 @@ function world(
       },
     },
     {
-      linked: () => state.linked,
+      answers: () => state.answers,
       newestOf: async () => {
         did.push('asked')
         const answer = answers.shift()
@@ -87,10 +87,13 @@ describe('where a session goes on', () => {
     expect(w.starts).toEqual([own])
   })
 
-  it('without a link goes on as ever, and asks at the first one', async () => {
-    const w = world({ own, linked: false, answers: [{ place }] })
+  it('without a server that can be asked goes on as ever, and asks the first one that can', async () => {
+    const w = world({ own, canAnswer: false, answers: [{ place }] })
     await w.flow.adopted(w.handle)
+    // Nor is a server asked that does not know the older chats at all.
+    w.flow.linkUp()
     expect(w.did).toEqual(['read'])
+    w.state.answers = true
     w.flow.linkUp()
     await w.settled()
     expect(w.state.checked).toBe(true)
@@ -142,7 +145,7 @@ describe('where a session goes on', () => {
         markChecked: (id) => void checked.add(id),
       },
       {
-        linked: () => true,
+        answers: () => true,
         newestOf: async () => await new Promise((resolve) => answers.push(resolve)),
         hold: {
           ask: () => {},

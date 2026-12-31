@@ -2447,7 +2447,8 @@ export async function createDaemonHostRuntime(args: {
     ? createSessionItemFlow(
         args.itemPositions,
         chatHold && {
-          linked: () => args.isConnected(),
+          // Granted by every server that knows the older-chats list, not by 0.4.0.
+          answers: () => args.historyProblemsAccepted?.() === true,
           hold: chatHold,
           newestOf: (sessionId, signal) => chatHistoryCalls.newestOf(sessionId, signal),
         },
