@@ -1,0 +1,96 @@
+name: Focused 0.5.0 release checks
+on:
+  push:
+    branches: [checks/0.5.0-omitted]
+
+permissions:
+  contents: read
+
+# POD-9506 — only failed files and interrupted checks.
+jobs:
+  checks:
+    name: ${{ matrix.lane }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        lane:
+          - omitted
+          - chromium-desktop-1
+          - chromium-desktop-2
+          - chromium-desktop-3
+          - typecheck
+    env:
+      PODIUM_DEVELOPMENT: "1"
+      TURBO_ENV_MODE: loose
+      PODIUM_TEST_WORKERS: "1"
+      LANE: ${{ matrix.lane }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ matrix.lane == 'omitted' && '83108aa60db155dc6d248bd8e0b5ad0a49aaa829' || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
+        with:
+          install_args: bun
+      - run: |
+          df -h .
+          git rev-parse HEAD
+          bun --version
+          bun run setup:worktree
+          pin=$(awk -F'"' '/^channel =/{print $2}' packages/pty/vendor/podium-host/rust-toolchain.toml)
+          rustup toolchain install "$pin" --profile minimal
+      - name: Install browser and system dependencies
+        if: startsWith(matrix.lane, 'integration') || startsWith(matrix.lane, 'chromium-') || startsWith(matrix.lane, 'webkit-')
+        run: |
+          case "$LANE" in
+            webkit-*) bunx playwright install --with-deps chromium webkit ;;
+            *) bunx playwright install --with-deps chromium ;;
+          esac
+      - name: Prepare the process host
+        if: startsWith(matrix.lane, 'integration') || startsWith(matrix.lane, 'chromium-') || startsWith(matrix.lane, 'webkit-')
+        run: |
+          bun --conditions=@podium/source -e 'import { resolveHostBin } from "./packages/pty/src/host-bin.ts"; if (!resolveHostBin()) process.exit(1)'
+      - name: Run checks
+        shell: bash
+        run: |
+          # Keep raw output and browser traces off the public run.
+          check() {
+            local rc=0
+            "$@" > "$RUNNER_TEMP/check.log" 2>&1 || rc=$?
+            sed -E 's/\x1b\[[0-9;]*m//g;s/[[:alnum:]._%+-]+@[[:alnum:].-]+\.[[:alpha:]]+/<redacted>/g;s/([0-9]+\.){3}[0-9]+/<ip>/g' "$RUNNER_TEMP/check.log" |
+              grep -E 'Transfer [0-9]+ handoff|build stamp: sw.js has|^ *[0-9]+\) |^ *[[:digit:]]+ failed|^ *[[:digit:]]+ skipped|^ *[[:digit:]]+ passed| Locator:|waiting for (getBy|locator)|^Locator:|^ *[0-9]+ +[|]| (FAIL|Tests|Test Files|Tasks|Duration|Suites) |\.(test|spec)\.tsx? \(|\.(browser\.e2e|integration\.bun\.test)\.ts|^\(fail\)|^ *(Error|TypeError|AssertionError|TimeoutError):|[[:digit:]]+ (passed|failed|skipped|pass|fail)|^browser lane|^preflight:|suites found:|quarantined:|handed to playwright:|errored on import:|Expected:|Received:|^error:|^\[release-rollout|error TS|LEAN GATE|test:file:|^ *at [a-zA-Z/]|build: .*([Ee]rror|failed|not found|Cannot|ERR_)|[[:digit:]]+ tests|^Checked |^Found |^.*\.(ts|tsx):[0-9]+:[0-9]+|^ *[-+] ' |
+              grep -Eiv 'runnervm|credential.*=|@ip-|[[:alnum:]]{42,}|cookie|session[_ -]?id|secret|password|token|key[":=]|authorization|bearer|@[[:alnum:].-]+\.[[:alpha:]]|https?://' |
+              cut -c1-320 || true
+            grep -E 'FAIL |\(fail\)|[0-9]+ failed|\[.*\] › ' "$RUNNER_TEMP/check.log" |
+              grep -Eo '[a-zA-Z0-9_./-]+\.(test|spec|browser\.e2e)\.tsx?' | sort -u || true
+            echo "Exit status $rc"
+            return "$rc"
+          }
+          case "$LANE" in
+            omitted)
+              bun run turbo run test --dry=json --filter='!@podium/server' --filter='!@podium/web' > "$RUNNER_TEMP/plan.json"
+              jq -r '.tasks[] | select(.task=="test") | .taskId' "$RUNNER_TEMP/plan.json" > "$RUNNER_TEMP/owners"
+              echo "Planned owners: $(wc -l < "$RUNNER_TEMP/owners")"
+              rc=0
+              for owner in blob-store logger mobx-helpers terminal-client-react working-mark; do
+                if grep -Fqx "@podium/$owner#test" "$RUNNER_TEMP/owners"; then
+                  echo "$owner was already planned"
+                  continue
+                fi
+                echo "Missing owner: $owner"
+                (cd "packages/$owner" && check bun run test) || rc=1
+              done
+              exit "$rc" ;;
+            chromium-desktop-1)
+              check env CI=false bun run test:browser -- --project=chromium-desktop --suite issues-hierarchy --suite issues-view-pod406 --suite palette-ctxmenu ;;
+            chromium-desktop-2)
+              check env CI=false bun run test:browser -- --project=chromium-desktop --suite message-ledger --suite issue-session-delete --suite issues ;;
+            chromium-desktop-3)
+              check env CI=false bun run test:browser -- --project=chromium-desktop --suite transcript-loading --grep "operator prompts|scroll-to-top" ;;
+            typecheck)
+              check bun run typecheck ;;
+            *) exit 2 ;;
+          esac
