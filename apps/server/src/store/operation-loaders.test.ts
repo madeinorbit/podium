@@ -701,3 +701,85 @@ async function withinSeconds<T>(work: Promise<T>, seconds: number): Promise<T> {
     clearTimeout(timer)
   }
 }
+
+describe('CloudMachinesRepository.get for a whole operation (POD-9527)', () => {
+  const open = async () => {
+    const store = await openTestStore(':memory:')
+    const machine = async (id: string) => {
+      const machineId = asMachineId(id)
+      await store.machines.upsertMachine({
+        id: machineId,
+        name: id,
+        hostname: id,
+        tokenHash: `token-${id}`,
+        ownerUserId: owner,
+        assignment: { server: false, agentExecution: true },
+      })
+      return machineId
+    }
+    const makeCloud = async (machineId: ReturnType<typeof asMachineId>) =>
+      await store.cloudMachines.insert({
+        machineId,
+        madeForIssueId: null,
+        purpose: 'sandbox',
+        provider: null,
+        size: 'small',
+        createdByUserId: owner,
+        createdAt: '2026-12-31T00:00:00.000Z',
+      })
+    return { store, machine, makeCloud }
+  }
+
+  it('asks once whether a plain machine is a cloud machine; none shared with the next operation', async () => {
+    const { store, machine } = await open()
+    const plain = await machine('plain')
+    const start = async () =>
+      await withOperation(async () => {
+        expect(await store.cloudMachines.get(plain)).toBeUndefined()
+        await store.transact(async () => {
+          expect(await store.cloudMachines.get(plain)).toBeUndefined()
+        })
+        expect(await store.cloudMachines.get(plain)).toBeUndefined()
+      })
+    const reads = async (fn: () => Promise<void>) =>
+      [...(await countStatements(store, fn)).byQuery]
+        .filter(([query]) => query.includes('from "cloud_machines"'))
+        .reduce((sum, [, count]) => sum + count, 0)
+    expect(await reads(start)).toBe(1)
+    expect(await reads(start)).toBe(1)
+    await store.close()
+  })
+
+  it('sees a cloud machine the same operation makes, and reads its row live', async () => {
+    const { store, machine, makeCloud } = await open()
+    const id = await machine('made')
+    await withOperation(async () => {
+      expect(await store.cloudMachines.get(id)).toBeUndefined()
+      await makeCloud(id)
+      expect(await store.cloudMachines.get(id)).toMatchObject({ generation: 1 })
+      await store.cloudMachines.setDesired(id, 'asleep', 1)
+      expect(await store.cloudMachines.get(id)).toMatchObject({
+        generation: 2,
+        powerDesired: 'asleep',
+      })
+    })
+    await store.close()
+  })
+
+  it('keeps no absence of a machine whose insert it rolled back', async () => {
+    const { store, machine, makeCloud } = await open()
+    const id = await machine('rolled-back')
+    await withOperation(async () => {
+      await expect(
+        store.transact(async () => {
+          await makeCloud(id)
+          throw new Error('rolled back')
+        }),
+      ).rejects.toThrow('rolled back')
+      expect(await store.cloudMachines.get(id)).toBeUndefined()
+      await makeCloud(id)
+      expect(await store.cloudMachines.get(id)).toMatchObject({ purpose: 'sandbox' })
+    })
+    await store.close()
+  })
+})
