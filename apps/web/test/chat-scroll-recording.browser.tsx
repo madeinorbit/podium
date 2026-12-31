@@ -40,7 +40,7 @@ const selfCheck = params.get('selfcheck') === '1'
 // layout gives it in the app.
 const paneWidth = Number(params.get('paneWidth') ?? 0)
 const lastTurnRows = Number(params.get('lastTurnRows') ?? 0)
-// POD-9605: a long first turn of so many steps, and a last turn shorter than the pane.
+// POD-9605: so many long turns above a last turn shorter than the pane.
 const shortLastTurn = Number(params.get('shortLastTurn') ?? 0)
 // POD-9023: 'off' runs the controller's fallback (no browser anchoring) on an
 // engine that anchors, as on Safari before 27; 'on' forces it. Default: detect.
@@ -507,7 +507,7 @@ function installSelfCheck() {
 function installChat() {
   const generated =
     shortLastTurn > 0
-      ? generateShortLastTurn(shortLastTurn)
+      ? generateShortLastTurn(shortLastTurn, 110)
       : generateTranscript({
           rows,
           seed,
@@ -928,6 +928,7 @@ function installChat() {
         nonLatinBefore: generated.nonLatinBefore,
         compactionAt: generated.compactionAt,
         turns: generated.turnStarts.length,
+        lastTurnStart: generated.turnStarts.at(-1),
         imageCount: generated.imageCount,
       },
       ready: () =>
