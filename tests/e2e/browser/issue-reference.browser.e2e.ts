@@ -491,10 +491,10 @@ test('chat proposal reference opens reliable approval and harness controls', asy
   await expect(popup.getByRole('button', { name: 'Add to backlog' })).toBeVisible()
   await expect(popup.getByText('Copy ref')).toHaveCount(0)
 
-  const harness = popup.getByRole('combobox', { name: 'Planned agent harness' })
+  const harness = popup.getByRole('button', { name: 'Planned agent harness' })
   await expect(harness).toContainText('Claude Code')
   await harness.click()
-  await page.getByRole('option', { name: 'Codex' }).click()
+  await page.getByRole('menuitem', { name: /^Codex/ }).click()
   await expect(harness).toContainText('Codex')
 
   if (process.env.ISSUE_POPUP_SHOT) {

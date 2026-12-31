@@ -85,7 +85,12 @@ test.describe('interaction feedback contract', () => {
   }) => {
     test.skip(isMobile, 'workflow library is desktop shell chrome')
     let createRequests = 0
-    await page.route('**/trpc/workflows.create*', async (route) => {
+    await page.route('**/trpc/**', async (route) => {
+      const request = route.request()
+      if (!request.url().includes('workflows.create') &&
+          !(request.url().includes('sync.submit') && request.postData()?.includes('workflows.create'))) {
+        return route.continue()
+      }
       createRequests += 1
       await new Promise((resolve) => setTimeout(resolve, 700))
       await route.continue()

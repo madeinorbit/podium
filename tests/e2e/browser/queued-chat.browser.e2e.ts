@@ -5,27 +5,20 @@
  */
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
-import { makeTrpc } from '../../../apps/web/src/app/trpc'
-import { openApp } from './_harness'
+import { serverCall } from './_phone-terminal'
+import { newSession, openApp } from './_harness'
 
 test.skip(({ isMobile }) => isMobile, 'desktop chat-panel test')
 test.setTimeout(120_000)
 
 test('queued chat message remains visible after a page reload', async ({ page }) => {
   await openApp(page)
-  await page.locator('button[aria-label="New panel"]:visible').first().click()
-  const newCodex = page.getByRole('menuitem', { name: 'New Codex' })
-  await newCodex.waitFor({ state: 'visible', timeout: 15_000 })
-  await newCodex.dispatchEvent('click')
+  await newSession(page, 'Codex')
   const chatToggle = page.getByRole('tab', { name: 'Chat', exact: true })
-  await chatToggle.waitFor({ state: 'visible', timeout: 60_000 })
-
-  const port = Number(process.env.PORT ?? 8799)
-  const trpc = makeTrpc(`http://localhost:${port}`)
   let sessions: Array<{ sessionId: string; createdAt: string }> = []
   await expect
     .poll(async () => {
-      sessions = (await trpc.sessions.list.query()) as typeof sessions
+      sessions = await serverCall(page, 'sessions.list')
       return sessions.length
     })
     .toBeGreaterThan(0)
@@ -37,7 +30,7 @@ test('queued chat message remains visible after a page reload', async ({ page })
   await composer.fill('unsent draft keeps queued delivery safe')
   await page.waitForTimeout(500)
 
-  const sent = (await trpc.messages.send.mutate({
+  const sent = (await serverCall(page, 'messages.send', {
     to: session.sessionId,
     body: 'E2E_QUEUED_CHAT survives refresh',
     urgency: 'fyi',
