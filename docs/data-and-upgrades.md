@@ -640,6 +640,24 @@ To restore the path named by the update failure: stop Podium (`podium stop`), re
 `podium.db` with that snapshot, remove any stale `podium.db-wal` /
 `podium.db-shm`, and start the matching older binary version again.
 
+## Upgrading to 0.5.0
+
+What to know before you update from 0.4.0 or 0.3.1. The way back is under
+[Going back to 0.4.0](#going-back-to-040).
+
+- **Coming from 0.3.1?** Signing in from another computer needs HTTPS now. Plain-HTTP addresses other than `localhost` stop working, so run `podium setup` on the server to choose Tailscale, Cloudflare Tunnel or your own proxy. Machines connected over plain `ws://` get no credentials, and are refused after February 2027. If your admin account has no email address, leave that field empty when signing in. If you go back, add your API keys again.
+- **The first start takes longer** (about a minute for a 2 GB database on a small server with an SSD) and needs free disk of about 2.5× `podium.db`; with less, the update stops and 0.4.0 keeps running.
+- **Back up `~/.config/podium/vault-default.key` with the database.** From now on the server does not start without it.
+- **Update every app.** The website updates with the server. If the phone web app then says "Sync unreadable", reload the page once. Desktop and phone apps from 0.4.0 stop with "Update Podium" until they are updated. Machines on 0.3.1 or 0.4.0 stay connected and can be updated from the update panel.
+- **Windows desktop app with its own server:** after "Restart Podium", quit the app once more and open it again. Only that start brings the server to 0.5.0. It usually takes a few seconds, on a slow computer minutes, and no window shows until it is done.
+- **Update the server and its machines together**, with "Update now". A machine updated alone cannot be used until the server is on 0.5.0 too. A machine that was off is updated under Settings → Updates once it is back.
+- **Let working agents finish first.** This update still interrupts headless Claude chats; later ones no longer do.
+- **Leave machines switched on afterwards** until their older chats are copied to the server; a chat says so while messages are missing. The server's data folder grows, because it now holds your chats.
+- **If you turned off "Keep a copy of every transcript on the server"**, older chats, long outputs and images stay on their machine and open only while it is online. The text of chats you run on 0.5.0 is always stored on the server, because Podium shows them from there.
+- **Removed features' data.** Superagent chats are written to `~/.podium/removed-features/superagent/`, one Markdown file each. A file holds what the server had saved, often only your own messages, and names the agent's own history file on the machine, which has the full conversation. The Telegram bot token, its connected chats, the Shipping history and the records of epic integrations are deleted. Revoke the bot at Telegram, because old database backups can still hold its token. Tasks in the Shipping or Verifying stage move to Review and ask for you.
+- **Idle headless chats now pause** like terminal sessions and wake with your next message. The limits are under Settings → Machines.
+- **The server now runs as four processes**, still one service on one port. If you set `--roles` or `PODIUM_SERVER_ROLES`, a list that names `sync` with another role no longer starts; most installs set neither.
+
 ## Going back to 0.3.1
 
 Everything you did on 0.4.0 is lost when you restore the pre-update database. These

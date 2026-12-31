@@ -7,56 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-**Chats you can rely on: Podium keeps every conversation itself and tells you correctly what each agent is doing. Also new: a reworked phone web app.**
+**Your chats now live on your server, every screen agrees on what each agent is doing, and the phone web app is reworked.**
 
 ### Added
-- **Chats that stay readable when the machine is off.** Podium now shows chats from your server, which also keeps their images and the full output of commands. Older chats are copied over in the background.
-- **Work waits for an offline machine.** In the web app, press "Start work" on a task whose machine is off: the task says what it waits for, and the agent starts by itself when the machine is back, up to a week later.
-- **A shell on the phone.** Open the shell of a task's folder from the chat, task and flight deck menus.
-- **More for headless agents** (Settings → Labs). The chat shows their thinking and the answer while they are being written, on the phone too. When Codex asks to use a tool, allow or decline it right there.
-- **The `podium` command on every machine.** Sign in once with `podium auth login`, and it works on machines that are only connected to your server.
-
-### Changed
-- **Agent status you can trust.** Working, Waiting, Idle, Needs you and Error now mean the same on every screen. Waiting means that only a timer or a background command is left, or that a start waits for its machine; an open session shows what its agent is doing right now.
-- **The phone web app is reworked:** Work, Tasks, chat, task page, terminal and Settings, with larger touch targets and errors that say what to do.
-- **HTML artifacts just work.** Pages with their own scripts, links to other pages, charts or web fonts now run in the viewer, on desktop, web and phone. `podium issue artifact --add page.html` also attaches the files the page needs. Pages may load code and fonts from public CDNs.
-- **Moving your server to another computer** has no 512 MB limit any more, and machines that were offline during the move find the new server by themselves.
+- **Chats stay readable** when their machine is off.
+- **"Start work" waits for an offline machine**, up to a week (web app).
+- **Phone web app:** reworked, now with a shell in the task's folder.
+- **HTML artifacts** run with their scripts, charts and web fonts.
 
 ### Removed
-- **Superagent**, with its panel, chats and settings. Start a normal agent instead.
-- **Telegram** (use the ntfy app instead, or notifications in your browser; the Mac app cannot show them yet) and **Shipping**, a Labs feature (merge from the agent's offer or in the phone web app instead).
+- **Superagent, Telegram and Shipping.** Superagent chats are exported as files; Telegram and Shipping data is deleted.
 
 ### Fixed
-- **Long chats** scroll much more steadily, without gaps or blank rows between messages.
-- **Claude's short progress updates** show in the chat again.
-- **Large screenshots** no longer cut off a Claude chat without an error.
-- **Messages to Claude** are no longer marked as unconfirmed although they arrived, and are never typed into one of its open questions, which could compact the conversation.
-- **Starting a task while an agent creates one** in the same project no longer fails.
-- **A link to a chat** opens that chat, also when another one was open before.
-- **Stop right after sending** stops the agent. Before, the chat could look stopped while the agent worked on.
-- **Continue and auto-continue** work again for a terminal session that stopped on an error.
-- **A chat moved to another machine** can always be moved back. Podium 0.4.0 could refuse this for good.
-- **A stopped session whose folder was deleted** starts again, in the task's worktree or the project folder.
-- **Teams:** members can no longer read the questions of another member's private session, or move that session to a task of their own.
-- **"Open in browser"** shows an artifact in any browser without a sign-in. The link works for 12 to 24 hours, for everyone who has it.
-- **Desktop app:** downloads no longer replace Podium with the file.
-- **Linux desktop app** (experimental): it now starts on Ubuntu 24.04 too. Older systems are not supported.
-- **Windows desktop app** (experimental): terminals open on a fresh Windows without installing anything else. Ctrl+C stops the running command.
+- **Chats:** steadier scrolling, links open the right chat, and Stop works right after sending.
+- **Teams:** members can no longer read questions from another member's private session.
+- **Desktop apps:** downloads, Ubuntu 24.04, and Ctrl+C on Windows.
 
-### Upgrading from 0.4.0
-- **Coming from 0.3.1?** Signing in from another computer needs HTTPS now. Plain-HTTP addresses other than `localhost` stop working, so run `podium setup` on the server to choose Tailscale, Cloudflare Tunnel or your own proxy. Machines connected over plain `ws://` get no credentials, and are refused after February 2027. If your admin account has no email address, leave that field empty when signing in. If you go back, add your API keys again.
-- **The first start takes longer** (about a minute for a 2 GB database on a small server with an SSD) and needs free disk of about 2.5× `podium.db`; with less, the update stops and 0.4.0 keeps running.
-- **Back up `~/.config/podium/vault-default.key` with the database.** From now on the server does not start without it.
-- **Update every app.** The website updates with the server. If the phone web app then says "Sync unreadable", reload the page once. Desktop and phone apps from 0.4.0 stop with "Update Podium" until they are updated. Machines on 0.3.1 or 0.4.0 stay connected and can be updated from the update panel.
-- **Windows desktop app with its own server:** after "Restart Podium", quit the app once more and open it again. Only that start brings the server to 0.5.0. It usually takes a few seconds, on a slow computer minutes, and no window shows until it is done.
-- **Update the server and its machines together**, with "Update now". A machine updated alone cannot be used until the server is on 0.5.0 too. A machine that was off is updated under Settings → Updates once it is back.
-- **Let working agents finish first.** This update still interrupts headless Claude chats; later ones no longer do.
-- **Leave machines switched on afterwards** until their older chats are copied to the server; a chat says so while messages are missing. The server's data folder grows, because it now holds your chats.
-- **If you turned off "Keep a copy of every transcript on the server"**, older chats, long outputs and images stay on their machine and open only while it is online. The text of chats you run on 0.5.0 is always stored on the server, because Podium shows them from there.
-- **Removed features' data.** Superagent chats are written to `~/.podium/removed-features/superagent/`, one Markdown file each. A file holds what the server had saved, often only your own messages, and names the agent's own history file on the machine, which has the full conversation. The Telegram bot token, its connected chats, the Shipping history and the records of epic integrations are deleted. Revoke the bot at Telegram, because old database backups can still hold its token. Tasks in the Shipping or Verifying stage move to Review and ask for you.
-- **Idle headless chats now pause** like terminal sessions and wake with your next message. The limits are under Settings → Machines.
-- **The server now runs as four processes**, still one service on one port. If you set `--roles` or `PODIUM_SERVER_ROLES`, a list that names `sync` with another role no longer starts; most installs set neither.
-- **Going back to 0.4.0.** Restore the pre-update database, clear a few files on every machine, and reinstall with `--version 0.4.0`; changes made on 0.5.0 are lost. Follow the [rollback steps](docs/data-and-upgrades.md#going-back-to-040).
+### Upgrading
+- **Free disk of 2.5× `podium.db`** is needed, and the first start takes longer.
+- **Back up `~/.config/podium/vault-default.key`.** The server needs it to start.
+- **Let agents finish, then update the server, machines and apps together.** If the Windows app runs your server, quit and reopen it once more.
+- **From 0.3.1:** signing in from another computer now needs HTTPS.
+- Read [all upgrade notes](docs/data-and-upgrades.md#upgrading-to-050) and [how to go back](docs/data-and-upgrades.md#going-back-to-040).
 
 ## [0.5.0-edge.5] - 2026-12-31
 
