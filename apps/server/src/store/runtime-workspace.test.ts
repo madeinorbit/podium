@@ -137,7 +137,9 @@ describe('two workspaces in one process', () => {
     )
     const read = await countStatements(stores.a, () => feature('a'))
     expect(read.result).toBe(true)
-    expect(read.statements).toBe(1)
+    // Only the policy's own read: on Postgres, work the write above woke may still run here.
+    const settingsReads = [...read.byQuery].filter(([query]) => /from "workspace_meta"/.test(query))
+    expect(settingsReads.map(([, count]) => count)).toEqual([1])
     expect(await feature('b')).toBe(false)
     expect(await stores.b.settings.getSettings()).toEqual(beforeB)
 
