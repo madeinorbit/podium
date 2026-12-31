@@ -14,6 +14,14 @@ it('names the exact OSS source on an orderable development train newer than publ
   expect(() => hostedDaemonVersion('0.4.0', 'bad', 'short')).toThrow()
 })
 
+it('is newer than the edge it was built after, the stable release to come and the last hosted build', () => {
+  const version = hostedDaemonVersion('0.5.0-edge.4', '1798718000', 'abcdef0'.padEnd(40, '1'))
+  expect(version).toBe('0.5.1-dev.1798718000+abcdef0')
+  for (const older of ['0.5.0-edge.4', '0.5.0-edge.5', '0.5.0', '0.4.1-dev.1798715664+a2900c5'])
+    expect(compareVersions(version, older)).toBe(1)
+  expect(() => hostedDaemonVersion('0.5.0-rc.1', '1798718000', 'a'.repeat(40))).toThrow()
+})
+
 it('keeps the whole rotation chain, so a machine offline through several rotations follows (POD-9045)', () => {
   const keys = [0, 1, 2].map(() => mintUpdateSigningKey())
   const [k0, k1, k2] = keys as [

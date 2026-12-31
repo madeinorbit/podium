@@ -52,6 +52,7 @@ function fakeIssues(
     [SENDER_ISSUE.id, SENDER_ISSUE],
   ])
   return {
+    attention: { recordSent: async () => {} },
     reports: {
       resolveRef: (ref: string) => {
         if (byId.has(ref)) return ref

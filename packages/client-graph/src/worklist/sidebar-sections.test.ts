@@ -119,6 +119,65 @@ describe('project sections', () => {
   })
 })
 
+describe('task order inside a project', () => {
+  const at = (minute: number) => `2026-10-05T13:${String(minute).padStart(2, '0')}:00Z`
+  const rows = (pool: MobxPool, taskSort?: SidebarState['taskSort']) =>
+    bands(pool, { taskSort })[0]!.rowIds
+  const ended = (id: string, issueId: string, minute: number) =>
+    session(id, issueId, { status: 'exited', activityAt: at(minute), agentState: null })
+  const seed = () =>
+    poolWith([
+      root('alpha', 0),
+      task('a', 'alpha', { sortKey: 'a', lastSentAt: at(5) }),
+      task('b', 'alpha', { sortKey: 'b', lastSentAt: at(20) }),
+      task('c', 'alpha', { sortKey: 'c' }),
+      ended('sa', 'a', 30),
+      ended('sb', 'b', 25),
+      ended('sc', 'c', 40),
+    ])
+
+  it('keeps the manual order until a sort is chosen', () => {
+    expect(rows(seed())).toEqual(['a', 'b', 'c'])
+    expect(rows(seed(), 'manual')).toEqual(['a', 'b', 'c'])
+  })
+
+  it('sorts by my last message, with tasks I never wrote to below in their manual order', () => {
+    const pool = seed()
+    expect(rows(pool, 'lastSent')).toEqual(['b', 'a', 'c'])
+    update(pool, [task('c', 'alpha', { sortKey: 'c', lastSentAt: at(50) })])
+    expect(rows(pool, 'lastSent')).toEqual(['c', 'b', 'a'])
+  })
+
+  it('sorts by the last activity of the sessions, whoever caused it', () => {
+    const pool = seed()
+    expect(rows(pool, 'lastActive')).toEqual(['c', 'a', 'b'])
+    update(pool, [ended('sb', 'b', 55)])
+    expect(rows(pool, 'lastActive')).toEqual(['b', 'c', 'a'])
+  })
+
+  it('lifts a task by a message to a task nested in it', () => {
+    const pool = seed()
+    update(pool, [
+      task('child', 'alpha', { parentId: 'a', lastSentAt: at(45) }),
+      ended('s-child', 'child', 1),
+    ])
+    expect(rows(pool, 'lastSent')).toEqual(['a', 'b', 'c'])
+  })
+
+  it('moves a row in an observed list, and redraws nothing for a time that moves no row', () => {
+    const pool = seed()
+    const seen: (readonly string[])[] = []
+    const stop = autorun(() => {
+      seen.push(rows(pool, 'lastActive'))
+    })
+    update(pool, [ended('sc', 'c', 41)])
+    expect(seen).toEqual([['c', 'a', 'b']])
+    update(pool, [ended('sb', 'b', 42)])
+    expect(seen.at(-1)).toEqual(['b', 'c', 'a'])
+    stop()
+  })
+})
+
 describe('task rows', () => {
   it('gives a top-level agent task with a live session its own row, and nests one under a human task', () => {
     const pool = poolWith([

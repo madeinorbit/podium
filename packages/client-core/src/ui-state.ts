@@ -127,6 +127,12 @@ export const CLIENT_DEVICE_LOCAL_UI_KEYS = [
   QUOTES_KEY,
   UI_STATE_KEYS.fileScroll,
   'podium.chat.stickyPrompts',
+  /**
+   * How the sidebar orders the tasks inside a project (POD-9612). Not a synced
+   * preference while it is being tried out: that record is strict, and an
+   * installed app that does not know a new leaf refuses the whole record.
+   */
+  'podium.sidebar.taskSort',
   /** Whether the diff sheet wraps long lines on this screen. */
   'podium:diff-sheet:wrap',
   'podium.sounds.enabled',
@@ -244,6 +250,7 @@ export const writeMissionScreenView = (mode: FlightDeckMode): string | null =>
   mode === 'full' ? null : mode
 
 export const STICKY_PROMPTS_KEY = 'podium.chat.stickyPrompts'
+export const SIDEBAR_TASK_SORT_KEY = 'podium.sidebar.taskSort'
 export const DIFF_SHEET_WRAP_KEY = 'podium:diff-sheet:wrap'
 export const SOUNDS_ENABLED_KEY = 'podium.sounds.enabled'
 export const SOUND_OWNER_KEY = 'podium.sounds.ownerWindow'

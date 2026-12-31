@@ -318,6 +318,12 @@ export class IssueStore {
     )
   }
 
+  /** `user` sent a message to the task or to a session on it (POD-9612), in the
+   *  send's own commit. */
+  async recordSent(scope: WriteScope, issueId: IssueId, user: UserId, at: string): Promise<void> {
+    await this.deps.store.issues.noteIssueSent(scope, user, issueId, at)
+  }
+
   /**
    * A reassignment's personal rows (POD-6290): the new assignee gets an
    * "assigned to you by `by`" row, or a join record when they assigned it to

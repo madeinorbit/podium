@@ -1243,6 +1243,14 @@ export const CHAINS: readonly MigrationChain[] = [
           tables: ['changes'],
         },
       ],
+      [
+        'apps/server/src/migrations/drizzle/20261231105727_last-sent-at/migration.sql',
+        {
+          reason:
+            'POD-9612: fills the column the same migration adds, from stored messages. The build before this one neither reads nor writes that column; a row that holds only it reads there as no markers, which it is.',
+          tables: ['issue_user_state'],
+        },
+      ],
     ]),
   },
   {
@@ -1269,6 +1277,14 @@ export const CHAINS: readonly MigrationChain[] = [
           reason:
             'POD-9552: moves task records the change log kept in the stages remove-shipper (20261210094252) took away to the stage it gave the tasks. No build since can write either stage, so no row the build before this one writes is touched.',
           tables: ['changes'],
+        },
+      ],
+      [
+        'apps/server/src/migrations/pg/drizzle/20261231105727_last-sent-at/migration.sql',
+        {
+          reason:
+            'POD-9612: fills the column the same migration adds, from stored messages. The build before this one neither reads nor writes that column; a row that holds only it reads there as no markers, which it is.',
+          tables: ['issue_user_state'],
         },
       ],
     ]),

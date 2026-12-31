@@ -255,9 +255,12 @@ const plantPerSession = (f: Fixture): (() => void) => {
 
 // POD-7758: the 200-row setup completes each first-start command, including its material and result.
 describe('session create: pinned statement counts at 5 and 200', { timeout: 90_000 }, () => {
-  // The launch now checks sandbox login, setup and command delivery and records
-  // agent state separately. The draft's fixed cost rises by 11 at both sizes.
-  const draftStatements = 76
+  // Statement lists against f5905606a4, the last green pins (POD-9617): 65 -> 73, at both sizes.
+  // +1 the agent state's own row (POD-9385), +1 its read at hand-over, for the working time so
+  // far; +1 a machine list, so an implicit pick skips sandboxes (POD-9323); +5 the machine's cloud
+  // row. Those five are one per piece of work: the create itself (four asks, one read, POD-9527),
+  // each of two command-send passes, the sandbox setup at hand-over, and the login copy check.
+  const draftStatements = 73
   const draft = pin(
     'createSession (draft, no issue)',
     // In one operation, as production runs it (a tRPC call or the launch effect, POD-8378).
@@ -354,8 +357,8 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
     // POD-8238: the five statements above, less the parking-facts transaction (begin, commit): 85 -> 88.
     // POD-8378: in an operation, the same five statements fewer: 88 -> 83.
     // The integration branch's row/query merges: 83 -> 81.
-    // Each additional draft statement costs one trip.
-    await expectConstantRoundTrips(draft, 92)
+    // Each of the eight additional draft statements costs one trip: 81 -> 89.
+    await expectConstantRoundTrips(draft, 89)
   }, 90_000)
 
   it('in process, a session on an issue', async () => {
@@ -385,8 +388,9 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
       // captured for this pin at dd7fd24a1a): 72 -> 77.
       // POD-8378: run in an operation, as production does: 77 -> 71.
       // The integration branch's row/query merges: 71 -> 69.
-      // The issue-bound launch adds 12 statements at both 5 and 200 rows.
-      81,
+      // As for the draft, and one read of the task's sessions: does its first start still wait for
+      // the code (POD-9344)? 69 -> 78.
+      78,
     )
   })
 
@@ -442,8 +446,8 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
     120_000,
   )
 
-  // The tRPC path includes the same fixed launch checks as the issue path.
-  const trpcStatements = 160
+  // The tRPC path includes the same nine fixed statements as the issue path: 148 -> 157.
+  const trpcStatements = 157
   onSqliteFeedTiming('over tRPC', async () => {
     // POD-6890: the same removed accounts environment read applies over tRPC: 106 -> 105.
     // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 107 -> 106.
@@ -499,7 +503,7 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
       // POD-8365: the same eleven statements as above, one round trip each: 204 -> 215.
       // POD-8378: the same nine statements, one round trip each: 215 -> 206.
       // As for the draft, the additional statements add one trip apiece.
-      await expectConstantRoundTrips(trpc, 208)
+      await expectConstantRoundTrips(trpc, 205)
     },
     60_000,
   )

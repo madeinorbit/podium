@@ -561,7 +561,9 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   // its queue row. Measured on the agents VM at both sizes: 104 -> 110, still fixed.
   // POD-8335: one unit for the message, turn and receipt removes four registry
   // reads and the separate apply check: 110 -> 105, measured at both sizes on the VM.
-  const trpcSessionStatements = 99
+  // POD-9612: a person's send notes its time on the task: their row is read for the record and
+  // written, both in the send's own commit: 99 -> 101.
+  const trpcSessionStatements = 101
 
   // POD-6218: the earliest admin is one statement (its row) and is read once per
   // operation, and so are its settings (`meta`, `user_preferences`). tRPC to a session
@@ -645,7 +647,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-7808: the saved outcome and atomic admission add six fixed round trips.
       // POD-8335: one unit shares the registry and apply check: 146 -> 141.
       // The integration branch's row/query merges: 141 -> 135.
-      135,
+      // POD-9612, as above: 135 -> 137.
+      137,
     )
   })
 
@@ -760,7 +763,9 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-8378: the repo registry read (+2): 25 -> 27.
       // POD-7808: the adapter reads its saved outcome once: 27 -> 28.
       // The integration branch's row/query merges: 28 -> 27.
-      27,
+      // POD-9612: the sender's row, read and written, and now that the send changes a synced
+      // record, the commit's capture mark and drain: 27 -> 31.
+      31,
     )
   })
 

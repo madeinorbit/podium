@@ -57,6 +57,8 @@ export interface SliceIssue {
   /** The viewer's removable "assigned to you by X" row (POD-6290). */
   assignedAt?: string | null
   assignedBy?: string | null
+  /** When the viewer last sent a message to the task or to a session on it (POD-9612). */
+  lastSentAt?: string | null
   repoId?: string | null
   repoPath: string
   /** The repo's server-decided name (`repo.name`, joined like `repoPath`; POD-6246). */

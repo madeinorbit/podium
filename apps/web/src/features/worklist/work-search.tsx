@@ -78,13 +78,16 @@ export function useWorkFilterState(): Omit<WorkFilter, 'total' | 'hits'> {
 /** The field itself. `flex-none`, above the scroller: filtering the list must
  *  never move the control you are filtering it with.
  *  Optional trailing status stays inside the well so the filter shares the
- *  column's full control width, even while the status mark is invisible. */
+ *  column's full control width, even while the status mark is invisible.
+ *  `action` is a control of its own beside the well. */
 export function WorkSearchField({
   filter,
   trailing,
+  action,
 }: {
   filter: WorkFilter
   trailing?: ReactNode
+  action?: ReactNode
 }): JSX.Element {
   const { query, setQuery, filtering, hits, total, inputRef } = filter
   return (
@@ -139,6 +142,7 @@ export function WorkSearchField({
           {filtering ? `${hits}/${total}` : modChord('F')}
         </span>
       </div>
+      {action}
     </div>
   )
 }

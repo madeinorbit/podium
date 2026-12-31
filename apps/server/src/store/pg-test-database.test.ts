@@ -6,7 +6,7 @@
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PG_MIGRATIONS } from '../migrations/pg/index'
 import { openStoreDatabase, PostgresLocationError } from '../store-database'
 import {
@@ -22,9 +22,11 @@ import {
   testStoreEngine,
 } from '../test-support/pg-test-database'
 import {
+  connectionLimitProblem,
   containerAdminUrl,
   containerRunArgs,
   PG_TEST_DEFAULT_PORT,
+  PG_TEST_MAX_CONNECTIONS,
   PG_TEST_PORT_ENV,
   PG_TEST_TMPFS_MIB,
   type PgTemplateSource,
@@ -39,6 +41,26 @@ async function query<Row>(database: PgTestDatabase, sql: string): Promise<Row[]>
     return await client.unsafe<Row>(sql)
   } finally {
     await client.close({ timeout: 5 })
+    await untilUnused(database.name)
+  }
+}
+
+/**
+ * The server ends a session a moment after its client closed it. A database still listed as in
+ * use at a test's end is kept until the file's end, by design, so a test about the drop waits.
+ */
+async function untilUnused(name: string): Promise<void> {
+  const admin = connectPgTest(pgTestEnvironment().url)
+  try {
+    await vi.waitFor(
+      async () =>
+        expect(
+          await admin.unsafe('SELECT pid FROM pg_stat_activity WHERE datname = $1', [name]),
+        ).toEqual([]),
+      { timeout: 10_000 },
+    )
+  } finally {
+    await admin.close({ timeout: 5 })
   }
 }
 
@@ -120,6 +142,21 @@ describe.skipIf(testStoreEngine() !== 'pg')('postgres test databases', () => {
     expect(made).toContain(fileScoped.name)
     await dropPgTestDatabases()
     expect(await existing(made)).toEqual([])
+  })
+})
+
+describe('the test server connection limit (POD-9617)', () => {
+  it("refuses a server at Postgres's default and names the setting", () => {
+    expect(connectionLimitProblem(100)).toMatch(
+      `allows 100 connections and the leg needs ${PG_TEST_MAX_CONNECTIONS}`,
+    )
+    expect(connectionLimitProblem(PG_TEST_MAX_CONNECTIONS)).toBeUndefined()
+  })
+
+  it('starts the container with the limit the leg needs', () => {
+    expect(containerRunArgs(PG_TEST_DEFAULT_PORT)).toContain(
+      `max_connections=${PG_TEST_MAX_CONNECTIONS}`,
+    )
   })
 })
 

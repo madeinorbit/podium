@@ -19,7 +19,6 @@ import { SessionRegistry } from '../../live/relay'
 import type { SessionRow } from '../../store'
 import { saveAgentState } from '../../test-support/agent-state-body'
 import { attachHostDaemon } from '../../test-support/host-daemon'
-import { messageTestWriter } from '../../test-support/message-writer'
 import { openTestStore } from '../../test-support/open-test-store'
 import { seedRows } from '../../test-support/seed-rows'
 import { seedSessionRow } from '../../test-support/session-row-seed'
@@ -183,7 +182,7 @@ describe.each([
     const late = await w.session(runs, { activityAt: ago(HOUR) }, conversation('late'))
     const early = await w.session(runs, { activityAt: ago(2 * HOUR) }, conversation('early'))
     const { message } = await w.reg.services.messages.send(
-      messageTestWriter(),
+      w.writer,
       { kind: 'operator' },
       { to: { kind: 'issue', id: issueId }, body: 'Please look', lifecycle: 'wake' },
     )

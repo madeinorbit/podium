@@ -18,12 +18,7 @@ export function issueInput(
 ): SliceIssue | undefined {
   if (!projection) return undefined
   let memo = composed
-  for (const key of [
-    projection,
-    userState ?? NONE,
-    gitState ?? NONE,
-    deps,
-  ]) {
+  for (const key of [projection, userState ?? NONE, gitState ?? NONE, deps]) {
     let next = memo.next.get(key)
     if (!next) {
       next = { next: new WeakMap() }
@@ -48,6 +43,7 @@ export function issueInput(
     joinedVia: userState?.joinedVia ?? null,
     assignedAt: userState?.assignedAt ?? null,
     assignedBy: userState?.assignedBy ?? null,
+    lastSentAt: userState?.lastSentAt ?? null,
     gitState: git,
     deps,
     blocked,

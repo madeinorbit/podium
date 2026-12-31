@@ -379,7 +379,11 @@ the local container's disk, so it does not run there.
   `docker rm -f podium-test-pg` when no lane is running. `PODIUM_TEST_PG_PORT` moves the
   port; a container with other settings is refused, not replaced.
 - *CI, or your own server:* `PODIUM_TEST_PG_URL=postgres://…/postgres` skips Docker and the
-  lock.
+  lock. The server must allow 500 connections (`max_connections`), as a new container does: a
+  store a test leaves open keeps its pool until the file ends (two workers peaked at 255), and
+  at Postgres's default of 100 unrelated tests fail with "sorry, too many clients already".
+  The lane refuses a server with a lower limit before it runs a test. CI sets it through
+  `POSTGRES_INITDB_ARGS`.
 - *Template:* one database per migration-chain digest, `podium_tpl_<digest>`, built once by
   the real Postgres runner (`migrations/pg/index.ts`, POD-6981) and never connected to, so
   every clone starts at the head of the chain with its ledger. A test that needs a database

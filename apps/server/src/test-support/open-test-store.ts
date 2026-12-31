@@ -85,7 +85,8 @@ export async function openTestStore(
       ...storeOptions,
       changeCapture: 'whenLogAttaches',
       workspace: options.workspace ?? SELF_HOSTED_WORKSPACE_ID,
-      // A test file may hold many stores at once; the leg's server has 300 connections.
+      // A test file may hold many stores at once; the server's connections are limited
+      // (`PG_TEST_MAX_CONNECTIONS`, pg-test-host.ts).
       ...(clone === undefined ? {} : { poolSize: 3 }),
     },
   )

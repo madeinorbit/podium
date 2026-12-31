@@ -48,6 +48,7 @@ import {
 import { captureWrite } from '../sync/capture-pg'
 import { type ChangeLogCommit, throughChangeLog } from './change-log-commit'
 import type { CloudMachineRow } from './cloud-machine-row'
+import { currentOperation, operationSlot } from './executor/operation-scope'
 import type { StoreTables, WorkspaceDb, WorkspaceQueries } from './executor/sync-drizzle'
 import {
   inListOf,
@@ -581,6 +582,18 @@ export class CloudMachinesRepository {
    * the write path whichever process writes it.
    */
   private logCommit: ChangeLogCommit | undefined
+  /**
+   * The machines one operation found to be no cloud machines (POD-9527): a session start asks
+   * that of its machine at each step, and on an ordinary machine the answer is always this one.
+   * Only the ABSENCE is kept, and it cannot go stale: a cloud row is inserted in the transaction
+   * that enrolls its machine under a new id, so a machine without one never gets one. An id this
+   * operation makes a cloud machine of is read live from then on. A row that exists is never
+   * kept: its power, generation and operation are decided on as they are now.
+   */
+  private readonly plainMachines = operationSlot(() => ({
+    absent: new Set<MachineId>(),
+    made: new Set<MachineId>(),
+  }))
 
   constructor(queries: WorkspaceQueries) {
     this.db = queries.db
@@ -595,7 +608,11 @@ export class CloudMachinesRepository {
   }
 
   async get(machineId: MachineId): Promise<CloudMachineRow | undefined> {
-    return (await byMachine(this.db).get({ machineId })) as CloudMachineRow | undefined
+    const known = currentOperation()?.slot(this.plainMachines)
+    if (known?.absent.has(machineId)) return undefined
+    const row = (await byMachine(this.db).get({ machineId })) as CloudMachineRow | undefined
+    if (row === undefined && known && !known.made.has(machineId)) known.absent.add(machineId)
+    return row
   }
 
   async places() {
@@ -668,6 +685,9 @@ export class CloudMachinesRepository {
 
   /** A new cloud machine: awake wanted, provisioning, generation 1 (design 4.2). */
   async insert(row: NewCloudMachine): Promise<void> {
+    const known = currentOperation()?.slot(this.plainMachines)
+    known?.made.add(row.machineId)
+    known?.absent.delete(row.machineId)
     await this.write(async () => await insertRow(this.db).run({ ...row }))
   }
 

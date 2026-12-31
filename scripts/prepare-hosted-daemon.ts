@@ -20,12 +20,14 @@ import {
 } from './release'
 
 export function hostedDaemonVersion(base: string, commitSeconds: string, sha: string): string {
-  const core = /^(\d+)\.(\d+)\.(\d+)$/.exec(base)
+  // Between an edge release and its stable one the base is the edge's (`0.5.0-edge.4`).
+  const core = /^(\d+)\.(\d+)\.(\d+)(?:-edge\.\d+)?$/.exec(base)
   if (!core || !/^\d+$/.test(commitSeconds) || !/^[0-9a-f]{40}$/.test(sha))
     throw new Error(
       'hosted daemon version requires a release base, commit time and full source SHA',
     )
-  // The next patch's development train is newer than the last public stable build.
+  // The next patch's development train is newer than the public build, stable or edge, and than
+  // the stable one an edge leads to.
   return `${core[1]}.${core[2]}.${Number(core[3]) + 1}-dev.${commitSeconds}+${sha.slice(0, 7)}`
 }
 
