@@ -543,10 +543,15 @@ function deferredNote(operation: Operation): string | undefined {
   }
   if (reconnecting.length > 0) {
     const subject = deferredSubject(reconnecting)
+    const one = reconnecting.length === 1
+    // Only a running update takes a returning machine along. After it a person starts the next one
+    // (POD-9581): the server never updates a machine on its own.
     notes.push(
       subject +
-        ' will update when ' +
-        (reconnecting.length === 1 ? 'it reconnects.' : 'they reconnect.'),
+        (TERMINAL.has(operation.state)
+          ? `${one ? ' was' : ' were'} offline. Once ${one ? 'it is' : 'they are'} back, update ` +
+            `${one ? 'it' : 'them'} under Settings → Updates.`
+          : ` will update when ${one ? 'it reconnects' : 'they reconnect'}.`),
     )
   }
   return notes.join(' ')

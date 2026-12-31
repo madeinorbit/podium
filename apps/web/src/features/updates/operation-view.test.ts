@@ -455,7 +455,9 @@ describe('operationView — the seven states', () => {
     const result = view(payload)
     expect(result.state).toBe('done')
     expect(result.subtitle).toContain('Updated, except macbook, laptop')
-    expect(result.deferredNote).toBe('macbook, laptop will update when they reconnect.')
+    expect(result.deferredNote).toBe(
+      'macbook, laptop were offline. Once they are back, update them under Settings → Updates.',
+    )
     expect(result.indicator).toBe('idle-dot')
   })
 
@@ -563,11 +565,10 @@ describe('operationView — the seven states', () => {
     expect(result.deferredNote).not.toMatch(/when it reconnects/i)
   })
 
-  it('keeps the reconnect promise for machines whose target is still on offer', () => {
+  it('keeps the reconnect promise while the update runs, for machines whose target is still on offer', () => {
     const payload = operationPayload({
-      state: 'done',
-      finishedAt: NOW,
-      steps: [{ id: 'machines', title: 'Updating your machines', state: 'done' }],
+      state: 'running',
+      steps: [{ id: 'machines', title: 'Updating your machines', state: 'running' }],
       deferred: [
         { id: 'm_laptop', name: 'laptop', reason: 'target-superseded' },
         { id: 'm_mac', name: 'macbook', reason: 'offline' },
