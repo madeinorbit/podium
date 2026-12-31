@@ -17,6 +17,7 @@ import { UpdatePanel } from './UpdatePanel'
 import {
   APPROVAL_UNCONFIRMED_SENTENCE,
   desktopChannelOf,
+  installOnceUpdaterAnswers,
   surfaceFromDesktopBridge,
   UNCONFIRMED_UPDATE_NOTE,
   type UpdateStateResult,
@@ -1749,5 +1750,53 @@ describe('a page whose assets the server has replaced', () => {
 
     await waitFor(() => expect(results.at(-1)?.server.appVersion).toBe('0.1.1-dev.1+a55ec3d'))
     expect(results.at(-1)?.view.state).toBe('none')
+  })
+})
+
+/** Released shells ask their supervisor once, and it is still starting then (POD-9578). */
+describe('installOnceUpdaterAnswers', () => {
+  const refusal = (code: string) => ({ code, message: `refused: ${code}` })
+
+  afterEach(() => vi.useRealTimers())
+
+  it('asks again until the updater is up', async () => {
+    vi.useFakeTimers()
+    const install = vi
+      .fn<() => Promise<void>>()
+      .mockRejectedValueOnce(refusal('updater-unavailable'))
+      .mockRejectedValueOnce(refusal('updater-unavailable'))
+      .mockResolvedValue(undefined)
+    const done = installOnceUpdaterAnswers(install)
+    await vi.advanceTimersByTimeAsync(10_000)
+    await done
+    expect(install).toHaveBeenCalledTimes(3)
+  })
+
+  it('gives up after two minutes with the refusal', async () => {
+    vi.useFakeTimers()
+    const install = vi.fn(async () => Promise.reject(refusal('updater-unavailable')))
+    const done = installOnceUpdaterAnswers(install).catch((error: unknown) => error)
+    await vi.advanceTimersByTimeAsync(130_000)
+    expect(await done).toEqual(refusal('updater-unavailable'))
+    const asked = install.mock.calls.length
+    expect(asked).toBeGreaterThan(10)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(install).toHaveBeenCalledTimes(asked)
+  })
+
+  it('never repeats another failure, nor one that came after work was done', async () => {
+    vi.useFakeTimers()
+    const invalid = vi.fn(async () => Promise.reject(refusal('signature-invalid')))
+    await expect(installOnceUpdaterAnswers(invalid)).rejects.toEqual(refusal('signature-invalid'))
+    expect(invalid).toHaveBeenCalledTimes(1)
+
+    const late = vi.fn(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20_000))
+      throw refusal('updater-unavailable')
+    })
+    const done = installOnceUpdaterAnswers(late).catch((error: unknown) => error)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(await done).toEqual(refusal('updater-unavailable'))
+    expect(late).toHaveBeenCalledTimes(1)
   })
 })

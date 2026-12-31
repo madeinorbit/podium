@@ -244,6 +244,39 @@ export function continuesIntoAppInstall(input: {
   )
 }
 
+/** How long the app's updater may need to answer after this machine's own update. */
+const UPDATER_START_MS = 120_000
+/** An updater that is not there refuses at once; a later failure is one of the install itself. */
+const UPDATER_REFUSES_WITHIN_MS = 5_000
+
+/**
+ * ASK AGAIN WHILE THE APP'S UPDATER IS STILL STARTING (POD-9578).
+ *
+ * The shell installs through the machine's supervisor. The update of the machine has just replaced
+ * that one, and the new one reports its version before it opens the channel the shell uses, which
+ * it does only once its children are healthy. So the operation is `done`, and the install asked for
+ * right then was refused, for good. Released shells ask once; the page they load asks again.
+ * Nothing was started by such a refusal: reading the updater's status is the shell's first step.
+ */
+export async function installOnceUpdaterAnswers(install: () => Promise<void>): Promise<void> {
+  const deadline = Date.now() + UPDATER_START_MS
+  for (let pause = 1_000; ; pause = Math.min(pause + 1_000, 5_000)) {
+    const asked = Date.now()
+    try {
+      return await install()
+    } catch (error) {
+      if (
+        toActionError(error).code !== 'updater-unavailable' ||
+        Date.now() - asked > UPDATER_REFUSES_WITHIN_MS ||
+        Date.now() + pause > deadline
+      )
+        throw error
+      updatesLog.info('the desktop updater is not up yet; asking again', { pauseMs: pause })
+    }
+    await new Promise((resolve) => setTimeout(resolve, pause))
+  }
+}
+
 /**
  * Leave restart recovery to the query transport: it waits for readiness and
  * replays this idempotent read. A failure or an unfamiliar payload stays
@@ -992,7 +1025,7 @@ export function useUpdateState(options: UseUpdateStateOptions): UpdateStateResul
             const install = nativeDesktopBridge()?.installUpdate
             if (!install) break
             if (desktopChannel === undefined) throw new Error(UNKNOWN_DESKTOP_CHANNEL)
-            await install(desktopChannel, expectedDesktopVersion)
+            await installOnceUpdaterAnswers(() => install(desktopChannel, expectedDesktopVersion))
             /**
              * REACHING THIS LINE IS ITSELF THE FAILURE (POD-2152).
              *
