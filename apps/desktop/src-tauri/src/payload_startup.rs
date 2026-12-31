@@ -149,6 +149,11 @@ impl PayloadUsageLease {
     }
 }
 
+/// How long the bundled runtime may take to be put in place before the installed one starts
+/// instead. Windows writes and scans every file of it: 56, 93 and more than 120 seconds measured
+/// on one slow machine, and past the limit the old server simply stays (POD-9572).
+const PREPARATION_LIMIT: Duration = Duration::from_secs(if cfg!(windows) { 300 } else { 120 });
+
 fn run_bundled_startup(
     seed: &Path,
     lease: &PayloadUsageLease,
@@ -185,7 +190,7 @@ fn run_bundled_startup(
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| "cannot start bundled payload preparation")?;
-    let deadline = Instant::now() + Duration::from_secs(120);
+    let deadline = Instant::now() + PREPARATION_LIMIT;
     loop {
         if child
             .try_wait()
