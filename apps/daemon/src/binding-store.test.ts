@@ -2053,6 +2053,108 @@ describe('return handoff over handoff history (POD-7534)', () => {
     expect(await store.transition(returnClaim())).toMatchObject({ status: 'rejected' })
   })
 
+  // Typed into the source's program before the move stopped it, and not yet seen in its history:
+  // a chat moved right after a message (POD-9594). No process and no daemon is left to close it.
+  const typedBefore = {
+    turnId: 'typed-before-the-move',
+    text: 'Go on',
+    typingStartedAt: '2026-07-31T11:59:59.900Z',
+  }
+
+  async function movedRightAfterMessage(now = soon, fact: Record<string, unknown> = placement) {
+    const root = await tempRoot()
+    const receipts = join(root, 'receipts')
+    await mkdir(receipts)
+    const before = await BindingStore.open({ dir: root, now: () => now })
+    await before.ensureBinding({
+      sessionId: moved,
+      agentKind: 'codex',
+      claimantMachineId: machine,
+      delegation: serverDelegation(moved, alice),
+    })
+    await before.saveTerminalProofWatch(moved, typedBefore)
+    await sourceTransfer(before, 'outbound', machine, destination)
+    // The daemon starts again, and the server says where the session is now.
+    const store = await BindingStore.open({ dir: root, now: () => now })
+    store.setSourceProcessProbe(async () => false)
+    await store.inventory(receipts)
+    store.confirmInventory(machine, { [moved]: fact as never })
+    expect(store.isQuarantined(moved)).toBe(true)
+    return { store, receipts }
+  }
+
+  it('admits the return of a session moved before its last message was proven', async () => {
+    const { store } = await movedRightAfterMessage()
+    expect(await store.targetClaimRefusal(returnClaim())).toBeUndefined()
+    expect(await store.transition(returnClaim())).toMatchObject({ status: 'applied' })
+    expect(await store.transition(targetStep('commit'))).toMatchObject({ status: 'applied' })
+    // THE WATCH DOES NOT COME BACK. The returned program would read it against a history written
+    // on the other machine too, where the same words sent again would prove this message. With no
+    // watch nothing is reported for it: it stays unconfirmed. A watch never types anything.
+    expect(await store.terminalProofWatches(moved)).toEqual([])
+    expect((await store.read(moved))?.terminalProofWatches).toEqual([])
+  })
+
+  it('does not bring the watch back without a reconnect either', async () => {
+    // No inventory since the export: this return passes no history gate.
+    const root = await tempRoot()
+    const live = await BindingStore.open({ dir: root, now: () => soon })
+    await live.ensureBinding({
+      sessionId: moved,
+      agentKind: 'codex',
+      claimantMachineId: machine,
+      delegation: serverDelegation(moved, alice),
+    })
+    await live.saveTerminalProofWatch(moved, typedBefore)
+    await sourceTransfer(live, 'outbound', machine, destination)
+    expect(live.isQuarantined(moved)).toBe(false)
+    expect(await live.transition(returnClaim())).toMatchObject({ status: 'applied' })
+    expect(await live.transition(targetStep('commit'))).toMatchObject({ status: 'applied' })
+    expect(await live.terminalProofWatches(moved)).toEqual([])
+  })
+
+  it('gives the watch back to the history when the return aborts', async () => {
+    const { store } = await movedRightAfterMessage()
+    expect(await store.transition(returnClaim())).toMatchObject({ status: 'applied' })
+    expect(await store.transition(targetStep('abort'))).toMatchObject({ status: 'applied' })
+    expect((await store.read(moved))?.terminalProofWatches).toEqual([typedBefore])
+    // A second try is admitted as the first was.
+    expect(
+      await store.targetClaimRefusal(
+        returnClaim({ transitionId: 'again:target-claim', transferId: 'again' }),
+      ),
+    ).toBeUndefined()
+  })
+
+  it('refuses a return while a message typed after the move claim is unproven', async () => {
+    const { store } = await movedRightAfterMessage()
+    await store.saveTerminalProofWatch(moved, {
+      turnId: 'typed-after',
+      text: 'Go on',
+      typingStartedAt: soon,
+    })
+    expect(await store.targetClaimRefusal(returnClaim())).toBe('proof-watch-open')
+    expect(await store.transition(returnClaim())).toMatchObject({ status: 'rejected' })
+  })
+
+  it('refuses a return over a watch that does not say when it was typed', async () => {
+    const { store } = await movedRightAfterMessage()
+    await store.saveTerminalProofWatch(moved, { ...typedBefore, typingStartedAt: 'unknown' })
+    expect(await store.targetClaimRefusal(returnClaim())).toBe('proof-watch-open')
+  })
+
+  it('retires the history of a session moved before its last message was proven', async () => {
+    const late = new Date(Date.parse(settledAt) + HANDOFF_HISTORY_RETENTION_MS).toISOString()
+    const { store, receipts } = await movedRightAfterMessage(late, {
+      ...placement,
+      retireHandoffHistory: true,
+    })
+    expect(await store.retireHandoffHistory(async () => false, receipts)).toMatchObject({
+      retired: 1,
+      heldForEvidence: 0,
+    })
+  })
+
   it('retires old exported receipt delivery when authorized history retention ends', async () => {
     const { store, receipts } = await legacyExport()
     store.confirmInventory(machine, { [moved]: { ...placement, retireHandoffHistory: true } })
