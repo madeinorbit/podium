@@ -721,9 +721,10 @@ after the update: the backup then describes a server that is no longer here.
 Do steps 1 to 7 on the server first. Then do steps 1 and 5 to 7 on every other machine that
 ran 0.5.0. Use one shell for all steps, so that the two folders set in step 1 stay set.
 
-1. Let running agents finish and stop the open ones (you can resume them afterwards), then stop
-   Podium. It is stopped when `podium status` shows nothing running; `podium stop` may still print
-   lines like `Failed to stop … not loaded`. Do not run `podium doctor --fix` here, it starts Podium.
+1. Stop every open agent session (you can resume them afterwards), then stop Podium. `podium stop`
+   may print several `Failed to stop` lines and `Command failed`; that is normal. What counts is
+   `Podium is stopped` in `podium status`. Do not run the `podium doctor --fix` it suggests, that
+   starts Podium again.
 
    ```sh
    state="${PODIUM_STATE_DIR:-$HOME/.podium}"
@@ -789,7 +790,7 @@ ran 0.5.0. Use one shell for all steps, so that the two folders set in step 1 st
 6. Install exactly 0.4.0. It must print `0.4.0` at the end:
 
    ```sh
-   curl -fsSL https://podium.do/install.sh | sh -s -- --version 0.4.0
+   curl -fsSL https://podium.do/install.sh | setsid -w sh -s -- --version 0.4.0
    podium --version
    ```
 
@@ -800,8 +801,10 @@ ran 0.5.0. Use one shell for all steps, so that the two folders set in step 1 st
    conversations from 0.5.0's folder (`~/.local/share/podium-opencode`) available where 0.4.0
    looks for them.
 
-   **On a machine that is not the server, Podium's setup opens at the end. Press Ctrl+C.** The
-   machine keeps its settings. Enter would make it a server of its own.
+   **Keep the `setsid -w`.** Without it the installer opens Podium's setup on every machine that is
+   not the server ("What do you want this machine to do?"). If you see that question, press Ctrl+C:
+   the new files are installed and the settings stay. Enter would make the machine a server of its
+   own.
 7. Start Podium: `podium`. A machine keeps its connection to the server; you do not join it
    again.
 
@@ -821,8 +824,8 @@ A phone app cannot go back; use Podium in the phone's browser until the server i
   chats, the Telegram bot and the Shipping records that 0.5.0 had removed. Stored keys open with
   the same vault key file: do not delete or replace `~/.config/podium/vault-default.key`.
 - An agent that stayed open while you went back may stand still with an empty terminal. Stop it and
-  resume it. One that is started again may then run with default permissions, and a message typed
-  into it around the update may be typed again. A session started on 0.5.0 is
+  resume it. It may then run with default permissions, and a message typed into it around the update
+  may be typed again. A session started on 0.5.0 is
   unknown to 0.4.0 and is not shown; its process may still run, so end it on its machine.
 - Attachments you had not sent yet in a message box must be attached again.
 - If Podium in the phone's browser warns that offline changes may not survive, sign out and in there.
