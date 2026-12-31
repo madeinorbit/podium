@@ -1,5 +1,5 @@
 import { expect, type Page, test } from '@playwright/test'
-import { RELAY } from './_harness'
+import { launchDraft, RELAY } from './_harness'
 
 /**
  * Runtime verification of the optimistic "New <Agent> in <Repo>" spawn (#119)
@@ -35,13 +35,11 @@ test('optimistic spawn paints one draft row and reconciles to a single live sess
   page.on('pageerror', (e) => pageErrors.push(String(e)))
 
   const aside = await openUnified(page)
-  const splitMain = aside.getByRole('button', { name: /^New .+ in .+/ })
-  await expect(splitMain).toBeEnabled({ timeout: 20_000 })
 
   const rows = () => aside.getByTestId('unified-issue-row').count()
   const before = await rows()
 
-  await splitMain.click()
+  await launchDraft(page)
 
   // The optimistic draft-agent row appears (fast — no round-trip gating it).
   await expect.poll(rows, { timeout: 5_000 }).toBe(before + 1)
@@ -87,7 +85,7 @@ test('optimistic spawn paints one draft row and reconciles to a single live sess
     ;(window as unknown as { __arrivalProbe: typeof probe }).__arrivalProbe = probe
   })
 
-  await splitMain.click()
+  await launchDraft(page)
   await page.waitForFunction(
     () =>
       ((window as unknown as { __arrivalProbe?: { frames: number[] } }).__arrivalProbe?.frames

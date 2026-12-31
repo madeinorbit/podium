@@ -6,8 +6,8 @@
  * send → deliver/queue → ledger end-to-end in a real browser.
  */
 import { expect, test } from '@playwright/test'
-import { makeTrpc } from '../../../apps/web/src/app/trpc'
-import { RELAY } from './_harness'
+import { serverCall } from './_phone-terminal'
+import { launchDraft, RELAY } from './_harness'
 
 test.skip(({ isMobile }) => isMobile, 'the right dock is desktop chrome')
 test.setTimeout(180_000)
@@ -26,22 +26,16 @@ test('Messages dock tab lists ledger rows for the active session', async ({ page
   }
   const aside = page.locator('aside').first()
   await aside.waitFor({ state: 'visible', timeout: 60_000 })
-  // Spawn via the sidebar's `New <Agent> in <Repo>` split button (optimistic
-  // spawn navigates into the workspace and focuses the pane).
-  await aside
-    .getByRole('button', { name: /^New .+ in .+/ })
-    .first()
-    .click()
+  await launchDraft(page)
   await expect(page.locator('button[aria-label="New panel"]:visible').first()).toBeVisible({
     timeout: 30_000,
   })
 
-  const trpc = makeTrpc('http://localhost:8799')
   let sessions: { sessionId: string }[] = []
   await expect
     .poll(
       async () => {
-        sessions = (await trpc.sessions.list.query()) as { sessionId: string }[]
+        sessions = await serverCall(page, 'sessions.list')
         return sessions.length
       },
       { timeout: 30_000 },
@@ -49,7 +43,7 @@ test('Messages dock tab lists ledger rows for the active session', async ({ page
     .toBeGreaterThan(0)
   // Address every live session so whichever one the pane shows has traffic.
   for (const s of sessions) {
-    await trpc.messages.send.mutate({
+    await serverCall(page, 'messages.send', {
       to: s.sessionId,
       body: 'ledger probe — hello from the operator',
       urgency: 'fyi',

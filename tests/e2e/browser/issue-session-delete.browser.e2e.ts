@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { RELAY } from './_harness'
+import { launchDraft, RELAY } from './_harness'
 
 /**
  * Real browser coverage for the issue/session lifecycle: the unified sidebar's
@@ -23,9 +23,7 @@ test('sidebar issue delete removes its sessions and the tracker can restore the 
   await aside.waitFor({ state: 'visible', timeout: 60_000 })
   const rows = aside.getByTestId('unified-issue-row')
   if ((await rows.count()) === 0) {
-    const spawn = aside.getByRole('button', { name: /^New .+ in .+/ })
-    await expect(spawn).toBeEnabled({ timeout: 30_000 })
-    await spawn.click()
+    await launchDraft(page)
   }
   await expect(rows.first()).toBeVisible({ timeout: 30_000 })
   const before = await rows.count()

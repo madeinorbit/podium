@@ -138,6 +138,25 @@ export async function gotoWorkspace(page: Page): Promise<void> {
   await newPanelBtn.waitFor({ state: 'visible', timeout: 15_000 })
 }
 
+/** Launch the same empty draft that the former sidebar split button created.
+ * Return the selected project label for checks that compare worklist consumers. */
+export async function launchDraft(page: Page, project?: RegExp): Promise<string> {
+  const composer = page.getByTestId('cold-start-deck')
+  if (!(await composer.isVisible())) {
+    await page.locator('aside').first().getByTestId('new-task-button').click()
+  }
+  const choice = composer.getByRole('button', { name: /^Project:/ })
+  await expect(choice).toBeVisible()
+  if (project) {
+    await choice.click()
+    await page.getByRole('menuitem', { name: project }).click()
+    await expect(choice).toContainText(project)
+  }
+  const name = (await choice.innerText()).trim()
+  await composer.getByTestId('cold-start-launch').click()
+  return name
+}
+
 /** Open the workspace through the current task-first launch path. */
 export async function openWorkspace(page: Page): Promise<void> {
   await openHome(page, 'desktop')

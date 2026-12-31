@@ -1,5 +1,5 @@
 import { expect, type Page, test } from '@playwright/test'
-import { RELAY } from './_harness'
+import { launchDraft, RELAY } from './_harness'
 
 /**
  * POD-331 — RUNTIME VERIFICATION OF THE PUBLISHED WORKLIST SLICE.
@@ -47,16 +47,9 @@ test('sidebar and command palette both render from the one published worklist sl
   const aside = page.locator('aside').first()
 
   // ---- CONSUMER 1: the sidebar. Seed a work row with a real click. ----
-  const splitMain = aside.getByRole('button', { name: /^New .+ in .+/ })
-  await expect(splitMain).toBeEnabled({ timeout: 20_000 })
 
-  // The spawn button's label is `New <Agent> in <Repo>`, and the <Repo> half is
-  // chosen from the slice's `sections` — so it is itself a read of the
-  // derivation, before any row exists.
-  const repoName = (await splitMain.textContent())?.match(/ in (.+)$/)?.[1]?.trim() ?? ''
+  const repoName = await launchDraft(page)
   expect(repoName).not.toBe('')
-
-  await splitMain.click()
   await expect
     .poll(async () => aside.getByTestId('unified-issue-row').count(), { timeout: 30_000 })
     .toBeGreaterThan(0)
