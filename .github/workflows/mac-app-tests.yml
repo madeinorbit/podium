@@ -1,0 +1,61 @@
+# Temporary (POD-9636): the published 0.5.1 edge Mac app on a clean Mac. Never merged.
+name: Mac app tests 0.5.1
+on:
+  push:
+    branches: ['checks/0.5.1-mac*']
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    name: ${{ matrix.name }}
+    runs-on: macos-15
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: own-local-050-a, run: 'updates.py local:0.5.0' }
+          - { name: own-local-050-b, run: 'updates.py local:0.5.0' }
+          - { name: own-local-040, run: 'updates.py local:0.4.0' }
+          - { name: own-remote-050, run: 'updates.py remote:0.5.0' }
+    env:
+      PODIUM_DEVELOPMENT: '1'
+      PODIUM_TELEMETRY: 'off'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: What this Mac allows
+        run: |
+          sw_vers; uname -m; csrutil status || true; spctl --status || true; df -h / | tail -1
+          mkdir -p "$RUNNER_TEMP/macapp" results
+          swiftc -O -o "$RUNNER_TEMP/macapp/ax" mac-app-tests/ax.swift
+          "$RUNNER_TEMP/macapp/ax" trusted
+          sqlite3 "$HOME/Library/Application Support/com.apple.TCC/TCC.db" 'select count(*) from access' || true
+          launchctl setenv PODIUM_DEVELOPMENT 1
+          launchctl setenv PODIUM_TELEMETRY off
+          screencapture -x -t jpg results/00-desktop.jpg
+          "$RUNNER_TEMP/macapp/ax" pids | cut -d' ' -f1-4
+      - name: Run
+        run: |
+          IFS=';' read -ra parts <<< "$PLAN"
+          for part in "${parts[@]}"; do python3 -u mac-app-tests/${part# } || true; done
+        env:
+          OUT: results
+          PLAN: ${{ matrix.run }}
+      - name: Results
+        if: always()
+        run: |
+          cat results/results.tsv || true
+          { echo '| Result | Check | Detail |'; echo '| --- | --- | --- |'; sed 's/|/\\|/g; s/	/ | /g; s/^/| /; s/$/ |/' results/results.tsv; } >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: mac-${{ matrix.name }}
+          path: results/
+          retention-days: 7
