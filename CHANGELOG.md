@@ -7,16 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.5.1-edge.2] - 2026-12-31
-
-## [0.5.1-edge.1] - 2026-12-31
-
-**Files on new tasks, and three things that work better: updates, laptops on the move, and finding your tasks.**
+**Files on new tasks, and a few things that work better.**
 
 - **Attach files to a new task.** Pick, paste or drop them in the New task dialog. Its first agent gets them.
 - **Machines come back quickly after a network change.** A laptop on another Wi-Fi could show as offline for up to 15 minutes.
+- **Long tasks start right away.** A task with a very long text, and an automation that starts an agent, lost about a minute first.
 - **Updates no longer fail now and then** because the old version was still closing its database.
 - **Sort the tasks in the sidebar** by your own order, your last message or the last activity.
+
+## [0.5.1-edge.2] - 2026-12-31
+
+## [0.5.1-edge.1] - 2026-12-31
 
 ## [0.5.0] - 2026-12-31
 
