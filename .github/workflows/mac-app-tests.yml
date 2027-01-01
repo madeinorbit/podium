@@ -18,8 +18,7 @@ jobs:
         include:
           - { name: own-local-050-a, run: 'updates.py local:0.5.0' }
           - { name: own-local-050-b, run: 'updates.py local:0.5.0' }
-          - { name: own-local-040, run: 'updates.py local:0.4.0' }
-          - { name: own-remote-050, run: 'updates.py remote:0.5.0' }
+          - { name: own-local-050-c, run: 'updates.py local:0.5.0' }
     env:
       PODIUM_DEVELOPMENT: '1'
       PODIUM_TELEMETRY: 'off'

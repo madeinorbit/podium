@@ -317,6 +317,8 @@ def local(version, channel='edge', target=NEW):
     beat = WORK / f'beat-{version}-{channel}'
     install(version)
     terminal_counts(beat)
+    if version not in ('0.3.1', '0.4.0'):  # since 0.5.0 the first window asks where to work
+        config(mode='all-in-one', updateChannel=channel)
     launch()
     api = local_api()
     wait('the local server', lambda: api.get('/readiness')[0] == 200, 90, 1)
